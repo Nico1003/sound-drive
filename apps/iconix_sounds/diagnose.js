@@ -3,7 +3,7 @@
  * Sound Drive – Audio-Diagnose für den Alltag: aus dem Zustand von App, Dienst und Auto sechs Karten in klaren Worten und
  * ein Gesamturteil mit dem nächsten Schritt. Rein rechnend (keine Aufrufe), damit es sich prüfen lässt.
  *
- *   build({ connected, waiting, why, ds, version, outdated, rpm, rpmAge, speed, enabled, volume, route, marks }) ->
+ *   build({ connected, waiting, why, ds, version, outdated, rpm, rpmAge, src, speed, enabled, volume, route, marks }) ->
  *     { state, text, cards: [{ state, title, value, hint }] }       state: 'ok' | 'wait' | 'bad'
  *
  * route: { label, state, conn, needsAm, error, mixing, held, vol, compStep, compDb, points }
@@ -28,7 +28,10 @@ function car(s) {
   const c = { state: 'ok', title: 'Daten vom Auto', value: '', hint: '' };
   if (s.rpm == null) { c.state = 'wait'; c.value = 'noch keine Drehzahl'; c.hint = 'Motor starten; hilft das nicht, Head Unit neu starten'; }
   else if (s.rpm < 100 || s.rpmAge > DATA_OLD_MS) { c.value = 'Motor aus'; }
-  else c.value = Math.round(s.rpm / 10) * 10 + ' U/min, ' + Math.round(s.speed) + ' km/h';
+  else {
+    c.value = Math.round(s.rpm / 10) * 10 + ' U/min, ' + Math.round(s.speed) + ' km/h';
+    if (s.src === 'rpm') { c.state = 'wait'; c.hint = 'kein Motormoment: Last nur aus dem Drehzahlanstieg'; }
+  }
   return c;
 }
 

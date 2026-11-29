@@ -631,7 +631,7 @@ function ringLine(r) {
 
 module.exports = {
   clock: clock,
-  ALSA_SCRIPT: ALSA_SCRIPT, python: findPython, Engine: Engine, Output: Output, playerFor: playerFor, toPcm: toPcm, sweepAt: sweepAt, MIX_BASE: MIX_BASE, MixProbe: MixProbe, isMix: isMix, rings: rings, ringLine: ringLine,
+  Engine: Engine, Output: Output, playerFor: playerFor, toPcm: toPcm, sweepAt: sweepAt, MIX_BASE: MIX_BASE, MixProbe: MixProbe, isMix: isMix, rings: rings, ringLine: ringLine,
   smartxEndpoints: smartxEndpoints, resolveSmartx: resolveSmartx, formatOf: formatOf, isSmartx: isSmartx,
   FB_LEAD_MS: FB_LEAD_MS, FB_LEAD_START: FB_LEAD_START
 };

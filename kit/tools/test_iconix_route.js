@@ -68,27 +68,6 @@ test('Overlay-Mix verbindet 1048 -> 1024 ohne Verfügbarkeitsmeldung und trennt 
   assert.ok(!fs.existsSync(path.join(tmp, 'iconix_route.json')));
 });
 
-test('CarLife exklusiv meldet 287 verfügbar, übernimmt fremde 287-Verbindung, meldet beim Trennen unverfügbar', async () => {
-  const { am, signals } = fakeAm({ conns: [{ mainConnectionID: 7, sourceID: 287, sinkID: 1, connectionState: 2 }] });
-  const r = new CarRoute(signals, quiet, null);
-  r.want('carlife', true);
-  await r._step();
-  assert.strictEqual(r.state, 'verbunden');
-  assert.deepStrictEqual(am.conns.map((c) => [c.sourceID, c.sinkID]), [[287, 1024]]);
-  assert.strictEqual(am.avail[287], 'A_AVAILABLE');
-  r.want('carlife', false);
-  await r._step();
-  assert.strictEqual(am.avail[287], 'A_UNAVAILABLE');
-});
-
-test('Wegwechsel trennt den alten Weg zuerst', async () => {
-  const { am, signals } = fakeAm();
-  const r = new CarRoute(signals, quiet, null);
-  r.want('overlay', true); await r._step();
-  r.want('carlifeNav', true); await r._step();
-  assert.deepStrictEqual(am.conns.map((c) => [c.sourceID, c.sinkID]), [[288, 1024]]);
-});
-
 test('bestehende passende Verbindung wird übernommen, verschwundene neu aufgebaut', async () => {
   const { am, signals } = fakeAm({ conns: [{ mainConnectionID: 9, sourceID: 1048, sinkID: 1024, connectionState: 2 }] });
   const r = new CarRoute(signals, quiet, null);
@@ -106,10 +85,9 @@ test('bestehende passende Verbindung wird übernommen, verschwundene neu aufgeba
 test('Ablehnung und fehlendes SOME/IP werden als Fehler angezeigt, ohne zu werfen', async () => {
   const a = fakeAm({ refuse: true });
   const r = new CarRoute(a.signals, quiet, null);
-  r.want('carlife', true); await r._step();
+  r.want('overlay', true); await r._step();
   assert.strictEqual(r.state, 'Fehler');
   assert.ok(/E_NOT_POSSIBLE/.test(r.short()), r.short());
-  assert.strictEqual(a.am.avail[287], 'A_UNAVAILABLE');
   const b = fakeAm({ noProxy: true });
   const r2 = new CarRoute(b.signals, quiet, null);
   r2.want('overlay', true); await r2._step();
@@ -417,7 +395,7 @@ test('Einstellungen: Telefon/Ansagen-Option, Experten- und Motor-Gruppe, Tonwege
   const by = Object.fromEntries(j.settings.map((x) => [x.key, x]));
   assert.strictEqual(by.duck.default, true);
   assert.strictEqual(by.route.group, 'Experten');
-  assert.ok(!by.alsaDevice && by.route.options.length === 4, 'nur Tonwege, die im Auto gehen');
+  assert.ok(!by.alsaDevice && by.route.options.length === 2, 'nur Tonwege, die im Auto gehen');
   assert.strictEqual(by.carRedline.group, 'Motor anpassen');
   assert.ok(!by.dialVolume);
 });
@@ -587,28 +565,25 @@ test('Radio: Einstellung "kein Motorsound bei Radio" verbindet nicht, CarPlay un
   } finally { setClock(realNow); }
 });
 
-test('Radio-Test: währenddessen keine Verbindung (weich getrennt), danach wieder', async () => {
-  const { am, signals } = fakeAm();
-  const r = new CarRoute(signals, quiet, null);
-  const realNow = setClock(null); let t = realNow(); setClock(() => t);
-  const own = () => am.conns.filter((c) => c.sourceID === 1048).length;
-  const step = async (ms) => { t += ms; r.want(r.pick('auto', {}, null), true); await r._step(); await new Promise((ok) => setImmediate(ok)); };
-  try {
-    am.conns.push({ mainConnectionID: 7, sourceID: 1, sinkID: 1024, connectionState: 2 });
-    for (let i = 0; i < 4; i++) await step(500);
-    assert.strictEqual(own(), 1);
-    r.pause(true); assert.ok(!r.audible()); await step(100); assert.strictEqual(own(), 1, 'erst ausblenden');
-    await step(500); assert.ok(own() === 0 && /Radio-Test/.test(r.state), r.state);
-    await step(3000); assert.strictEqual(own(), 0, 'bleibt getrennt');
-    r.pause(false); await step(2000); await step(500); assert.strictEqual(own(), 1);
-  } finally { setClock(realNow); }
-});
-
 test('Oben lauter: Pegel am Ausgang steigt mit der Drehzahl, beim Abgleich nicht', () => {
   const e = new E.Engine({ log() {}, onStatus() {} });
   e.synth.rpm = 1500; assert.strictEqual(e._lift(), 0);
   e.synth.rpm = e.synth.profile.maxRpm; assert.strictEqual(e._lift(), 2.5);
   e.steady = true; assert.strictEqual(e._lift(), 0); e.stop();
+});
+
+test('Musikquelle im Log: echte Wechsel, nicht jede Lücke zwischen zwei Titeln', () => {
+  const lines = [], r = new CarRoute(null, { info: (m) => lines.push(m), warn() {} }, null);
+  const cp = [{ source: 266, sink: 1024, state: 'CS_CONNECTED' }], radio = [{ source: 1, sink: 1024, state: 'CS_CONNECTED' }];
+  [cp, [], cp, [], cp, radio, [], radio].forEach((l) => r._noteMusic(l));
+  assert.deepStrictEqual(lines.map((l) => l.replace('iconix: Musikquelle jetzt ', '')), ['266', '1']);
+  assert.strictEqual(r.music, 1);
+});
+
+test('Diagnose: Last nur aus dem Drehzahlanstieg wird angezeigt', () => {
+  const m = diagOf({ src: 'rpm' }), c = m.cards.find((x) => x.title === 'Daten vom Auto');
+  assert.ok(c.state === 'wait' && /Motormoment/.test(c.hint), JSON.stringify(c));
+  assert.strictEqual(diagOf({ src: 'torque' }).state, 'ok');
 });
 
 test('Diagnose: klare Worte, Ampel und nächster Schritt', () => {
@@ -1043,7 +1018,7 @@ test('Autostart: Audiomanager beim Hochfahren tot – Verbindung wird neu aufgeb
   r.want('overlay', true);
   for (let i = 0; i < 8 && !am.conns.length; i++) { r.nextTry = 0; await r._step(); }
   assert.strictEqual(am.conns.length, 1, 'verbunden nach neuem Aufbau');
-  assert.strictEqual(subs, 4, 'Verfügbarkeit abonniert');
+  assert.ok(built >= 2 && subs === built, 'Verfügbarkeit je Aufbau abonniert: ' + subs + '/' + built);
 });
 
 test('Klang: laut heißt nicht verzerrt – Begrenzer stellt leiser, statt Wellen abzuschneiden', () => {
@@ -1080,14 +1055,14 @@ test('Tonweg: fehlgeschlagenes Trennen wird nachgeholt (sonst bliebe die Musik l
 test('Diagnose: Tonquellen vollständig im Log (QR-Log schneidet nach 300 Zeichen ab), einmal je Start', async () => {
   const sources = Array.from({ length: 60 }, (x, i) => ({ sourceID: 1000 + i, name: 'QuelleMitLangemNamen_' + i, sourceClassID: i % 5 }));
   const { signals } = fakeAm({ sources }); const call = signals.call;
-  signals.call = async (p, m, x) => (m === 'getListSourceClasses' ? { listSourceClasses: [{ sourceClassID: 3, name: 'Interrupt', listClassProperties: [{ classProperty: 'CP_X', value: 1 }] }] } : call(p, m, x));
+  signals.call = async (p, m, x) => { calls.push(m); return call(p, m, x); }; const calls = [];
   const lines = [], r = new CarRoute(signals, { info: (m) => lines.push(m), warn() {} }, null);
   await r.diagLines(); await r.diagLines();
   const all = lines.join(' ');
   sources.forEach((s) => assert.strictEqual(all.split(s.sourceID + ' ' + s.name + ' K').length, 2, s.name));
   assert.ok(lines.every((l) => l.length < 290), 'längste Zeile ' + Math.max(...lines.map((l) => l.length)));
-  assert.ok(/AM-Klassen K3 Interrupt \[X=1\]/.test(all), all.slice(-400));
-  assert.ok(/AM-Eigenschaften unserer Quelle: unbekannt/.test(all), 'fehlender Aufruf stört nicht');
+  assert.ok(/AM-Senken/.test(all) && /AM-Verbindungen/.test(all), all.slice(-400));
+  assert.ok(!calls.some((m) => /Classes|Properties/.test(m)), 'keine Forschungs-Abfragen mehr');
   const am = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps/iconix_sounds/app.json'), 'utf8')).signals['org.genivi.am.commandinterface.CommandControl']._methods;
   assert.ok(am.every((m) => /^(connect|disconnect|getList)/.test(m)), 'nur lesen und verbinden, keine Lautstärke setzen');
 });
@@ -1350,9 +1325,9 @@ test('Tonweg "auto": CarPlay-Musik -> Mix ohne Audiomanager-Verbindung, Pause/Ra
   } finally { setClock(realNow); }
   assert.strictEqual(new CarRoute(signals, quiet, null).pick('auto', null), 'overlay', 'alter Dienst ohne Musik-Mix');
   assert.strictEqual(new CarRoute(signals, quiet, null).pick('overlayOnly', null), 'overlay');
-  assert.strictEqual(new CarRoute(signals, quiet, null).pick('carlifeNav', null), 'carlifeNav');
+  assert.strictEqual(new CarRoute(signals, quiet, null).pick('carlifeNav', null), 'overlay', 'alter Testweg');
   const app = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps/iconix_sounds/app.json'), 'utf8')).settings.filter((x) => x.key === 'route')[0];
-  assert.strictEqual(app.default, 'auto'); ['overlay', 'overlayMain', 'carlifeMain', 'carplay', 'alsa', 'direct'].forEach((k) => assert.strictEqual(app.aliases[k], 'auto', k));
+  assert.strictEqual(app.default, 'auto'); ['overlay', 'overlayMain', 'carlifeMain', 'carplay', 'alsa', 'direct', 'carlife', 'carlifeNav'].forEach((k) => assert.strictEqual(app.aliases[k], 'auto', k));
   app.options.forEach((o) => assert.ok(CarRoute.setting(o[0]), o[0]));
 });
 

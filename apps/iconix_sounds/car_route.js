@@ -6,12 +6,10 @@
  * Audiomanager die passende Quelle mit einer Lautsprecher-Senke verbindet. Diese Verbindung fordert die App
  * hier an (SOME/IP, app.json "signals": org.genivi.am.*), den Ton selbst schreibt der Dienst iconix-audiod.
  *
- * Wege (ROUTES) zum Ausprobieren im Auto – Quellen-/Senken-Nummern so, wie sie andere Projekte für das
- * iDrive 7 dokumentiert haben (M850i-amn/idrive7-apps, loenne007/idrive-enginesound, Moonride):
- *   287  CarLifeMedia (SmartXbar-Eingang für CarLife, außerhalb Chinas frei)   -> exklusiv, Musik pausiert
- *   1048 OAPGenericOverlay (Kanal Media_Overlay_Converter_Source, 24 kHz mono) -> Mix über der Musik
- *   288  CarLifeNavigation                                                      -> Mix wie eine Navi-Ansage
- *   1024 MediaSink_Front. Andere Senken (1 MainSink, 130 zweiter Verstärker-Eingang) lehnt das Auto ab: E_UNKNOWN.
+ * Overlay-Weg (wie bei M850i-amn/idrive7-apps, loenne007/idrive-enginesound, Moonride): Quelle 1048 OAPGenericOverlay
+ * (Kanal Media_Overlay_Converter_Source, 24 kHz mono) an 1024 MediaSink_Front – ein Mix über der Musik, die das Auto dafür
+ * absenkt. Andere Senken (1 MainSink, 130 zweiter Verstärker-Eingang) lehnt das Auto ab (E_UNKNOWN), CarLife-Quellen
+ * pausieren die Musik, und der Verstärker spielt Ton aus dem Head Unit nur mit angemeldeter Verbindung (Radio-Test 1.1.2).
  *
  * Musik-Mix (mixCarplay, mixAndroid): ganz ohne Audiomanager. Läuft Musik über CarPlay oder Android Auto, mischt der Dienst den
  * Motorsound direkt in deren Ringpuffer (alsa_play.py mix). Dann regelt der Lautstärkeknopf beides zusammen, die Musik wird
@@ -28,7 +26,6 @@ const Clock = require('./clock');
 const AudioLink = require('./audio_link');
 
 const AM = 'org.genivi.am.commandinterface.CommandControl';
-const AMR = 'org.genivi.am.routinginterface.RoutingControlObserver';
 const INSTANCE = '1';
 const SINK_FRONT = 1024, SINK_MAIN = 1;
 // Das Auto meldet Änderungen der Lautstärke selbst; welcher Name gilt, hängt vom Softwarestand ab. Ohne Meldung wird gefragt.
@@ -41,12 +38,10 @@ const CALL_MS = 5000;
 // device: Kanal für den Dienst. "smartx:<Name>" löst der Dienst gegen die Kanäle in /dev/shm auf
 // (exakter Name oder erster Kanal, der mit <Name>_ beginnt) und öffnet "plug:smartx:<Kanal>".
 const ROUTES = {
-  overlay:     { label: 'Overlay-Mix', source: 1048, sink: SINK_FRONT, mark: false, device: 'smartx:Media_Overlay_Converter_Source_CF_24_MONO' },
-  carlife:     { label: 'CarLife exklusiv', source: 287, sink: SINK_FRONT, mark: true, device: 'smartx:CarLifeMedia_CF_48_STEREO' },
-  carlifeNav:  { label: 'CarLife-Navi-Mix', source: 288, sink: SINK_FRONT, mark: true, device: 'smartx:CarLifeNavigation' },
+  overlay:     { label: 'Overlay-Mix', source: 1048, sink: SINK_FRONT, device: 'smartx:Media_Overlay_Converter_Source_CF_24_MONO' },
   // music: Quelle des Audiomanagers, die dort spielt; channel: ihr SmartX-Kanal
-  mixCarplay:  { label: 'In der CarPlay-Musik', source: null, sink: null, mark: false, device: 'mix:CarPlayMain_CF_48_STEREO', channel: 'CarPlayMain_CF_48_STEREO', music: 266 },
-  mixAndroid:  { label: 'In der Android-Auto-Musik', source: null, sink: null, mark: false, device: 'mix:AndroidAutoMedia_CF_48_STEREO', channel: 'AndroidAutoMedia_CF_48_STEREO', music: 273 }
+  mixCarplay:  { label: 'In der CarPlay-Musik', source: null, sink: null, device: 'mix:CarPlayMain_CF_48_STEREO', channel: 'CarPlayMain_CF_48_STEREO', music: 266 },
+  mixAndroid:  { label: 'In der Android-Auto-Musik', source: null, sink: null, device: 'mix:AndroidAutoMedia_CF_48_STEREO', channel: 'AndroidAutoMedia_CF_48_STEREO', music: 273 }
 };
 const DEFAULT_ROUTE = 'overlay';
 const MIX_IDS = ['mixCarplay', 'mixAndroid'];
@@ -62,7 +57,6 @@ const MUSIC_OLD_MS = 10000;     // älter: unbekannt
 const DUCK_RE = /phone|tel|call|hfp|handsfree|siri|assist|sds|pdc|park|chime|gong|warn|alert|ecall|bcall/i;
 const NO_DUCK_RE = /media|radio|tuner|usb|a2dp|music|audio_stream|carlife|overlay|iconix|navi|guidance|tts|prompt|announce|traffic/i;
 const DUCK_POLL_MS = 1500;
-const FADE_MS = 250;        // Radio-Test: so lange blendet der Motorsound aus, bevor die Verbindung geht
 // Lautstärkeknopf: Das Auto behandelt unsere Quelle wie eine Durchsage – solange sie verbunden ist, regelt der Knopf
 // sie statt der Musik (so beschrieben von loenne007/idrive-enginesound). Die Lautstärke, die der Knopf bewegt, steht
 // bei der Haupt-Senke (1). Ändert sie sich, tritt der Motorsound zur Seite (stumm, Verbindung frei), der Knopf gehört
@@ -125,7 +119,7 @@ class CarRoute {
     this.signals = signals;
     this.log = log || console;
     this.file = dataDir ? path.join(dataDir, 'iconix_route.json') : null;
-    this.am = null; this.amr = null; this.proxyErr = null;
+    this.am = null; this.proxyErr = null;
     this.routeId = DEFAULT_ROUTE;
     this.wanted = false;
     this.conn = null;           // { id, routeId, source, sink }
@@ -158,13 +152,11 @@ class CarRoute {
     this._loadCurve();
     this.auto = false; this.pickId = DEFAULT_ROUTE; this.goodId = null; this.goodAt = 0; this.badAt = 0; this.mixBlock = 0;
     this.radioOn = true; this.startAt = Clock.now();   // Einstellung "Motorsound bei Radio ..."
-    this.paused = false; this.fadeUntil = 0;           // Radio-Test: keine Verbindung
     this.music = null; this.musicAt = 0;     // Musikquelle am vorderen Lautsprecherweg (Nummer) und wann gelesen
     this.onChange = null;       // fn(): hörbar/gehalten hat sich geändert (die App schaltet den Ton weich)
     this.lastAudible = null;
   }
 
-  static routes() { return ROUTES; }
   static route(id) { return ROUTES[id] || ROUTES[DEFAULT_ROUTE]; }
 
   /** Gültige Einstellung "Tonweg"? */
@@ -216,7 +208,9 @@ class CarRoute {
     this.interrupt = l.some((c) => MUSIC_SOURCES.indexOf(c.source) < 0);
     const hit = l.filter((c) => MIX_IDS.some((k) => ROUTES[k].music === c.source))[0] || l[0];
     const music = hit ? hit.source : null;
-    if (music !== this.music) this.log.info('iconix: Musikquelle jetzt ' + (music === null ? 'keine' : music + (this.srcNames[music] ? ' ' + this.srcNames[music] : '')));
+    // ins Log nur echte Wechsel: zwischen zwei Titeln meldet CarPlay kurz "keine"
+    if (music !== null && music !== this.loggedMusic) this.log.info('iconix: Musikquelle jetzt ' + (music === null ? 'keine' : music + (this.srcNames[music] ? ' ' + this.srcNames[music] : '')));
+    if (music !== null) this.loggedMusic = music;
     this.music = music;
     this.musicAt = Clock.now();
   }
@@ -248,12 +242,8 @@ class CarRoute {
   /** Motorsound bei Radio, Bluetooth und USB an/aus (Einstellung): deren Ton kommt nicht durch CarPlays Kanal, es geht nur der Overlay-Weg. */
   setRadio(on) { this.radioOn = !!on; }
 
-  /** Radio-Test: solange keine Verbindung (sonst senkte das Auto das Radio währenddessen ab). */
-  pause(on) { this.paused = !!on; if (on) this.fadeUntil = Clock.now() + FADE_MS; this._changed(); }
-
   /** Spielt gerade Musik, bei der der Motorsound laut Einstellung aus bleibt? Nur im Automatik-Betrieb. */
   skipped() {
-    if (this.paused) return true;
     if (this.radioOn || !this.auto || !this.needsAm() || !this.mixSeen) return false;
     const now = Clock.now();
     if (!this.musicAt) return now - this.startAt < 5000;           // gerade gestartet: erst nachsehen
@@ -357,7 +347,7 @@ class CarRoute {
    */
   audible() {
     if (!this.needsAm()) return true;
-    if (!this.conn || this.knobHeld() || this.skipped()) return false;
+    if (!this.conn || this.knobHeld()) return false;
     return this.connState === 'CS_CONNECTED' || Clock.now() - (this.conn.at || 0) > AUDIBLE_AFTER_MS;
   }
 
@@ -537,20 +527,17 @@ class CarRoute {
   }
 
   async _proxies() {
-    if (this.am && this.amr) return true;
+    if (this.am) return true;
     if (!this.signals || !this.signals.proxy) { this.proxyErr = 'kein SOME/IP'; return false; }
     try {
-      for (const x of [['am', AM], ['amr', AMR]]) {
-        if (this[x[0]]) continue;
-        this[x[0]] = await this.signals.proxy(x[1], INSTANCE);
-        // erst nach diesem Abo nimmt die Schnittstelle Aufrufe an, wenn der Dienst beim Hochfahren später kommt
-        if (x[0] === 'am' && this.signals.on) {
-          VOL_EVENTS.forEach((n) => {
-            try { Promise.resolve(this.signals.on(this.am, n, () => { this.volEvents++; this._knobTick(); }, this.log)).catch(() => {}); } catch (e) { /* gibt es hier nicht */ }
-          });
-        }
-        if (this.signals.onAvailable) Promise.resolve(this.signals.onAvailable(this[x[0]], () => {})).catch(() => {});
+      this.am = await this.signals.proxy(AM, INSTANCE);
+      // erst nach diesem Abo nimmt die Schnittstelle Aufrufe an, wenn der Dienst beim Hochfahren später kommt
+      if (this.signals.on) {
+        VOL_EVENTS.forEach((n) => {
+          try { Promise.resolve(this.signals.on(this.am, n, () => { this.volEvents++; this._knobTick(); }, this.log)).catch(() => {}); } catch (e) { /* gibt es hier nicht */ }
+        });
       }
+      if (this.signals.onAvailable) Promise.resolve(this.signals.onAvailable(this.am, () => {})).catch(() => {});
       this.proxyErr = null;
       return true;
     } catch (e) {
@@ -569,8 +556,9 @@ class CarRoute {
       if (/unavailable/i.test(String(e && e.message || e)) && ++this.unavail >= 5) {
         this.unavail = 0;
         this.log.warn('iconix: Audiomanager antwortet nicht – baue die Verbindung neu auf');
-        [this.am, this.amr].forEach((x) => { try { if (x && x.shutdown) Promise.resolve(x.shutdown()).catch(() => {}); } catch (x2) { /* egal */ } });
-        this.am = null; this.amr = null;
+        const x = this.am;
+        try { if (x && x.shutdown) Promise.resolve(x.shutdown()).catch(() => {}); } catch (x2) { /* egal */ }
+        this.am = null;
       }
       throw e;
     }
@@ -580,12 +568,6 @@ class CarRoute {
     const r = await this._call(this.am, 'getListMainConnections', {});
     return listOf(r, ['listMainConnections', 'listConnections']).map(function (c) {
       return { id: c.mainConnectionID, source: c.sourceID, sink: c.sinkID, state: c.connectionState !== undefined ? csName(c.connectionState) : null };
-    });
-  }
-
-  async _mark(source, on) {
-    await this._call(this.amr, 'hookSourceAvailablityStatusChange', {
-      sourceID: source, availability: { availability: on ? 'A_AVAILABLE' : 'A_UNAVAILABLE', availabilityReason: 0 }
     });
   }
 
@@ -626,9 +608,8 @@ class CarRoute {
     }
     const skip = this.skipped();
     const target = this.wanted && this.needsAm() && !this.knobHeld() && !skip ? this.routeId : null;
-    const rest = () => (this.knobHeld() ? 'Pause (Lautstärkeknopf)' : skip && this.wanted ? (this.paused ? 'Pause (Radio-Test)' : 'aus bei Radio') : null);
+    const rest = () => (this.knobHeld() ? 'Pause (Lautstärkeknopf)' : skip && this.wanted ? 'aus bei Radio' : null);
     const r = target ? ROUTES[target] : null;
-    if (skip && this.conn && now < this.fadeUntil) return;      // blendet gerade aus
     // nichts zu tun?
     if (!target && !this.conn) {
       if (!this.wanted) this.lastError = null;
@@ -660,7 +641,7 @@ class CarRoute {
 
   async _connect(id, r) {
     this.state = 'verbinde';
-    // belegte Verbindungen derselben Quelle übernehmen (Quelle 287/288 nutzt außerhalb Chinas niemand sonst)
+    // belegte Verbindungen derselben Quelle übernehmen
     let list = [];
     try { list = await this._connections(); } catch (e) { list = []; }
     const same = list.filter(function (c) { return c.source === r.source; });
@@ -677,10 +658,8 @@ class CarRoute {
       try { await this._call(this.am, 'disconnect', { mainConnectionID: same[i].id }); } catch (e) { /* egal */ }
       this.log.info('iconix: fremde AM-Verbindung ' + same[i].id + ' der Quelle ' + r.source + ' getrennt');
     }
-    if (r.mark) await this._mark(r.source, true);
     const res = await this._call(this.am, 'connect', { sourceID: r.source, sinkID: r.sink });
     if (!okReply(res)) {
-      if (r.mark) { try { await this._mark(r.source, false); } catch (e) { /* egal */ } }
       throw new Error('connect ' + r.source + '->' + r.sink + ' abgelehnt: ' + errOf(res));
     }
     let cid = res && res.mainConnectionID;
@@ -736,12 +715,6 @@ class CarRoute {
         this.orphans.push(c.id);
       }
     }
-    const r = ROUTES[c.routeId];
-    if (r && r.mark) {
-      let left = [];
-      try { left = (await this._connections()).filter(function (x) { return x.source === c.source; }); } catch (e) { left = []; }
-      if (!left.length) { try { await this._mark(c.source, false); } catch (e) { /* egal */ } }
-    }
     this.log.info('iconix: AM getrennt ' + c.source + ' -> ' + c.sink);
   }
 
@@ -759,20 +732,16 @@ class CarRoute {
   }
 
   /**
-   * Für die Suche nach einer Quelle, die den Lautstärkeknopf nicht übernimmt: Quellen mit Klasse, die Eigenschaften der
-   * Klassen und die Senken ins Log (QR-Log), je App-Start einmal. Nur lesend; fehlende Aufrufe werden übergangen.
+   * Quellen mit Klasse, Senken und Verbindungen des Audiomanagers ins Log (QR-Log), je App-Start einmal. Nur lesend; fehlende Aufrufe werden übergangen.
    */
   async _logCar(src) {
     if (this.loggedCar) return;
     this.loggedCar = true;
     const put = (t) => AudioLink.logLong(this.log, t);
-    const props = (a) => (Array.isArray(a) ? a.map((p) => (p && typeof p === 'object' ? Object.keys(p).map((k) => String(p[k]).replace(/^(CP|SP|MSP)_/, '')).join('=') : String(p))).join(' ') : '');
     put('AM-Quellen ' + src.map((x) => x.sourceID + ' ' + x.name + (x.sourceClassID !== undefined ? ' K' + x.sourceClassID : '')).join(', '));
     const each = async (m, key, what, params, fn) => {
       try { const l = listOf(await this._call(this.am, m, params, 3000), [key]); put(what + ' ' + (l.map(fn).join(', ') || 'keine')); } catch (e) { put(what + ': ' + String(e && e.message || e).slice(0, 120)); }
     };
-    await each('getListSourceClasses', 'listSourceClasses', 'AM-Klassen', {}, (c) => 'K' + c.sourceClassID + ' ' + c.name + ' [' + props(c.listClassProperties) + ']');
-    await each('getListMainSourceSoundProperties', 'listSourceProperties', 'AM-Eigenschaften unserer Quelle', { sourceID: 1048 }, (p) => props([p]));
     await each('getListMainSinks', 'listMainSinks', 'AM-Senken', {}, (x) => x.sinkID + ' ' + (x.name || '') + (x.sinkClassID !== undefined ? ' K' + x.sinkClassID : '') + ' vol ' + x.volume);
     await each('getListMainConnections', 'listConnections', 'AM-Verbindungen', {}, (c) => c.sourceID + '->' + c.sinkID + ' ' + csName(c.connectionState));
     put('Lautstärke: Auto ' + this.volLast + ', Ausgleich ' + this.compStep + ' dB je Stufe, Abgleich ' + this.curveText() + ', Meldungen vom Auto ' + this.volEvents);

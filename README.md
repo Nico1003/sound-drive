@@ -85,8 +85,6 @@ Konstantfahrt, Teillast):
   und gibt ihm den Knopf. Darum tritt der Motorsound dort beim Drehen kurz zur Seite (abschaltbar) und kommt 2–4 Sekunden
   nach dem letzten Drehen zurück. Wer das bei Radio nicht möchte: **Motorsound bei Radio, Bluetooth und USB** ausschalten –
   dann bleibt er dort still, und Radio und Knopf verhalten sich wie ohne die App.
-- **Radio-Test** (Audio-Diagnose): gibt auf jeden laufenden Tonkanal drei leise Töne, um einen zu finden, der ohne Absenken
-  über dem Radio zu hören ist. Was gehört wurde, steht im QR-Log
 - **Motorsound unabhängig vom Lautstärkeknopf** (Standard: Normal): Die App liest die Lautstärke des Autos mit und regelt
   den Motorsound sofort gegenläufig – er bleibt beim Drehen gleich laut, eingestellt wird er nur mit dem Regler in der App.
 - **Lautstärke abgleichen:** Wie viel lauter eine Stufe am Knopf macht, ist nicht überall gleich. Im Stand, Musik an, in den
@@ -125,8 +123,9 @@ Der **Tonweg** ist in den Einstellungen unter „Experten“ wählbar. Standard 
   es gilt der Overlay-Weg. Wird es zu laut für beides, gibt die Musik kurz bis 2,5 dB nach.
 - **Overlay-Mix:** sonst. Der Motorsound liegt als eigener Kanal über der Musik, die weiterläuft, aber abgesenkt wird.
 
-Weitere Wege (CarLife exklusiv, CarLife-Navi) sind zum Ausprobieren in anderen Autos gedacht. Wege auf andere Senken (MainSink,
-zweiter Verstärker-Eingang) hat das Auto im Test abgelehnt.
+**Immer Overlay-Mix** gibt es zum Vergleich. CarLife-Quellen (pausieren die Musik) und Wege auf andere Senken (MainSink,
+zweiter Verstärker-Eingang, im Test abgelehnt) sind nicht mehr dabei. Ton aus dem Head Unit spielt der Verstärker nur mit
+angemeldeter Verbindung – darum senkt das Auto Radio, Bluetooth und USB ab, solange der Motorsound läuft.
 
 Die Verbindung im Audiomanager braucht im Auto rund 6 Sekunden, bis sie hörbar ist. Darum baut Sound Drive sie schon
 auf, wenn das Auto aufwacht, und hält sie, solange der Motor läuft – so kommt der Ton beim Anlassen sofort. Bis die
@@ -155,8 +154,8 @@ Klappt es nicht auf Anhieb: In der Statuszeile sollte „In der CarPlay-Musik“
 
 | Komponente | Version |
 |---|---|
-| Sound Drive (App) | 1.1.2 |
-| Sound Drive Audio (Tool) | 1.1.2 |
+| Sound Drive (App) | 1.1.3 |
+| Sound Drive Audio (Tool) | 1.1.3 |
 
 ---
 
