@@ -2,7 +2,7 @@
 /**
  * Sound Drive – Prüfung auf einen Blick.
  *
- *   node kit/tools/test_quick.js          kurz (unter 15 s): Tonweg, Klang, Autostart, Player, gleiche Dateien
+ *   node kit/tools/test_quick.js          kurz (unter 15 s): Tonweg, Klang, Autostart, Player, gleiche Dateien, M Kombi
  *   node kit/tools/test_quick.js --full   alles, auch Dauer- und Belastungstests (einige Minuten; wie auf GitHub)
  *
  * Die Tests laufen gleichzeitig. Ausgegeben wird je Test eine Zeile, bei einem Fehler das Ende seiner Ausgabe.
@@ -14,7 +14,7 @@ const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const full = process.argv.indexOf('--full') >= 0;
-const JOBS = ['test_iconix_route.js', 'test_autostart.js', 'test_alsa_play.py']
+const JOBS = ['test_iconix_route.js', 'test_autostart.js', 'test_alsa_play.py', 'test_m_cluster.js']
   .concat(full ? ['test_iconix_chaos.js', 'test_engine_e2e.js', 'test_daemon.js', 'iconix_popscan.js', 'iconix_soak.js'] : []);
 
 let bad = 0;

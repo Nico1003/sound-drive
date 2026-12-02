@@ -1,0 +1,84 @@
+{
+  "id": "m_cluster",
+  "title": "M Kombi",
+  "description": "Das digitale Kombiinstrument im Stil der M-Modelle, selbst nachgezeichnet: sechseckiger Tachobogen bis 330 km/h, Drehzahlbogen mit gelb/rotem Bereich, Digitaltempo und Gang groß, Tank mit Reichweite, Öltemperatur, Uhrzeit, Außentemperatur, Straße. Flüssige Zeiger (der Kombi-Renderer animiert zwischen den Meldungen des Autos). BMWs Kontrollleuchten und die Mitte mit Check-Control bleiben immer frei; bei einer neuen Check-Control-Meldung tritt die App zurück. Braucht das Tool Cluster-Renderer aus dem Store (ab 0.8.19, separat installieren). Startet mit dem Auto.",
+  "version": "1.0.0",
+  "vendor": "custom",
+  "loggingId": "MKMB",
+  "iconGlyph": "gauge",
+  "mguHmi": ["ID7"],
+  "autostart": true,
+  "signals": {
+    "de.bmw.infotainment.vehicle.CDS": {
+      "statusEngineSpeed2": "rs",
+      "statusEngineTemperature": "rs"
+    },
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "statusCarSpeed2": "rs"
+    },
+    "de.bmw.infrastructure.VehicleInformation": {
+      "_optional": "Gang und Wählhebel (P / R / N / D und Gang)",
+      "statusGearboxDrive": "s",
+      "DataPowerTrain2": "s"
+    },
+    "de.bmw.infrastructure.VehicleCondition": {
+      "_optional": "Fahrzeugzustand: bei ausgeschaltetem Auto tritt die App zurück",
+      "VehicleCondition": "s"
+    },
+    "de.bmw.infotainment.KombiIF": {
+      "_optional": "Tankinhalt, Reichweite und die Uhrzeit, wie das Kombi sie zeigt",
+      "statusRangeTankStatus": "rs",
+      "statusShowTimeDate": "rs"
+    },
+    "de.bmw.infrastructure.EnvironmentalInformation": {
+      "_optional": "Außentemperatur",
+      "ExteriorTemperature": "s"
+    },
+    "de.bmw.infotainment.drivingexcitement.FES": {
+      "_optional": "Fahrmodus (Einstellung: nur im Sport-Modus zeigen)",
+      "statusFESVehicleDynamicSwitchHMI": "rs"
+    },
+    "de.bmw.infotainment.checkcontrol.CheckControlMaster": {
+      "_optional": "Check-Control-Meldungen: bei einer neuen tritt die App zurück und BMWs Anzeige kommt",
+      "basicList": "rs"
+    },
+    "de.bmw.infotainment.navigation.guiding.Guidance": {
+      "_optional": "Straßenname (nur wenn das Auto ihn meldet)",
+      "_instances": "Main_Instance",
+      "currentRoad": "rs"
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "M Kombi",
+      "buttons": [
+        ["BTN_TOGGLE", "Kombi an/aus"],
+        ["BTN_TEST", "Testbild 10 s"],
+        ["BTN_SETTINGS", "Einstellungen"]
+      ]
+    }
+  ],
+  "settings": [
+    {"key": "mode", "label": "M-Anzeige im Kombi", "type": "choice", "default": "on",
+     "options": [["on", "Immer (wenn Daten kommen)"], ["sport", "Nur im Sport-Modus"], ["off", "Aus (BMW-Anzeige)"]]},
+    {"key": "rpmMax", "label": "Drehzahlskala bis", "type": "number", "unit": "x1000 U/min", "default": 8, "steps": [6, 7, 8]},
+    {"key": "redline", "label": "Roter Bereich ab", "type": "number", "unit": "x1000 U/min", "default": 7, "steps": [4.5, 5, 5.5, 6, 6.5, 7, 7.5]},
+    {"key": "tank", "label": "Tankinhalt", "type": "number", "unit": "l", "default": 52, "steps": [40, 45, 50, 52, 55, 60, 65, 68, 70, 80]},
+    {"key": "street", "label": "Straßenname unten in der Mitte", "type": "bool", "default": true},
+    {"key": "ccHold", "label": "Bei Check-Control zurücktreten für", "type": "number", "unit": "s", "default": 30, "steps": [10, 20, 30, 60, 120]},
+    {"key": "background", "label": "Hintergrund außerhalb der Instrumente", "type": "choice", "default": "clear",
+     "options": [["clear", "Durchsichtig (BMW sichtbar)"], ["black", "Schwarz"]]},
+    {"key": "zoneLeft", "label": "Freie Zone links (Kontrollleuchten)", "type": "number", "unit": "px", "default": 190, "steps": [150, 170, 190, 210]},
+    {"key": "zoneRight", "label": "Freie Zone rechts", "type": "number", "unit": "px", "default": 70, "steps": [50, 70, 90]},
+    {"key": "smooth", "label": "Zeigerbewegung", "type": "choice", "default": "anim",
+     "options": [["anim", "Flüssig (Kombi animiert)"], ["direct", "Direkt (je Meldung)"]]},
+    {"key": "demo", "label": "Demo auf diesem Bildschirm", "type": "choice", "default": "auto",
+     "options": [["auto", "Auto (ohne Daten)"], ["on", "Immer"], ["off", "Nie"]]},
+    {"key": "layout", "label": "Bildschirm-Layout", "type": "choice", "default": "full",
+     "options": [["full", "Vollbild"], ["standard", "Standard"]]},
+    {"key": "renderer", "label": "Renderer (Bildschirm)", "type": "choice", "default": "auto",
+     "options": [["auto", "GPU 60 fps (Standard)"], ["software", "Software"]]}
+  ]
+}

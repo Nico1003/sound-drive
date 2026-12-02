@@ -190,6 +190,22 @@ einem Fahrlehrer auf dem Beifahrersitz:
 
 ---
 
+## Außerdem: M Kombi (experimentell)
+
+<p align="center">
+  <img src="docs/screens/m_cluster_drive.png" alt="M Kombi: Tacho, Drehzahl, Gang, Tank, Öl und Infozeile im Stil der M-Modelle" width="100%">
+</p>
+
+Die dritte App (Version 1.0.0) zeichnet das digitale Kombiinstrument im Stil der M-Modelle direkt ins Kombi:
+sechseckiger Tachobogen bis 330 km/h, Drehzahlbogen mit gelb/rotem Bereich, Digitaltempo und Gang groß, Tank,
+Öltemperatur, Reichweite, Uhrzeit, Außentemperatur und Straße. Die Zeiger laufen flüssig, weil der Renderer des
+Kombis zwischen den Meldungen des Autos animiert. BMWs Kontrollleuchten und die Mitte mit Check-Control bleiben immer
+frei, bei einer neuen Check-Control-Meldung tritt die App zurück. Braucht das Store-Werkzeug **Cluster-Renderer**
+(ab 0.8.19, separat im Store installieren), nur iDrive 7. **Im Auto noch nicht getestet** – Details, Grenzen und was offen ist:
+[docs/m_cluster.md](docs/m_cluster.md).
+
+---
+
 ## Für Entwickler
 
 | Pfad | Inhalt |
@@ -197,6 +213,7 @@ einem Fahrlehrer auf dem Beifahrersitz:
 | `apps/iconix_sounds/` | Sound Drive: `main.js`, `ui.js`, `car_route.js` (Tonweg), `audio_link.js` (zum Dienst), `vehicle_feed.js`, `diagnose.js` |
 | `tools/iconix-audiod/` | Audio-Dienst: Klang (`synth.js`, `profiles.js`), Takt (`engine.js`), Ausgabe und Mischen (`alsa_play.py`) |
 | `apps/drive_coach/` | Fahrstil-Coach: `coach.js` (Bewertung), `goals.js` (Level, Abzeichen), `main.js` |
+| `apps/m_cluster/` | M Kombi: `meas.js`/`geometry.js` (gemessene Form), `art.js`/`view.js` (Zeichnung), `fields.js` + `shader.js` (Kombi-GPU), `cluster.js` (Cluster-Renderer), `main.js` |
 | `kit/runtime/` | Laufzeit des Kits (Bildschirm, Signale, Einstellungen), wird in jede App gepackt |
 | `kit/tools/` | `build.py` (baut die App auf dem Head Unit), Tests und Klang-Werkzeuge |
 | `mgu-repo.json` | was der MGU Store aus diesem Repository anbietet |
@@ -233,7 +250,7 @@ kein übernommener Code).
 
 Die Apps basieren auf dem Kit aus
 [cauliflowermossgrape/idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps); dieses
-Repository enthält nur den Teil, den die beiden Apps brauchen. Doku zum Kit:
+Repository enthält nur den Teil, den die Apps brauchen. Doku zum Kit:
 [Originalprojekt](https://github.com/cauliflowermossgrape/idrive7-apps#readme) (englisch).
 
 ---

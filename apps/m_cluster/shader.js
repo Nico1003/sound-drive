@@ -1,0 +1,123 @@
+'use strict';
+/**
+ * M Kombi – der Fragment-Shader einer Kombi-Seite (GLSL ES 1.00, Effektebene des Cluster-Renderers).
+ *
+ * Alles Aufwendige ist vorberechnet (fields.js) und kommt als drei Graustufen-Texturen derselben Größe:
+ *   u_mask  statische Zeichnung; Wert ab 1 = Deckfläche (schwarz, deckend), sonst durchsichtig
+ *   u_band  das graue Band in voller Länge (gleichmäßig hell)
+ *   u_glow  das Punktraster-Glühen in Ruhestellung
+ * Je Bildpunkt rechnet der Shader nur:
+ *   - das Band bis zum Zeiger freigeben (Winkel um C größer als der des Zeigers), zum Zeiger hin heller, am Anfang
+ *     weich einblendend – wie view.js;
+ *   - den Zeiger: sich verjüngende Leiste vom Fuß p0 in Richtung u, mit hellem Kern am Fuß, Lichthof, Glühfleck;
+ *   - das Glühen, nur im Stand (u_still).
+ * Flüssig: u_nd und u_na animiert der Renderer des Kombis selbst zwischen den Meldungen des Autos.
+ *
+ *   u_nd    vec4  Zeiger: Fuß x, y (Bildschirm-px), Richtung (Grad, Bildschirm, 0 = rechts, im Uhrzeigersinn), Länge
+ *   u_na    float Winkel des Zeigers um C (wie geometry.angleOf, rechts gespiegelt)
+ *   u_still float 0..1 Glühen (nur im Stand)
+ *   u_bg    float 1: ganzes Rechteck schwarz (Testbild / Einstellung)
+ *
+ *   fragment(side, opts)        GLSL-Text
+ *   needle(side, f, opts)       Uniforms u_nd und u_na zum Skalenanteil f
+ *   uniformsFor(st, opts)       alle Uniforms beider Seiten für einen Stand (Vorschau, Tests)
+ *   webglPage(sides, u)         HTML-Seite, die beide Seiten mit WebGL zeichnet (Prüfung am PC)
+ */
+const Gm = require('./geometry');
+const View = require('./view');
+const Glow = require('./glow');
+
+const n = (x) => { const s = (Math.round(x * 1e5) / 1e5).toString(); return s.indexOf('.') < 0 && s.indexOf('e') < 0 ? s + '.0' : s; };
+const v2 = (a, b) => 'vec2(' + n(a) + ', ' + n(b) + ')';
+const scaleOf = (side) => (side === 'R' ? 'rpm' : 'speed');
+
+/** u_nd und u_na zum Skalenanteil f */
+function needle(side, f) {
+    const a = Gm.angleOf(Math.max(0, Math.min(1, f)), scaleOf(side)), g = View.needleGeom(side, a);
+    const dirDeg = Math.atan2(g.u[1], g.u[0]) * 180 / Math.PI;
+    return { u_nd: [g.p0[0], g.p0[1], dirDeg, g.len], u_na: [a] };
+}
+
+function fragment(side) {
+    const R = side === 'R' ? Gm.RECT_R : Gm.RECT_L, right = side === 'R';
+    const A0 = Gm.angleOf(0, scaleOf(side));
+    const L = [];
+    L.push('#ifdef GL_FRAGMENT_PRECISION_HIGH', 'precision highp float;', '#else', 'precision mediump float;', '#endif');
+    L.push('varying vec2 v_uv;', 'uniform sampler2D u_mask;', 'uniform sampler2D u_band;', 'uniform sampler2D u_glow;',
+        'uniform vec4 u_nd;', 'uniform float u_na;', 'uniform float u_still;', 'uniform float u_bg;');
+    L.push('const vec2 C = ' + v2(Gm.C[0], Gm.C[1]) + ';');
+    L.push('void main() {');
+    L.push('  vec2 p = ' + v2(R.x, R.y) + ' + v_uv * ' + v2(R.w, R.h) + ';');
+    L.push('  float art = texture2D(u_mask, v_uv).r;');
+    L.push('  float bnd = texture2D(u_band, v_uv).r;');
+    L.push('  float glw = texture2D(u_glow, v_uv).r * u_still;');
+    // Winkel um C (rechts gespiegelt) für das Band
+    L.push(right ? '  vec2 dv = vec2(' + n(2 * Gm.AXIS) + ' - p.x, p.y) - C;' : '  vec2 dv = p - C;');
+    L.push('  float a = degrees(atan(-dv.y, dv.x)); if (a < 0.0) a += 360.0;');
+    L.push('  float span = max(0.001, ' + n(A0) + ' - u_na);');
+    L.push('  float on = step(u_na, a) * step(a, ' + n(A0 + 0.3) + ');');
+    L.push('  float t = clamp((' + n(A0) + ' - a) / span, 0.0, 1.0);');
+    L.push('  float fade = clamp((' + n(A0) + ' - a) / 2.5, 0.0, 1.0);');
+    // helle Kante bleibt hell, der Verlauf steigt zum Zeiger hin an (wie view.js: 100 + 85 t^1.5 von 185)
+    L.push('  float ramp = (100.0 + 85.0 * pow(t, 1.5)) / 185.0;');
+    L.push('  float bv = (bnd > 0.93 ? bnd : bnd * ramp) * fade * on;');
+    L.push('  vec3 col = vec3(art);');
+    L.push('  col = max(col, vec3(bv));');
+    L.push('  col = mix(col, vec3(1.0, 0.16, 0.14), glw * (1.0 - smoothstep(0.45, 0.8, art)));');
+    // Zeiger
+    L.push('  vec2 u = vec2(cos(radians(u_nd.z)), sin(radians(u_nd.z)));');
+    L.push('  vec2 d = p - u_nd.xy; float al = dot(d, u); float pp = abs(d.x * u.y - d.y * u.x);');
+    L.push('  float k = clamp(al / u_nd.w, 0.0, 1.0); float w = 4.0 - 3.0 * k;');
+    L.push('  float inl = step(0.0, al) * step(al, u_nd.w);');
+    L.push('  float body = inl * (1.0 - smoothstep(w - 0.7, w + 0.7, pp));');
+    L.push('  float core = step(1.0, al) * step(al, 22.0) * (1.0 - smoothstep(1.4 - 0.5 * al / 22.0, 2.2 - 0.8 * al / 22.0, pp));');
+    L.push('  float halo = inl * exp(-pp / 4.0) * 0.22;');
+    L.push('  float blob = exp(-length(d) / 9.0) * 0.3;');
+    L.push('  col = mix(col, vec3(1.0, 0.12, 0.08), max(halo, blob) * (1.0 - body));');
+    L.push('  col = mix(col, vec3(0.96, 0.35, 0.33), body);');
+    L.push('  col = mix(col, vec3(1.0, 0.93, 0.94), core);');
+    // deckend: Deckfläche, Zeichnung, Band, Glühen, Zeiger
+    L.push('  float alpha = max(max(step(0.5 / 255.0, art), u_bg), max(max(step(0.01, bv), glw), max(body, max(halo, blob) * 0.8)));');
+    L.push('  gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));');
+    L.push('}');
+    return L.join('\n');
+}
+
+/** Uniforms beider Seiten zu einem Stand: { L: {...}, R: {...} } */
+function uniformsFor(st, o) {
+    o = Object.assign({ rpmMax: 8, redline: 7, bg: 0 }, o || {});
+    const still = Glow.standstill(st.speed || 0);
+    const L = needle('L', (st.speed || 0) / Gm.SPEED_MAX), R = needle('R', (st.rpm || 0) / 1000 / o.rpmMax);
+    return {
+        L: { u_nd: L.u_nd, u_na: L.u_na, u_still: [still], u_bg: [o.bg ? 1 : 0] },
+        R: { u_nd: R.u_nd, u_na: R.u_na, u_still: [still], u_bg: [o.bg ? 1 : 0] },
+    };
+}
+
+/** Prüfseite: beide Seiten mit WebGL auf schwarz, wie im Kombi (ohne Text- und Bildebenen) */
+function webglPage(sides, u) {
+    return '<!doctype html><html><head><meta charset="utf-8"><title>M Kombi – Shader-Prüfung</title></head>' +
+        '<body style="margin:0;background:#000"><canvas id="c" width="1920" height="720"></canvas><pre id="log" style="color:#f66"></pre><script>\n' +
+        'const SIDES = ' + JSON.stringify(sides) + ';\nconst U = ' + JSON.stringify(u) + ';\n' +
+        'const gl = document.getElementById("c").getContext("webgl", { premultipliedAlpha: true, preserveDrawingBuffer: true });\n' +
+        'const VS = "attribute vec2 a_position; varying vec2 v_uv; uniform vec4 u_rect; void main(){ v_uv = a_position; vec2 px = u_rect.xy + a_position * u_rect.zw; gl_Position = vec4(px.x / 960.0 - 1.0, 1.0 - px.y / 360.0, 0.0, 1.0); }";\n' +
+        'function sh(t, s){ const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) { document.getElementById("log").textContent += gl.getShaderInfoLog(o) + "\\n"; window.SHADER_ERROR = gl.getShaderInfoLog(o); } return o; }\n' +
+        'gl.clearColor(0,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);\n' +
+        'const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0,0,1,0,0,1,1,1]), gl.STATIC_DRAW);\n' +
+        'function tex(unit, S, b64){ const tx = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tx); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);\n' +
+        '  gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, S.w, S.h, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0)));\n' +
+        '  [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach((k) => gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST)); [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach((k) => gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE)); }\n' +
+        'SIDES.forEach((S) => {\n' +
+        '  const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, S.fs)); gl.linkProgram(p); gl.useProgram(p);\n' +
+        '  tex(0, S, S.mask); tex(1, S, S.band); tex(2, S, S.glow);\n' +
+        '  gl.uniform1i(gl.getUniformLocation(p, "u_mask"), 0); gl.uniform1i(gl.getUniformLocation(p, "u_band"), 1); gl.uniform1i(gl.getUniformLocation(p, "u_glow"), 2);\n' +
+        '  const loc = gl.getAttribLocation(p, "a_position"); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);\n' +
+        '  gl.uniform4f(gl.getUniformLocation(p, "u_rect"), S.rect.x, S.rect.y, S.rect.w, S.rect.h);\n' +
+        '  const uu = U[S.side]; Object.keys(uu).forEach((k) => { const l = gl.getUniformLocation(p, k), v = uu[k]; if (!l) return; [null, gl.uniform1fv, gl.uniform2fv, gl.uniform3fv, gl.uniform4fv][v.length].call(gl, l, v); });\n' +
+        '  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);\n' +
+        '});\n' +
+        'gl.finish(); window.DONE = true;\n' +
+        '</script></body></html>';
+}
+
+module.exports = { fragment, needle, uniformsFor, webglPage };
