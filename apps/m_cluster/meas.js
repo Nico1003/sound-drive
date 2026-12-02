@@ -4,8 +4,9 @@
  * Gemessen per Pixelanalyse im Browser (Helligkeit, Strahlen vom Mittelpunkt, Zeilen- und Spaltenschnitte), nicht von
  * Hand geschätzt. Hier stehen nur Zahlen; geometry.js baut daraus die Formen. Nichts davon ist ein Bild.
  *
- * Koordinaten: links Bildschirm-px; rechts "gespiegelt" (x_m = 2 * 1020 - x), damit beide Seiten mit demselben
- * Mittelpunkt C = (650, 370) gerechnet werden.
+ * Koordinaten: "Zeichenkoordinaten" des Fotos, links direkt, rechts "gespiegelt" (x_m = 2 * 1020 - x), damit beide
+ * Seiten mit demselben Mittelpunkt C = (650, 370) gerechnet werden. Ins Kombi kommen sie über geometry.place: BMWs
+ * Bögen sind dort 16 % größer und spiegelgleich zur Displaymitte (vermessen im Auto).
  */
 
 // Außenlinie der Kontur (Mitte der Linie), Abstand von C je Grad ab 58° (mathematisch, 0 = rechts, 90 = oben)
@@ -56,43 +57,12 @@ const LABELS = {
         180: [466.5, 242.5], 210: [520, 201.5], 240: [586.5, 180], 270: [661, 166.5], 300: [733, 161.5], 330: [805, 156] } },
     rpm: { h: 29, at: { 0: [1476.5, 569], 1: [1574.5, 552.5], 2: [1636, 459.5], 3: [1669.5, 363], 4: [1622, 282], 5: [1541, 220.5],
         6: [1445, 183], 7: [1342, 167.5], 8: [1235, 159] } },
-    fuel: { h: 20, at: { '1': [262.5, 468.5], '1/2': [290, 534.5], '0': [335.5, 583] } },
-    oil: { h: 20, at: { 150: [1775.5, 482], 100: [1758, 540], 50: [1714.5, 588.5] } },
 };
-
-// Tankanzeige (links, Bildschirm): Außenrand (Außenlinie, Innenlinie) und die helle Innenlinie des Bandes, je [y, x]
-const FUEL = {
-    outer: [[450, 230], [456, 225], [464, 219.5], [472, 215], [480, 211], [488, 210], [496, 210], [504, 210.5], [512, 213], [520, 215],
-        [528, 218], [536, 221], [544, 225], [552, 228.5], [560, 233], [568, 237], [576, 242], [584, 247.5], [592, 253], [600, 259.5],
-        [608, 266.5], [614, 274], [619, 283], [622.5, 293], [624.5, 305], [625, 332]],
-    inner: [[462, 228], [472, 221], [480, 217], [488, 215], [496, 215], [504, 216.5], [512, 218], [520, 221], [528, 224], [536, 227.5],
-        [544, 231.5], [552, 234.5], [560, 238.5], [568, 243.5], [576, 248.5], [584, 254.5], [592, 260], [600, 267], [606, 274], [611, 283],
-        [615, 293], [618, 305], [619, 332]],
-    band: [[464, 247], [472, 239], [480, 234.5], [488, 233.5], [496, 235], [504, 238], [512, 242], [520, 246.5], [528, 250.5], [536, 254.5],
-        [544, 259.5], [552, 264.5], [560, 270.5], [568, 277], [576, 284], [584, 291.5], [590, 298], [595, 306], [598, 316], [600.5, 328],
-        [602.5, 340], [604, 352], [605, 364]],
-    // Skala entlang der Bandlinie (gemessen an Zeiger, Strichen und Ziffern): Wert -> Punkt auf der Bandlinie
-    knots: [[1, [247, 464]], [0.75, [237, 505]], [0.5, [253, 533]], [0.25, [272, 561]], [0, [334, 601]]],
-    pump: [205, 574, 15, 22],    // Zapfsäule [x, y, w, h] und Pfeil rechts daneben
-};
-// Ölanzeige = Tankanzeige gespiegelt und verschoben: x' = OIL_X - x, y' = y + OIL_DY
-const OIL_X = 2050, OIL_DY = 4;
 
 // Feste Elemente (Bildschirm)
 const POS = {
-    speed: { right: 727, base: 407, h: 53 },              // Digitaltempo
-    speedUnit: { x: 743, base: 407, size: 27 },             // "km/h" fett
-    lineL: { x0: 502, x1: 796, y: 420, ax0: 470, ax1: 498, sx0: 446 },   // Linie, Akzentbalken, drei Schrägstriche
-    lineR: { x0: 1245, x1: 1543, y: 422, ax0: 1547, ax1: 1580, sx1: 1599 },
-    gear: { x: 1321, base: 408, h: 60 },
-    gearSym: { x: 1398, y: 373, w: 41 },
     unitL: { x: 591, base: 607, size: 26 },                 // "km/h" grau im Tacho
     unitR: { right: 1484, base: 608, size: 26 },            // "1/min x1000" grau
-    row: 668,                                               // Grundlinie der Infozeile
-    range: { icon: 318, right: 414, unit: 421, size: 40, unitSize: 30 },
-    clock: { x: 498, size: 40 },
-    street: { x: 1021, size: 39 },
-    temp: { right: 1594, unit: 1603, size: 40, unitSize: 30 },
 };
 
-module.exports = { RC_TOP, RC_ROWS, BOTTOM, RIM_GAP, STEP, KNOTS, PIVOT, LABELS, FUEL, OIL_X, OIL_DY, POS };
+module.exports = { RC_TOP, RC_ROWS, BOTTOM, RIM_GAP, STEP, KNOTS, PIVOT, LABELS, POS };

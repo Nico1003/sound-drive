@@ -1,9 +1,10 @@
 'use strict';
 /**
- * M Kombi – die statischen Teile des Kombis, nachgezeichnet nach den Messwerten des Referenzfotos (meas.js,
- * geometry.js): doppelte Kontur, Kerben und Zähne als Teilstriche (alle auf den gemessenen Zielpunkt gerichtet), weich
- * auslaufende graue Streifen an den großen Strichen, Skalenziffern an ihren gemessenen Stellen, Tank- und Ölanzeige mit
- * Doppelrand und Bandlinie, Linien unter Digitaltempo und Gang, Beschriftung. Eigene Formen, keine Logos, kein Bild.
+ * M Kombi – die statischen Teile von Tacho und Drehzahlmesser, nachgezeichnet nach den Messwerten des Referenzfotos
+ * (meas.js, geometry.js): doppelte Kontur, Kerben und Zähne als Teilstriche (alle auf den gemessenen Zielpunkt
+ * gerichtet), weich auslaufende graue Streifen an den großen Strichen, Skalenziffern an ihren gemessenen Stellen,
+ * Beschriftung. Je Seite auf BMWs eigene Bögen eingepasst (geometry.place). Eigene Formen,
+ * keine Logos, kein Bild. Tank, Öl und Infozeile zeichnet die App nicht: dort scheint BMWs Anzeige durch.
  *
  * Gezeichnet wird einmal (nie je Bild):
  *   - fürs Kombi als Graustufen-Maske je Seite (mask()); der Shader legt Farben, Zeiger, Band und Glühen darüber;
@@ -11,11 +12,10 @@
  *
  *   draw(cv, opts)   opts: k (Maßstab), ox, oy (Versatz), colour (farbige Bereiche), rpmMax, redline (x1000),
  *                    side ('L' | 'R' | beide), part ('base' | 'top' | beide)
- *   mask(side, opts) -> { w, h, pixels } r8 in der Größe von RECT_L / RECT_R
+ *   mask(side, opts) -> { w, h, pixels } r8 in der Größe von geometry.screenRect(side).scr
  */
 const Gm = require('./geometry');
 const MF = require('./mfont');
-const Me = require('./meas');
 const { Canvas } = require('./kit/canvas');
 
 const WHITE = '#f2f2f2';
@@ -107,144 +107,57 @@ function rpmZone(S, o) {
     }
 }
 
-/* ---------- Tank (links) und Öl (rechts) ---------- */
-/** Punkt des Linienzugs, den der Strahl von p gegen u trifft (für die Zähne am Rand) */
-function hit(pts, p, u) {
-    let best = pts[0], bd = Infinity;
-    pts.forEach((q) => {
-        const dx = q[0] - p[0], dy = q[1] - p[1], al = dx * u[0] + dy * u[1], perp = Math.abs(dx * u[1] - dy * u[0]);
-        if (al < 0 && perp < bd) { bd = perp; best = q; }
-    });
-    return best;
-}
-function small(S, side, o) {
-    const g = Gm.small(side), right = side === 'R';
-    const track = g.span(0, 1);                                      // die Skalenspur (Bandlinie) von 0 bis 1
-    if (o.part !== 'top') {
-        // dezente Spur über die ganze Skala: schwacher Grauverlauf innen an der Bandlinie (der Füllstand liegt hell darüber)
-        for (let k = 0; k < 24; k += 2) {
-            const v = Math.round(60 * (1 - k / 24));
-            const P = track.map((q) => add(q, Gm.toPivot(q, side), 1 + k)), Q = track.map((q) => add(q, Gm.toPivot(q, side), 3.6 + k));
-            S.fill(P.concat(Q.reverse()), grey(v, 0.35));
-        }
-    }
-    if (o.part === 'base') return;
-    // Rand: dünne Außenlinie, kräftige Innenlinie, oben mit einer runden Kappe verbunden
-    S.polyline(g.outer, 1.8, WHITE);
-    S.polyline(g.inner, 2.4, grey(236));
-    const o0 = g.outer[0], i0 = g.inner[0], mid = [(o0[0] + i0[0]) / 2, Math.min(o0[1], i0[1]) - 3.5];
-    S.polyline([o0, [o0[0] + (mid[0] - o0[0]) * 0.5, mid[1] + 1], mid, [i0[0] + (mid[0] - i0[0]) * 0.5, mid[1] + 1], i0], 1.8, WHITE);
-    // die Spur selbst: dünn und grau (hell wird sie, wo der Füllstand ist)
-    S.polyline(track, 1.4, grey(150, 0.85));
-    // Zähne an der Innenlinie des Randes (Viertel) und weiche Streifen, auf den Zielpunkt gerichtet
-    [0.25, 0.5, 0.75].forEach((v) => {
-        const p = g.pos(v), u = Gm.toPivot(p, side), q = hit(g.inner, p, u);
-        S.line(q, add(q, u, 7), 2, WHITE);
-        streak(S, add(p, u, 2), u, 44, 2.4, 190, 0.32);
-    });
-    const lab = right ? Gm.LABELS.oil : Gm.LABELS.fuel;
-    Object.keys(lab.at).forEach((k) => {
-        const c = lab.at[k];
-        S.mtext(k, c[0], c[1] + lab.h / 2, lab.h, '#ffffff', Object.assign({ align: 'center' }, MF.STYLES.scale));
-    });
-    if (!o.colour) return;
-    smallZones(S, side);
-}
-/** farbige Bereiche als kräftige Abschnitte auf der Spur, mit runden Enden, nichts ragt über den Rand */
-function smallZones(S, side) {
-    const g = Gm.small(side), zone = (v0, v1, col) => S.polyline(g.span(v0, v1), 4.4, col);
-    if (side !== 'R') zone(0, 0.11, RED);                           // Reserve
-    else { zone(0.9, 1, RED); zone(0, 0.07, BLUE); }                 // über 140 °C, kalt
-}
-
 /* ---------- Symbole ---------- */
-/** Zapfsäule (Kasten ab x, y oben links, Höhe h), optional Pfeil rechts / links */
-function pump(S, x, y, h, c, arrowRight, arrowLeft) {
-    const w = h * 0.6;
-    S.fill([[x, y + h * 0.06], [x + w, y + h * 0.06], [x + w, y + h], [x, y + h]], c);
-    S.fill([[x + w * 0.2, y + h * 0.18], [x + w * 0.8, y + h * 0.18], [x + w * 0.8, y + h * 0.42], [x + w * 0.2, y + h * 0.42]], '#000000');
-    S.polyline([[x + w, y + h * 0.28], [x + w * 1.34, y + h * 0.4], [x + w * 1.34, y + h * 0.82], [x + w * 1.16, y + h * 0.88]], h * 0.09, c);
-    if (arrowRight) { const ax = x + w * 1.7, ay = y + h * 0.62; S.fill([[ax, ay - h * 0.2], [ax + h * 0.28, ay], [ax, ay + h * 0.2]], c); }
-    if (arrowLeft) { const ax = x - h * 0.15, ay = y + h * 0.5; S.fill([[ax, ay - h * 0.2], [ax - h * 0.32, ay], [ax, ay + h * 0.2]], c); S.line([ax, ay], [ax + h * 0.12, ay], h * 0.12, c); }
-}
-/** Ölkanne mit Tropfen */
-function oilCan(S, x, y, h, c) {
-    const w = h * 1.6;
-    S.polyline([[x, y + h * 0.35], [x + w * 0.22, y + h * 0.5], [x + w * 0.22, y + h * 0.9], [x + w * 0.78, y + h * 0.9], [x + w, y + h * 0.4], [x + w * 0.78, y + h * 0.5], [x + w * 0.22, y + h * 0.5]], h * 0.11, c);
-    S.line([x + w * 0.45, y + h * 0.5], [x + w * 0.45, y + h * 0.25], h * 0.11, c);
-    S.line([x + w * 0.36, y + h * 0.22], [x + w * 0.54, y + h * 0.22], h * 0.11, c);
-    S.fill([[x + w * 1.04, y + h * 0.62], [x + w * 1.1, y + h * 0.82], [x + w * 0.98, y + h * 0.82]], c);
-}
-/** Gang-Symbol: drei Balken, die oberen zwei rechts nach unten abgeknickt (Werte aus dem Foto) */
-function gearSymbol(S, c) {
-    const g = Gm.POS.gearSym, x0 = g.x, x1 = g.x + g.w;
-    [[373, 383, 6], [388, 397, 4], [402, 408, 0]].forEach((b) => {
-        const k = b[2], xk = x1 - 12;
-        S.fill([[x0, b[0]], [xk, b[0]], [x1, b[0] + k], [x1, b[1] + Math.min(k, 3)], [xk, b[1]], [x0, b[1]]], c);
-    });
-}
-/** Linie unter Digitaltempo / Gang: dünne Linie, Akzentbalken mit schrägen Enden, drei Schrägstriche außen */
-function speedLine(S, side) {
-    const L = side === 'L' ? Gm.POS.lineL : Gm.POS.lineR;
-    S.line([L.x0, L.y + 0.5], [L.x1, L.y + 0.5], 2.4, grey(238));
-    S.fill([[L.ax0 + 3, L.y - 2.5], [L.ax1 + 3, L.y - 2.5], [L.ax1, L.y + 3.2], [L.ax0, L.y + 3.2]], WHITE);
-    // drei feine Schrägstriche dicht am Akzent (außen)
-    const xs = side === 'L' ? [L.ax0 - 21, L.ax0 - 14.5, L.ax0 - 8] : [L.ax1 + 4, L.ax1 + 10.5, L.ax1 + 17];
-    xs.forEach((x) => S.fill([[x + 3, L.y - 2.5], [x + 5.2, L.y - 2.5], [x + 2.2, L.y + 3.2], [x, L.y + 3.2]], grey(235, 0.85)));
-}
-
 /* ---------- alles Statische ---------- */
+/** Zeichenfeld einer Seite, auf BMWs Bögen eingepasst (geometry.place) */
+function sideS(cv, side, o) {
+    const t = Gm.place(side, o);
+    return scaled(cv, o.k * t.s, o.ox + o.k * t.tx, o.oy + o.k * t.ty);
+}
 function draw(cv, opts) {
     const o = Object.assign({ k: 1, ox: 0, oy: 0, colour: true, rpmMax: 8, redline: 7, side: 'both' }, opts || {});
-    const S = scaled(cv, o.k, o.ox, o.oy), P = Gm.POS;
-    if (o.side !== 'R') { gauge(S, 'L', o); small(S, 'L', o); }
-    if (o.side !== 'L') { gauge(S, 'R', o); small(S, 'R', o); }
-    if (o.part === 'base') return;
+    const P = Gm.POS;
     if (o.side !== 'R') {
-        speedLine(S, 'L');
-        S.text('km/h', P.speedUnit.x, P.speedUnit.base, P.speedUnit.size, '#ffffff', { font: 'bold' });
-        S.text('km/h', P.unitL.x, P.unitL.base, P.unitL.size, GREY, { font: 'label', align: 'center' });
-        const f = Me.FUEL.pump;
-        pump(S, f[0], f[1], f[3], WHITE, true);
-        pump(S, P.range.icon + 6, P.row - 26, 26, WHITE, false, true);
+        const S = sideS(cv, 'L', o);
+        gauge(S, 'L', o);
+        if (o.part !== 'base') S.text('km/h', P.unitL.x, P.unitL.base, P.unitL.size, GREY, { font: 'label', align: 'center' });
     }
     if (o.side !== 'L') {
-        speedLine(S, 'R');
-        S.text('1/min x1000', P.unitR.right, P.unitR.base, P.unitR.size, GREY, { font: 'label', align: 'right' });
-        oilCan(S, 1806, 590, 14, WHITE);
-        S.text('°C', 1822, 586, 26, WHITE, { font: 'label' });
+        const S = sideS(cv, 'R', o);
+        gauge(S, 'R', o);
+        if (o.part !== 'base') S.text('1/min x1000', P.unitR.right, P.unitR.base, P.unitR.size, GREY, { font: 'label', align: 'right' });
     }
 }
 
 /**
- * Deckfläche einer Seite (Bildschirm): dort ist die App im Kombi schwarz und deckend, sonst durchsichtig (BMWs Inhalt
- * bleibt sichtbar). Das Instrument bis zur Mitte, die kleine Anzeige zwischen Rand und Tacho, die Infozeile.
+ * Deckfläche einer Seite (Zeichenkoordinaten): das Instrument innen bis zur Mitte. Dort ist die App im Kombi schwarz
+ * und deckend (BMWs eigene Skala und Zeiger darunter verschwinden), überall sonst durchsichtig: Tank, Öl, Reichweite,
+ * Uhrzeit, Temperatur und alles andere zeigt BMW selbst. In der Maske bleibt zusätzlich ein Fenster frei
+ * (geometry.HOLES): dort scheinen BMWs Digitaltempo mit km/h und der Gang durch.
  */
 function coverPolys(side) {
-    const T = side === 'R' ? (p) => Gm.mirror(p) : (p) => p, M = (p) => (side === 'R' ? Gm.mirror(p) : p);
-    const out = [];
+    const T = side === 'R' ? (p) => Gm.mirror(p) : (p) => p;
     const gauge = Gm.outlineM(side).map(T);
     gauge.push(T([928, 100]), T([928, 602]));
-    out.push(gauge);
-    // kleine Anzeige: ihr Außenrand und die untere linke Kontur des Instruments
-    const g = Gm.small(side), lower = Gm.outlineM(side).filter((p) => p[1] >= 438 && p[0] < 480).map(T);
-    out.push(g.outer.concat(lower));
-    out.push([[296, 624], [664, 624], [664, 678], [296, 678]].map(M));
-    return out;
+    return [gauge];
 }
 
-/** Graustufen-Maske einer Seite für das Kombi (r8, Größe des Zeichenrechtecks): die Deckfläche als Wert 2,
- * darüber die statische Zeichnung. Der Shader macht alles ab Wert 1 deckend. */
+/** Graustufen-Maske einer Seite für das Kombi (r8, Größe des Bildschirmrechtecks screenRect): die Deckfläche als
+ * Wert 2, darüber die statische Zeichnung. Der Shader macht alles ab Wert 1 deckend. */
 function mask(side, opts) {
-    const R = side === 'R' ? Gm.RECT_R : Gm.RECT_L;
+    const o = Object.assign({}, opts);
+    const R = Gm.screenRect(side, o).scr;
     const cv = new Canvas(R.w, R.h);
     cv.clear([0, 0, 0, 255]);
-    const S = scaled(cv, 1, -R.x, -R.y);
+    const so = Object.assign({}, o, { k: 1, ox: -R.x, oy: -R.y });
+    const S = sideS(cv, side, so);
     coverPolys(side).forEach((poly) => S.fill(poly, [2, 2, 2, 255]));
-    draw(cv, Object.assign({}, opts, { k: 1, ox: -R.x, oy: -R.y, colour: false, side: side }));
+    const h = Gm.HOLES[side];
+    S.fill([[h.x, h.y], [h.x + h.w, h.y], [h.x + h.w, h.y + h.h], [h.x, h.y + h.h]], [0, 0, 0, 255]);   // BMWs Tempo / Gang
+    draw(cv, Object.assign({}, so, { colour: false, side: side }));
     const px = Buffer.alloc(R.w * R.h);
     for (let i = 0; i < px.length; i++) px[i] = cv.d[i * 4];
     return { w: R.w, h: R.h, pixels: px };
 }
 
-module.exports = { draw, mask, scaled, gearSymbol, pump, rpmZone, smallZones, coverPolys, WHITE, GREY, RED, YELLOW, BLUE };
+module.exports = { draw, mask, scaled, sideS, rpmZone, coverPolys, WHITE, GREY, RED, YELLOW, BLUE };

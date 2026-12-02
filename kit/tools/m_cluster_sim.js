@@ -33,12 +33,9 @@ function num(q, k, d) { const v = q.get(k); return v === null || v === '' ? d : 
 
 function frame(q) {
     const scale = Math.max(0.3, Math.min(1, num(q, 'scale', 1)));
-    const st = {
-        speed: num(q, 'speed', 0), rpm: num(q, 'rpm', 800), fuel: q.get('fuel') === 'x' ? null : num(q, 'fuel', 0.6),
-        oil: q.get('oil') === 'x' ? null : num(q, 'oil', 90), gear: q.get('gear') || 'P', gearSym: /^\d$/.test(q.get('gear') || ''),
-        range: num(q, 'range', 427), clock: q.get('clock') || '11:52', temp: num(q, 'temp', 20.5), street: q.get('street') || '',
-    };
-    const o = { k: scale, rpmMax: num(q, 'rpmMax', 8), redline: num(q, 'redline', 7), street: !!st.street, zones: q.get('zones') === '1' ? Gm.freeZones({}) : null };
+    const st = { speed: num(q, 'speed', 0), rpm: num(q, 'rpm', 800) };
+    const fit = { scale: num(q, 'fitScale', 116), x: num(q, 'fitX', 0), y: num(q, 'fitY', 0) };
+    const o = { k: scale, rpmMax: num(q, 'rpmMax', 8), redline: num(q, 'redline', 7), fit, zones: q.get('zones') === '1' ? Gm.freeZones() : null };
     const cv = new Canvas(Math.round(Gm.W * scale), Math.round(Gm.H * scale));
     const t0 = Date.now();
     View.drawFrame(cv, st, o);
@@ -67,41 +64,40 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8"><title>
 <div class="bar" id="ctl"></div>
 <script>
 const C = [
- ['speed','Tempo (km/h)',0,330,1,0], ['rpm','Drehzahl (U/min)',0,8000,10,800], ['fuel','Tank (0..1)',0,1,0.01,0.62],
- ['oil','Öl (°C)',30,160,1,90], ['temp','Außen (°C)',-20,45,0.5,20.5], ['range','Reichweite (km)',0,900,1,427],
+ ['speed','Tempo (km/h)',0,330,1,0], ['rpm','Drehzahl (U/min)',0,8000,10,800],
+ ['fitScale','Größe (%)',105,125,0.5,116], ['fitX','Lage seitlich (px, + außen)',-20,20,1,0], ['fitY','Lage senkrecht (px, + unten)',-20,20,1,0],
 ];
-const S = { gear:'P', clock:'11:52', street:'Musterstraße', rpmMax:8, redline:7, zones:0, scale:0.5 };
+const S = { rpmMax:8, redline:7, zones:0, scale:0.5 };
 const ctl = document.getElementById('ctl');
 C.forEach(([k,l,mn,mx,st,v]) => { S[k]=v; const L=document.createElement('label'); L.innerHTML=l+' <b id="v_'+k+'">'+v+'</b><input type=range min='+mn+' max='+mx+' step='+st+' value='+v+' id="r_'+k+'">'; ctl.appendChild(L);
  L.querySelector('input').oninput=(e)=>{ stop(); S[k]=+e.target.value; document.getElementById('v_'+k).textContent=S[k]; }; });
 const sel=(k,l,opts)=>{ const L=document.createElement('label'); L.innerHTML=l+'<select id="s_'+k+'">'+opts.map(o=>'<option'+(String(o)===String(S[k])?' selected':'')+'>'+o+'</option>').join('')+'</select>'; ctl.appendChild(L); L.querySelector('select').onchange=(e)=>{ S[k]=isNaN(+e.target.value)?e.target.value:+e.target.value; }; };
-sel('gear','Gang',['P','R','N','D','1','2','3','4','5','6','7','8']); sel('rpmMax','Skala bis',[6,7,8]); sel('redline','Rot ab',[4.5,5,5.5,6,6.5,7,7.5]);
+sel('rpmMax','Skala bis',[6,7,8]); sel('redline','Rot ab',[4.5,5,5.5,6,6.5,7,7.5]);
 sel('zones','Freie Zonen zeigen',[0,1]); sel('scale','Größe',[0.5,0.75,1]);
-const tx=document.createElement('label'); tx.innerHTML='Straße<input id="t_street" value="Musterstraße">'; ctl.appendChild(tx); tx.querySelector('input').oninput=(e)=>{S.street=e.target.value;};
 let busy=false, last='', anim=null, frames=0, t0=performance.now();
 const img=document.getElementById('view'), info=document.getElementById('info');
-function q(){ const o={}; ['speed','rpm','fuel','oil','temp','range','gear','clock','street','rpmMax','redline','zones','scale'].forEach(k=>o[k]=S[k]); return new URLSearchParams(o).toString(); }
+function q(){ const o={}; ['speed','rpm','fitScale','fitX','fitY','rpmMax','redline','zones','scale'].forEach(k=>o[k]=S[k]); return new URLSearchParams(o).toString(); }
 async function tick(){ if(anim) anim(); const s=q(); if(!busy && s!==last){ busy=true; last=s; const r=await fetch('/frame.png?'+s); const ms=r.headers.get('X-Draw-Ms'); const b=await r.blob(); const u=URL.createObjectURL(b); img.onload=()=>URL.revokeObjectURL(u); img.src=u; frames++; busy=false;
   const dt=(performance.now()-t0)/1000; if(dt>1){ info.textContent=(frames/dt).toFixed(1)+' Bilder/s, Zeichnen '+ms+' ms'; frames=0; t0=performance.now(); } }
  setTimeout(tick, 15); }
-function sync(){ C.forEach(([k])=>{ const r=document.getElementById('r_'+k); r.value=S[k]; document.getElementById('v_'+k).textContent=Math.round(S[k]*100)/100; }); document.getElementById('s_gear').value=S.gear; }
+function sync(){ C.forEach(([k])=>{ const r=document.getElementById('r_'+k); r.value=S[k]; document.getElementById('v_'+k).textContent=Math.round(S[k]*100)/100; }); }
 function stop(){ anim=null; document.querySelectorAll('button').forEach(b=>b.classList.remove('on')); }
 // einfache Fahrphysik: Übersetzungen eines Achtgang-Automaten, Schaltpunkt kurz vor dem roten Bereich
 const R=[0,5.0,3.2,2.14,1.72,1.31,1.0,0.82,0.64], K=3.15*60/(0.335*2*Math.PI)/3.6;
 function rpmFor(v,g){ return Math.max(780, v*R[g]*K); }
 function drive(){ stop(); document.getElementById('drive').classList.add('on'); let t=0, v=0, g=1, last=performance.now(), phase=0;
  anim=()=>{ const now=performance.now(), dt=Math.min(0.5,(now-last)/1000); last=now; t+=dt;
-  if(phase===0){ S.gear='P'; S.speed=0; S.rpm=800+20*Math.sin(t*9); if(t>2){phase=1;t=0;} }
-  else if(phase===1){ const shift=(S.redline-0.3)*1000; v+=dt*(g<3?9:g<5?5:2.6); S.rpm=rpmFor(v,g); if(S.rpm>shift&&g<8){g++;} S.gear=String(g); S.speed=v; if(v>250){phase=2;t=0;} }
-  else if(phase===2){ v=Math.max(0,v-dt*11); if(rpmFor(v,g)<1300&&g>1)g--; S.rpm=rpmFor(v,g); S.speed=v; S.gear=String(g); if(v<=0){phase=3;t=0;} }
-  else { S.gear='D'; S.speed=0; S.rpm=760; if(t>2){phase=0;t=0;v=0;g=1;} }
-  S.oil=Math.min(105,S.oil+dt*0.4); S.fuel=Math.max(0,S.fuel-dt*0.0015); S.range=Math.round(S.fuel*700); sync(); };
+  if(phase===0){ S.speed=0; S.rpm=800+20*Math.sin(t*9); if(t>2){phase=1;t=0;} }
+  else if(phase===1){ const shift=(S.redline-0.3)*1000; v+=dt*(g<3?9:g<5?5:2.6); S.rpm=rpmFor(v,g); if(S.rpm>shift&&g<8){g++;} S.speed=v; if(v>250){phase=2;t=0;} }
+  else if(phase===2){ v=Math.max(0,v-dt*11); if(rpmFor(v,g)<1300&&g>1)g--; S.rpm=rpmFor(v,g); S.speed=v; if(v<=0){phase=3;t=0;} }
+  else { S.speed=0; S.rpm=760; if(t>2){phase=0;t=0;v=0;g=1;} }
+  sync(); };
 }
 function sweep(){ stop(); document.getElementById('full').classList.add('on'); let t=0,last=performance.now();
- anim=()=>{ const now=performance.now(); t+=(now-last)/1000; last=now; const f=0.5-0.5*Math.cos(t*0.8); S.speed=f*330; S.rpm=f*S.rpmMax*1000; S.fuel=1-f; S.oil=50+f*100; S.gear=String(1+Math.round(f*7)); sync(); };
+ anim=()=>{ const now=performance.now(); t+=(now-last)/1000; last=now; const f=0.5-0.5*Math.cos(t*0.8); S.speed=f*330; S.rpm=f*S.rpmMax*1000; sync(); };
 }
 document.getElementById('drive').onclick=drive; document.getElementById('full').onclick=sweep;
-document.getElementById('stand').onclick=()=>{ stop(); Object.assign(S,{speed:0,rpm:800,gear:'P'}); sync(); };
+document.getElementById('stand').onclick=()=>{ stop(); Object.assign(S,{speed:0,rpm:800}); sync(); };
 tick();
 </script></body></html>`;
 

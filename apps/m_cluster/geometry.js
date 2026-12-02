@@ -13,7 +13,8 @@
  *   angleOf(f, scale)      Winkel zum Skalenanteil f (0..1); scale 'speed' | 'rpm' (Stützstellen = große Teilstriche)
  *   toPivot(p, side)       Einheitsvektor vom Punkt p (Bildschirm) zum Zielpunkt der Striche und Zeiger
  *   outline(side)          Außenlinie als Linienzug (Bildschirm), inline(side) die Innenlinie
- *   small(side)            Tank / Öl: { outer, inner, band } Linienzüge, pos(v) Punkt auf der Bandlinie
+ *   place(side, o)         Einpassung auf BMWs Bögen: Bildschirm = s * Punkt + t (fwd, screenRect, boxOn)
+ *   freeZones()            Zonen, die immer frei bleiben (Kontrollleuchten links/rechts, Mitte)
  *
  * Node 8: kein ?., ??, Objekt-Spread.
  */
@@ -127,51 +128,6 @@ function inline(side) {
     return [[st.x1 - 3, st.y + 1]].concat(inn).map((p) => S(p, side));
 }
 
-/* ---------- Tank (links) und Öl (rechts) ---------- */
-const OIL = (p) => [M.OIL_X - p[0], p[1] + M.OIL_DY];
-function yxToPts(list) { return list.map((yx) => [yx[1], yx[0]]); }
-function arcLen(pts) { const s = [0]; for (let i = 1; i < pts.length; i++) s.push(s[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])); return s; }
-function along(pts, s, t) {
-    const L = s[s.length - 1] * t;
-    let i = 0;
-    while (i < s.length - 2 && s[i + 1] < L) i++;
-    const k = s[i + 1] > s[i] ? (L - s[i]) / (s[i + 1] - s[i]) : 0;
-    return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * k, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * k];
-}
-const SMALL_L = { outer: yxToPts(M.FUEL.outer), inner: yxToPts(M.FUEL.inner), band: yxToPts(M.FUEL.band) };
-const BAND_S = arcLen(SMALL_L.band);
-// Stützstellen der Skala als Anteil der Bandlinie (nächster Punkt des Linienzugs)
-const KNOT_T = M.FUEL.knots.map((k) => {
-    let best = 0, bd = Infinity;
-    for (let i = 0; i <= 400; i++) { const p = along(SMALL_L.band, BAND_S, i / 400), d = Math.hypot(p[0] - k[1][0], p[1] - k[1][1]); if (d < bd) { bd = d; best = i / 400; } }
-    return [k[0], best];
-});
-/** Linienzüge der kleinen Anzeige (Bildschirm) und Punkt / Richtung zum Wert v (0..1) */
-function small(side) {
-    const T = side === 'R' ? OIL : (p) => p;
-    return {
-        outer: SMALL_L.outer.map(T), inner: SMALL_L.inner.map(T), band: SMALL_L.band.map(T),
-        /** Punkt auf der Bandlinie zum Wert v (1 oben, 0 unten), zwischen den gemessenen Stützstellen */
-        pos(v) {
-            v = Math.max(0, Math.min(1, v));
-            const K = KNOT_T;
-            let i = 0;
-            while (i < K.length - 2 && K[i + 1][0] > v) i++;
-            const a = K[i], b = K[i + 1], t = a[1] + (b[1] - a[1]) * (a[0] - v) / (a[0] - b[0]);
-            return T(along(SMALL_L.band, BAND_S, t));
-        },
-        /** Bandlinie von Wert v0 bis v1 als Linienzug */
-        span(va, vb) {
-            const out = [], n = 24;
-            for (let i = 0; i <= n; i++) out.push(this.pos(va + (vb - va) * i / n));
-            return out;
-        },
-        T: T,
-    };
-}
-// Stellung des kleinen Zeigers: wie die großen auf den Zielpunkt gerichtet
-const SMALL = { needleLen: 42 };        // vom Rand über das Band, endet vor den Ziffern
-
 /* ---------- Zifferblattfläche (im Nachtbild unsichtbar; ihr Rand trägt das Glühen) ----------
  * gespiegelte Koordinaten, nach Foto: innen an den Ziffern entlang, unten waagrecht knapp über 0 / 30 (dort liegt die
  * hell leuchtende Kante des Glühens), rechts schräg wie die Fläche im Tageslichtfoto. */
@@ -183,20 +139,62 @@ const FACE_M = {
 };
 function facePoly(side) { side = side === 'R' ? 'R' : 'L'; return FACE_M[side].map((p) => S(p, side)); }
 
-/* ---------- Zonen, die immer frei bleiben ---------- */
-function freeZones(o) {
-    o = o || {};
-    const l = o.left !== undefined ? o.left : 190, r = o.right !== undefined ? o.right : 70;
-    const z = [{ id: 1, name: 'links', x: 0, y: 0, w: l, h: H }, { id: 2, name: 'rechts', x: W - r, y: 0, w: r, h: H }];
-    if (o.center !== false) z.push({ id: 3, name: 'Mitte', x: 930, y: 0, w: 2 * AXIS - 2 * 930, h: H });
-    return z;
+/* ---------- Einpassung auf BMWs eigene Instrumente ----------
+ * Alle Formen oben sind in den Koordinaten des Referenzfotos gerechnet ("Zeichenkoordinaten"). Im Kombi liegen BMWs
+ * eigene Bögen 16 % größer und spiegelgleich zur Displaymitte (960): vermessen aus einem Foto im Auto, in dem beide
+ * zu sehen waren (Homographie über 21 Skalenziffern, Rest unter 1 px; Konturabstand danach im Mittel 1,2 px).
+ * Bildschirm = s * Zeichenpunkt + t, je Seite; rechts gespiegelt: x' = 960 + (960 - links(2 * AXIS - x)).
+ * Feinjustage (Einstellungen): fit.scale in %, fit.x px nach außen, fit.y px nach unten. */
+const FIT = { s: 1.16, q: [514.9, 341.7] };    // Maßstab und Bildschirmlage von C (links)
+const MID = W / 2;
+function place(side, o) {
+    const f = (o && o.fit) || {};
+    const s = f.scale ? Math.max(0.9, Math.min(1.3, f.scale / 100)) : FIT.s;
+    const qx = FIT.q[0] - (Number(f.x) || 0), qy = FIT.q[1] + (Number(f.y) || 0);
+    const txL = qx - s * C[0], ty = qy - s * C[1];
+    return side === 'R' ? { s, tx: 2 * MID - 2 * AXIS * s - txL, ty } : { s, tx: txL, ty };
 }
+/** Zeichenpunkt -> Bildschirm (eingepasst) */
+function fwd(p, side, o) { const t = place(side, o); return [t.s * p[0] + t.tx, t.s * p[1] + t.ty]; }
+
+/* ---------- Zonen, die immer frei bleiben (Bildschirm) ----------
+ * Kontrollleuchten liegen außen neben BMWs Bögen (im Foto die Parkbremse rechts bei x 1842..1903), die Mitte gehört
+ * Check-Control, Fahrzeugbild und Hinweisen. Fest, unabhängig von der Feinjustage: dort zeichnet die App nie. */
+const ZONES = [
+    { id: 1, name: 'links', x: 0, y: 0, w: 79, h: H },
+    { id: 2, name: 'rechts', x: W - 79, y: 0, w: 79, h: H },
+    { id: 3, name: 'Mitte', x: 840, y: 0, w: 240, h: H },
+];
+function freeZones() { return ZONES.map((z) => Object.assign({}, z)); }
+/** Fenster in der Deckfläche (Zeichenkoordinaten): dort bleibt die App durchsichtig, BMWs eigenes Digitaltempo mit
+ * km/h und der Gang (mit Linie darunter) scheinen durch. Groß genug für vierstellig / Gang mit Symbol. */
+const HOLES = {
+    L: { x: 440, y: 340, w: 368, h: 92 },
+    R: { x: 1234, y: 336, w: 372, h: 96 },
+};
+/** Zeichenrechtecke (Zeichenkoordinaten) */
 const RECT_L = { x: 190, y: 88, w: 740, h: 612 };
 const RECT_R = { x: 2 * AXIS - (RECT_L.x + RECT_L.w), y: RECT_L.y, w: RECT_L.w, h: RECT_L.h };
+/** Wo eine Seite im Kombi liegt: scr = Bildschirmrechteck (ganzzahlig, außerhalb der Zonen), nat = dasselbe in
+ * Zeichenkoordinaten (für den Shader), t = Einpassung */
+function screenRect(side, o) {
+    const t = place(side, o), R = side === 'R' ? RECT_R : RECT_L;
+    const lo = side === 'R' ? 1080 : 79, hi = side === 'R' ? W - 79 : 840;
+    const x0 = Math.max(lo, Math.ceil(t.s * R.x + t.tx)), x1 = Math.min(hi, Math.floor(t.s * (R.x + R.w) + t.tx));
+    const y0 = Math.max(0, Math.ceil(t.s * R.y + t.ty)), y1 = Math.min(H, Math.floor(t.s * (R.y + R.h) + t.ty));
+    const scr = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    const nat = { x: (x0 - t.tx) / t.s, y: (y0 - t.ty) / t.s, w: scr.w / t.s, h: scr.h / t.s };
+    return { scr, nat, t };
+}
+/** Rechteck in Zeichenkoordinaten -> ganzzahliges Bildschirmrechteck (für kleine Bildebenen) */
+function boxOn(box, side, o) {
+    const t = place(side, o), x0 = Math.floor(t.s * box.x + t.tx), y0 = Math.floor(t.s * box.y + t.ty);
+    return { x: x0, y: y0, w: Math.ceil(t.s * (box.x + box.w) + t.tx) - x0, h: Math.ceil(t.s * (box.y + box.h) + t.ty) - y0, t };
+}
 
 module.exports = {
     W, H, AXIS, C, PIVOT, A0, A1, RIM, SPEED_MAX, POS: M.POS, LABELS: M.LABELS, STEP: M.STEP, BOTTOM: M.BOTTOM, KNOTS: M.KNOTS,
-    SMALL, RECT_L, RECT_R,
+    RECT_L, RECT_R, FIT, ZONES, HOLES,
     dir, polar, rc, at, toPivot, angleOf, fOf, mirror, mx, S, offset, outline, inline, outlineM, speedTicks, rpmTicks,
-    small, facePoly, freeZones,
+    facePoly, freeZones, place, fwd, screenRect, boxOn,
 };

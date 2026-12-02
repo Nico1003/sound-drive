@@ -2,7 +2,8 @@
 /**
  * M Kombi – der Fragment-Shader einer Kombi-Seite (GLSL ES 1.00, Effektebene des Cluster-Renderers).
  *
- * Alles Aufwendige ist vorberechnet (fields.js) und kommt als drei Graustufen-Texturen derselben Größe:
+ * Alles Aufwendige ist vorberechnet (fields.js) und kommt als drei Graustufen-Texturen derselben Größe (eingepasst,
+ * Bildschirmauflösung; der Shader rechnet in Zeichenkoordinaten, alles skaliert so mit):
  *   u_mask  statische Zeichnung; Wert ab 1 = Deckfläche (schwarz, deckend), sonst durchsichtig
  *   u_band  das graue Band in voller Länge (gleichmäßig hell)
  *   u_glow  das Punktraster-Glühen in Ruhestellung
@@ -13,7 +14,7 @@
  *   - das Glühen, nur im Stand (u_still).
  * Flüssig: u_nd und u_na animiert der Renderer des Kombis selbst zwischen den Meldungen des Autos.
  *
- *   u_nd    vec4  Zeiger: Fuß x, y (Bildschirm-px), Richtung (Grad, Bildschirm, 0 = rechts, im Uhrzeigersinn), Länge
+ *   u_nd    vec4  Zeiger: Fuß x, y (Zeichenkoordinaten), Richtung (Grad, Bildschirm, 0 = rechts, im Uhrzeigersinn), Länge
  *   u_na    float Winkel des Zeigers um C (wie geometry.angleOf, rechts gespiegelt)
  *   u_still float 0..1 Glühen (nur im Stand)
  *   u_bg    float 1: ganzes Rechteck schwarz (Testbild / Einstellung)
@@ -38,8 +39,9 @@ function needle(side, f) {
     return { u_nd: [g.p0[0], g.p0[1], dirDeg, g.len], u_na: [a] };
 }
 
-function fragment(side) {
-    const R = side === 'R' ? Gm.RECT_R : Gm.RECT_L, right = side === 'R';
+function fragment(side, o) {
+    // die Ebene liegt eingepasst auf screenRect().scr; gerechnet wird in Zeichenkoordinaten (nat)
+    const R = Gm.screenRect(side, o).nat, right = side === 'R';
     const A0 = Gm.angleOf(0, scaleOf(side));
     const L = [];
     L.push('#ifdef GL_FRAGMENT_PRECISION_HIGH', 'precision highp float;', '#else', 'precision mediump float;', '#endif');

@@ -193,15 +193,16 @@ einem Fahrlehrer auf dem Beifahrersitz:
 ## Außerdem: M Kombi (experimentell)
 
 <p align="center">
-  <img src="docs/screens/m_cluster_drive.png" alt="M Kombi: Tacho, Drehzahl, Gang, Tank, Öl und Infozeile im Stil der M-Modelle" width="100%">
+  <img src="docs/screens/m_cluster_drive.png" alt="M Kombi: Tacho und Drehzahl im Stil der M-Modelle" width="100%">
 </p>
 
-Die dritte App (Version 1.0.0) zeichnet das digitale Kombiinstrument im Stil der M-Modelle direkt ins Kombi:
-sechseckiger Tachobogen bis 330 km/h, Drehzahlbogen mit gelb/rotem Bereich, Digitaltempo und Gang groß, Tank,
-Öltemperatur, Reichweite, Uhrzeit, Außentemperatur und Straße. Die Zeiger laufen flüssig, weil der Renderer des
-Kombis zwischen den Meldungen des Autos animiert. BMWs Kontrollleuchten und die Mitte mit Check-Control bleiben immer
-frei, bei einer neuen Check-Control-Meldung tritt die App zurück. Braucht das Store-Werkzeug **Cluster-Renderer**
-(ab 0.8.19, separat im Store installieren), nur iDrive 7. **Im Auto noch nicht getestet** – Details, Grenzen und was offen ist:
+Die dritte App (Version 1.1.0) legt Tacho und Drehzahlmesser im Stil der M-Modelle direkt ins Kombi, genau über
+BMWs eigene Bögen eingepasst: sechseckiger Tachobogen bis 330 km/h, Drehzahlbogen mit gelb/rotem Bereich. Alles andere
+bleibt durchsichtig: Digitaltempo, Gang, Tank, Öl, Reichweite und Uhrzeit zeigt BMW selbst. Die Zeiger laufen
+flüssig, weil der Renderer des Kombis zwischen den Meldungen des Autos animiert. BMWs Kontrollleuchten und die Mitte
+mit Check-Control bleiben immer frei, bei einer neuen Check-Control-Meldung tritt die App zurück. Braucht das
+Store-Werkzeug **Cluster-Renderer** (ab 0.8.19, separat im Store installieren), nur iDrive 7. **Im Auto erst
+teilweise getestet** – Details, Grenzen und was offen ist:
 [docs/m_cluster.md](docs/m_cluster.md).
 
 ---

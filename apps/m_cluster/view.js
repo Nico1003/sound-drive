@@ -7,10 +7,10 @@
  *   - Zeiger: rote, sich verjüngende Leiste von der Innenlinie zum Zielpunkt hin, mit Lichthof und Glühfleck am Fuß;
  *   - zwischen Skalenanfang und Zeiger ein glänzend graues Band innen an der Kontur;
  *   - das rote Punktraster-Glühen liegt in der (sonst unsichtbaren) Zifferblattfläche, am Rand am hellsten, mit einer
- *     hell leuchtenden roten Kante, seitlich um den Zeiger herum auslaufend;
- *   - Tank / Öl: graues Band von 0 bis zum Wert innen an der Bandlinie, roter Zeiger quer darüber.
+ *     hell leuchtenden roten Kante, seitlich um den Zeiger herum auslaufend.
+ * Gezeichnet in Zeichenkoordinaten; je Seite auf BMWs Bögen eingepasst (art.sideS / geometry.place).
  *
- *   drawDynamic(cv, st, opts)   st: { speed, rpm, fuel (0..1|null), oil (°C|null), gear, gearSym, range, clock, temp, street }
+ *   drawDynamic(cv, st, opts)   st: { speed, rpm } (Digitaltempo und Gang zeigt BMW selbst)
  *   drawFrame(cv, st, opts)     Hintergrund, Ebenen und bewegte Teile; opts.layers { base, top } (sonst direkt gezeichnet)
  */
 const Gm = require('./geometry');
@@ -144,91 +144,24 @@ function glow(S, side, aN, k) {
     }
 }
 
-/* ---------- Tank / Öl ----------
- * gemessen: an der Bandlinie fast weiß (230), dann weicher Abfall über 20-30 px (unten breiter als oben, oben am Zeiger
- * dunkler); der Zeiger ein 7 px dicker roter Balken (235, 60, 62), zur Spitze hin auslaufend, kaum Lichthof. */
-function smallBand(S, side, v) {
-    if (v <= 0.002) return;
-    const line = Gm.small(side).span(0, v), n = line.length;
-    // Verlauf in überlappenden Streifen (keine Streifen sichtbar): an der Bandlinie fast weiß, nach innen weich aus;
-    // unten breiter, zum Zeiger hin etwas dunkler
-    for (let k = 0; k < 30; k += 1.5) {
-        const P = [], Q = [];
-        let any = false;
-        for (let i = 0; i < n; i++) {
-            const t = i / (n - 1), q = line[i], u = Gm.toPivot(q, side);
-            P.push(add(q, u, 1 + k)); Q.push(add(q, u, 3.4 + k));
-            void t; any = true;
-        }
-        if (!any) break;
-        const fall = 13, val = Math.round(228 * Math.exp(-k / fall));
-        if (val < 4) break;
-        S.fill(P.concat(Q.reverse()), [val, val, val, 255]);
-    }
-    S.polyline(line, 1.8, [242, 242, 242, 255]);
-}
-function smallNeedle(S, side, v) {
-    const g = Gm.small(side), p = g.pos(v), u = Gm.toPivot(p, side), n = [-u[1], u[0]];
-    let base = g.inner[0], bd = Infinity;
-    g.inner.forEach((q) => { const dx = q[0] - p[0], dy = q[1] - p[1], perp = Math.abs(dx * u[1] - dy * u[0]); if (dx * u[0] + dy * u[1] < 0 && perp < bd) { bd = perp; base = q; } });
-    const b0 = add(base, u, 1.5), L = Gm.SMALL.needleLen;
-    const segs = 8;
-    for (let i = 0; i < segs; i++) {
-        const t0 = i / segs, t1 = (i + 1) / segs, a = t0 < 0.55 ? 1 : Math.max(0, 1 - (t0 - 0.55) / 0.45);
-        const w0 = 3.6 - 1.2 * t0, w1 = 3.6 - 1.2 * t1, A = add(b0, u, L * t0), B = add(b0, u, L * t1);
-        S.fill([add(A, n, w0), add(B, n, w1), add(B, n, -w1), add(A, n, -w0)], [235, 60, 62, Math.round(255 * a)]);
-    }
-}
-
-/** Tank bzw. Öl (dynamischer Teil) in ein Zeichenfeld: Band, farbige Zonen, Zeiger. v: 0..1 oder null */
-function drawSmall(cv, side, v, ox, oy) {
-    const S = Art.scaled(cv, 1, ox || 0, oy || 0);
-    if (v !== null && v !== undefined) smallBand(S, side, v);
-    Art.smallZones(S, side);
-    if (v !== null && v !== undefined) smallNeedle(S, side, v);
-}
-
-function fmtTemp(t) { return (t > 0 ? '+' : t < 0 ? '-' : '') + Math.abs(t).toFixed(1); }
-
 function drawDynamic(cv, st, opts) {
-    const o = Object.assign({ k: 1, ox: 0, oy: 0, rpmMax: 8, redline: 7, street: false }, opts || {});
-    const S = Art.scaled(cv, o.k, o.ox, o.oy), P = Gm.POS;
+    const o = Object.assign({ k: 1, ox: 0, oy: 0, rpmMax: 8, redline: 7 }, opts || {});
+    const SL = Art.sideS(cv, 'L', o), SR = Art.sideS(cv, 'R', o);
     const aS = Gm.angleOf((st.speed || 0) / Gm.SPEED_MAX, 'speed'), aR = Gm.angleOf((st.rpm || 0) / 1000 / o.rpmMax, 'rpm');
-    const fuel = st.fuel !== null && st.fuel !== undefined, oil = st.oil !== null && st.oil !== undefined;
-    const vO = oil ? Math.max(0, Math.min(1, (st.oil - 50) / 100)) : 0;
     if (o.stage !== 'front') {
-        // das Glühen nur im Stand: ab etwa 2 km/h blendet es aus, ab 10 km/h ist es weg (beide Instruments)
+        // das Glühen nur im Stand: ab etwa 2 km/h blendet es aus, ab 10 km/h ist es weg (beide Instrumente)
         const still = Glow.standstill(st.speed || 0);
-        glow(S, 'L', aS, still); glow(S, 'R', aR, still);
-        band(S, 'L', aS, 'speed'); band(S, 'R', aR, 'rpm');
-        if (fuel) smallBand(S, 'L', st.fuel);
-        if (oil) smallBand(S, 'R', vO);
+        glow(SL, 'L', aS, still); glow(SR, 'R', aR, still);
+        band(SL, 'L', aS, 'speed'); band(SR, 'R', aR, 'rpm');
     }
     if (o.stage === 'glow') return;
-    needle(S, 'L', aS); needle(S, 'R', aR);
-    if (fuel) smallNeedle(S, 'L', st.fuel);
-    if (oil) smallNeedle(S, 'R', vO);
-    S.btext(String(Math.round(Math.max(0, st.speed || 0))), P.speed.right, P.speed.base, P.speed.h, '#ffffff', 'speed', 'right');
-    if (st.gear) S.btext(st.gear, P.gear.x, P.gear.base, P.gear.h, '#ffffff', 'gear', 'left');
-    if (st.gearSym) Art.gearSymbol(S, '#ffffff');
-    // Zahlen fett, Einheiten und Straße normal (wie im Foto)
-    const row = P.row, f = { font: 'label' }, fb = { font: 'bold' };
-    if (st.range !== null && st.range !== undefined) {
-        S.text(String(Math.round(st.range)), P.range.right, row, P.range.size, '#ffffff', Object.assign({ align: 'right' }, fb));
-        S.text('km', P.range.unit, row, P.range.unitSize, '#ffffff', f);
-    }
-    if (st.clock) S.text(st.clock, P.clock.x, row, P.clock.size, '#ffffff', fb);
-    if (o.street && st.street) S.text(st.street, P.street.x, row + 3, P.street.size, '#ffffff', Object.assign({ align: 'center' }, f));
-    if (st.temp !== null && st.temp !== undefined) {
-        S.text(fmtTemp(st.temp), P.temp.right, row + 4, P.temp.size, '#ffffff', Object.assign({ align: 'right' }, fb));
-        S.text('°C', P.temp.unit, row + 4, P.temp.unitSize, '#ffffff', f);
-    }
+    needle(SL, 'L', aS); needle(SR, 'R', aR);
 }
 
 function drawFrame(cv, st, opts) {
     const o = Object.assign({ k: 1, ox: 0, oy: 0, rpmMax: 8, redline: 7 }, opts || {});
     cv.fillRect(o.ox, o.oy, Gm.W * o.k, Gm.H * o.k, '#000000');
-    const art = (part) => Art.draw(cv, { k: o.k, ox: o.ox, oy: o.oy, colour: true, rpmMax: o.rpmMax, redline: o.redline, part: part });
+    const art = (part) => Art.draw(cv, { k: o.k, ox: o.ox, oy: o.oy, colour: true, rpmMax: o.rpmMax, redline: o.redline, fit: o.fit, part: part });
     if (o.layers && cv.blit) cv.blit(o.layers.base, o.ox, o.oy); else art('base');
     drawDynamic(cv, st, Object.assign({}, o, { stage: 'glow' }));
     if (o.layers && cv.blit) cv.blit(o.layers.top, o.ox, o.oy); else art('top');
@@ -237,9 +170,9 @@ function drawFrame(cv, st, opts) {
         const S = Art.scaled(cv, o.k, o.ox, o.oy);
         o.zones.forEach((z) => {
             S.rect(z.x, z.y, z.w, z.h, [40, 120, 255, 40]);
-            S.text('frei: BMW', z.x + z.w / 2, 40, 22, '#6fa8ff', { font: 'label', align: 'center' });
+            S.text('frei', z.x + z.w / 2, 40, 22, '#6fa8ff', { font: 'label', align: 'center' });
         });
     }
 }
 
-module.exports = { drawDynamic, drawFrame, fmtTemp, needleGeom, band, glow, drawSmall, NEEDLE_LEN };
+module.exports = { drawDynamic, drawFrame, needleGeom, band, glow, NEEDLE_LEN };

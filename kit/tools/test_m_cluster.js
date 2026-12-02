@@ -91,12 +91,43 @@ check('Skala: Winkel <-> Anteil umkehrbar, große Striche an den gemessenen Stel
         assert(d > 25 && d < 100, t.label + ': Ziffer ' + d.toFixed(0) + ' px vom Strich');
     });
 });
-check('Kontur liegt in der Zeichenfläche, nie in den freien Zonen', () => {
-    const zones = Gm.freeZones({});
-    Gm.outline('L').forEach((p) => assert(inRect(p, Gm.RECT_L, 0), 'links ausserhalb: ' + p));
-    Gm.outline('R').forEach((p) => assert(inRect(p, Gm.RECT_R, 0), 'rechts ausserhalb: ' + p));
-    zones.forEach((z) => { assert(!overlap(z, Gm.RECT_L), z.name + ' überdeckt links'); assert(!overlap(z, Gm.RECT_R), z.name + ' überdeckt rechts'); });
-    assert(Gm.RECT_R.x + Gm.RECT_R.w <= Gm.W && Gm.RECT_L.x >= 0 && Gm.RECT_L.y + Gm.RECT_L.h <= Gm.H);
+// BMWs eigener Rahmen im Foto aus dem Auto (Außenkante der Linie, Bildschirm-px; über die Homographie der Skalenziffern)
+const BMW_FRAME = {
+    L: [[150, 216], [228, 150], [303, 99], [381, 72], [465, 57], [546, 48], [633, 39], [105, 270], [90, 300], [81, 330], [84, 360], [93, 390]],
+    R: [[1770, 219], [1689, 150], [1617, 102], [1533, 72], [1461, 60], [1374, 51], [1290, 45], [1812, 270], [1827, 300], [1833, 330], [1833, 360], [1824, 390]],
+};
+check('Einpassung: unsere Kontur liegt auf BMWs Rahmen (Foto im Auto)', () => {
+    ['L', 'R'].forEach((sd) => {
+        const ol = Gm.outline(sd).map((p) => Gm.fwd(p, sd, {}));
+        let sum = 0;
+        BMW_FRAME[sd].forEach((q) => {
+            const d = Math.min.apply(null, ol.map((p) => Math.hypot(p[0] - q[0], p[1] - q[1])));
+            assert(d < 8, sd + ': Rahmenpunkt ' + q + ' ' + d.toFixed(1) + ' px von unserer Kontur');
+            sum += d;
+        });
+        assert(sum / BMW_FRAME[sd].length < 5, sd + ': im Mittel ' + (sum / BMW_FRAME[sd].length).toFixed(1) + ' px');
+    });
+    // spiegelgleich zur Displaymitte
+    const a = Gm.fwd(Gm.at(200, Gm.rc(200, 'L'), 'L'), 'L', {}), b = Gm.fwd(Gm.at(200, Gm.rc(200, 'L'), 'R'), 'R', {});
+    assert(Math.abs(a[0] + b[0] - Gm.W) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6, 'nicht spiegelgleich');
+});
+check('Kontur und Ebenen nie in den freien Zonen, auch mit Feinjustage', () => {
+    const zones = Gm.freeZones();
+    assert.strictEqual(zones.length, 3);
+    const fits = [{}];
+    [110, 116, 122].forEach((scale) => [-12, 0, 12].forEach((x) => [-12, 0, 12].forEach((y) => fits.push({ fit: { scale, x, y } }))));
+    fits.forEach((o) => ['L', 'R'].forEach((sd) => {
+        const R = Gm.screenRect(sd, o).scr;
+        zones.forEach((z) => assert(!overlap(z, R), sd + ' ' + JSON.stringify(o) + ': Ebene überdeckt Zone ' + z.name));
+        assert(R.x >= 0 && R.y >= 0 && R.x + R.w <= Gm.W && R.y + R.h <= Gm.H && R.w > 600 && R.h > 600, 'Rechteck ' + JSON.stringify(R));
+    }));
+    // mit der vermessenen Einpassung liegt die Kontur samt Linienbreite ganz in der Ebene, also außerhalb der Zonen
+    ['L', 'R'].forEach((sd) => {
+        const R = Gm.screenRect(sd, {}).scr;
+        Gm.outline(sd).forEach((p) => { const q = Gm.fwd(p, sd, {}); assert(inRect(q, { x: R.x + 2, y: R.y + 2, w: R.w - 4, h: R.h - 4 }, 0), sd + ' Kontur ausserhalb: ' + q); });
+    });
+    // die Parkbremse rechts (im Foto x 1842..1903) liegt in der freien Zone
+    assert(inRect([1842, 213], zones[1], 0) && inRect([1903, 266], zones[1], 0), 'Kontrollleuchte nicht in der Zone');
 });
 check('Konturabstand stetig (kein Sprung über 3 px je 0,5°), Unterkante wie gemessen', () => {
     ['L', 'R'].forEach((sd) => {
@@ -104,9 +135,6 @@ check('Konturabstand stetig (kein Sprung über 3 px je 0,5°), Unterkante wie ge
         for (let a = Gm.A0; a >= Gm.A1; a -= 0.5) { const r = Gm.rc(a, sd); assert(Math.abs(r - last) < 3, sd + ' Sprung bei ' + a); last = r; }
     });
     assert(Math.abs(Gm.rc(270, 'L') - (Gm.BOTTOM.L - Gm.C[1])) < 1.5, 'Unterkante links');
-    // Tank: Wert 1 oben, 0 unten, dazwischen stetig
-    const f = Gm.small('L');
-    assert(f.pos(1)[1] < f.pos(0.5)[1] && f.pos(0.5)[1] < f.pos(0)[1]);
 });
 
 /* ---------- Schrift ---------- */
@@ -128,27 +156,22 @@ check('M-Schrift: alle Ziffern da, Atlas gültig für den Renderer', () => {
     const w = MF.width('300', 22, MF.STYLES.scale);
     assert(w > 48 && w < 66, 'Breite ' + w);
 });
-check('Kit-Schrift als Renderer-Schrift: Glyphen im Atlas', () => {
-    const f = Cl.kitFont('label', 44);
-    assert(f && f.pixels.length === f.w * f.h);
-    f.glyphs.split(' ').forEach((g) => {
-        const m = /^(\d+):(\d+),(\d+),(\d+),(\d+),(-?\d+),(-?\d+),(\d+)$/.exec(g);
-        assert(m, g);
-        assert(+m[2] + +m[4] <= f.w && +m[3] + +m[5] <= f.h, 'Box ausserhalb: ' + g);
-    });
-    ['0', '9', 'k', 'm', ':', '+', '°', 'C'].forEach((ch) => assert(f.glyphs.indexOf(ch.codePointAt(0) + ':') >= 0, 'fehlt ' + ch));
-});
-
 /* ---------- Masken und Shader ---------- */
 let masks;
 check('Masken: Größe der Zeichenflächen, Zeichnung vorhanden', () => {
     const t0 = Date.now();
     masks = { L: Art.mask('L', { rpmMax: 8, redline: 7 }), R: Art.mask('R', { rpmMax: 8, redline: 7 }) };
     ['L', 'R'].forEach((s) => {
-        const R = s === 'R' ? Gm.RECT_R : Gm.RECT_L, m = masks[s];
+        const R = Gm.screenRect(s, {}).scr, m = masks[s];
         assert.strictEqual(m.w, R.w); assert.strictEqual(m.h, R.h); assert.strictEqual(m.pixels.length, R.w * R.h);
         let lit = 0; for (let i = 0; i < m.pixels.length; i++) if (m.pixels[i] > 128) lit++;
         assert(lit > 8000, s + ': zu wenig gezeichnet (' + lit + ')');
+        // im Fenster (BMWs Digitaltempo / Gang) durchsichtig (0), daneben in der Fläche deckend (>= 1)
+        const at = (p) => { const q = Gm.fwd(p, s, {}); return m.pixels[Math.round(q[1]) - R.y] === undefined ? -1 : m.pixels[(Math.round(q[1]) - R.y) * R.w + Math.round(q[0]) - R.x]; };
+        const h = Gm.HOLES[s];
+        for (let x = h.x + 4; x < h.x + h.w - 4; x += 20) for (let y = h.y + 4; y < h.y + h.h - 4; y += 10) assert.strictEqual(at([x, y]), 0, s + ': Fenster nicht durchsichtig bei ' + x + ',' + y);
+        assert(at([s === 'R' ? 1300 : 700, 300]) >= 1, s + ': Fläche über dem Fenster nicht deckend');
+        assert(at([s === 'R' ? 1300 : 700, 480]) >= 1, s + ': Fläche unter dem Fenster nicht deckend');
     });
     assert(Date.now() - t0 < 8000, 'Masken zu langsam: ' + (Date.now() - t0) + ' ms');
 });
@@ -173,12 +196,12 @@ check('Masken: Größe der Zeichenflächen, Zeichnung vorhanden', () => {
 function kombiWith(o, clockRef) {
     const logs = [];
     const log = { info: (m) => logs.push('I ' + m), warn: (m) => logs.push('W ' + m), error: (m) => logs.push('E ' + m), debug() {} };
-    const k = new Cl.Kombi({ log, app: 'm_cluster_test', opts: () => Object.assign({ rpmMax: 8, redline: 7, bg: false, street: true, smooth: 'anim', zones: { left: 190, right: 70, center: true } }, o || {}), clock: () => clockRef.t });
+    const k = new Cl.Kombi({ log, app: 'm_cluster_test', opts: () => Object.assign({ rpmMax: 8, redline: 7, bg: false, smooth: 'anim', fit: { scale: 116, x: 0, y: 0 } }, o || {}), clock: () => clockRef.t });
     return { k, logs };
 }
-const zonesNow = () => Gm.freeZones({});
+const zonesNow = () => Gm.freeZones();
 const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, texts: true };
-(SHADER_READY ? check : pending)('Kombi: legt Masken, Shader, Schriften, Texte und Cut-outs an (einmal)', () => {
+(SHADER_READY ? check : pending)('Kombi: legt Texturen, Shader und Cut-outs an (einmal), nur die Bögen (keine Texte)', () => {
     const clk = { t: 1e6 }, { k } = kombiWith({}, clk);
     k.show(true);
     const cr = ClientMod.ClusterRender.last;
@@ -188,24 +211,26 @@ const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, 
     const assets = by('asset');
     assert.strictEqual(assets.length, 6, 'Texturen: ' + assets.length);
     assets.forEach((a) => { assert.strictEqual(a.o.format, 'r8'); assert.strictEqual(a.o.target, 'panel'); });
-    assert.strictEqual(by('pixels').length, 10, 'Pixel: ' + by('pixels').length);
-    assert.strictEqual(by('image').length, 4, 'Bildebenen');
+    assert.strictEqual(by('pixels').length, 7, 'Pixel: ' + by('pixels').length);
+    assert.strictEqual(by('image').length, 1, 'Bildebenen');
     by('image').forEach((im) => zonesNow().forEach((z) => assert(!overlap(im.o, z), 'Bildebene in Zone ' + z.name)));
     const fx = by('effect');
-    assert(fx.length === 3, 'Effektebenen: ' + fx.length);
-    assert(fx[0].o.fs.indexOf('u_mask') >= 0 && fx[0].o.visible === true);
+    assert(fx.length === 2, 'Effektebenen: ' + fx.length);
+    fx.forEach((f) => { assert(f.o.fs.indexOf('u_mask') >= 0 && f.o.visible === true); zonesNow().forEach((z) => assert(!overlap(f.o, z), 'Effektebene in Zone ' + z.name)); });
+    // Lage wie berechnet, Texturen in derselben Größe
+    ['L', 'R'].forEach((sd, i) => {
+        const R = Gm.screenRect(sd, {}).scr;
+        assert.deepStrictEqual([fx[i].o.x, fx[i].o.y, fx[i].o.w, fx[i].o.h], [R.x, R.y, R.w, R.h], sd + ': Lage');
+        assets.slice(i * 3, i * 3 + 3).forEach((a) => { assert.strictEqual(a.o.w, R.w); assert.strictEqual(a.o.h, R.h); });
+    });
     assert.strictEqual(by('bind').length, 6);
-    assert.strictEqual(by('font').length, 3);
-    const texts = by('text');
-    assert(texts.length === 8, 'Textebenen: ' + texts.length);
-    texts.forEach((t) => { assert(t.o.max >= 1 && t.o.max <= 256 && t.o.font > 0); assert(t.o.x >= 0 && t.o.x + t.o.w <= 1920 && t.o.y >= 0 && t.o.y + t.o.h <= 720, 'Text ausserhalb'); });
-    // Texte nie in den freien Zonen (Straße ausgenommen: eigener Streifen, die Mitte endet darüber)
-    const zones = Gm.freeZones({});
-    texts.filter((t) => t.o.w < 300).forEach((t) => zones.forEach((z) => assert(!overlap(t.o, z), 'Text in Zone ' + z.name)));
+    // Digitaltempo, km/h und Gang zeigt BMW: keine Schriften, keine Textebenen
+    assert.strictEqual(by('font').length, 0);
+    assert.strictEqual(by('text').length, 0);
+    // Cut-outs genau über den Zonen (die Mitte über die ganze Höhe)
     const cuts = by('cutout').filter((c) => c.r);
     assert.strictEqual(cuts.length, 3, 'Cut-outs: ' + cuts.length);
-    const mid = cuts.filter((c) => c.id === 3)[0];
-    assert(mid.r.h <= 622, 'Mitte reicht in den Straßenstreifen');
+    zonesNow().forEach((z) => { const c = cuts.filter((x) => x.id === z.id)[0]; assert.deepStrictEqual([c.r.x, c.r.y, c.r.w, c.r.h], [z.x, z.y, z.w, z.h], 'Cut-out ' + z.name); });
     const n = cr.msgs.length;
     cr.emit('ready');                       // Neustart des Dienstes: der Client legt alles selbst neu an, die App nichts
     assert.strictEqual(cr.msgs.length, n);
@@ -216,7 +241,7 @@ const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, 
     const cr = ClientMod.ClusterRender.last;
     cr.hello(HELLO);
     cr.msgs.length = 0;
-    const st = { speed: 0, rpm: 800, fuel: 0.5, oil: 80, gear: '1', gearSym: true, range: 400, clock: '11:52', temp: 20.5, street: '' };
+    const st = { speed: 0, rpm: 800 };
     for (let i = 0; i < 20; i++) { st.speed = i * 5; st.rpm = 800 + i * 150; clk.t += 60; k.update(st, 'live'); }
     const an = cr.msgs.filter((m) => m.op === 'animate' && m.o.name === 'u_na');
     assert(an.length >= 36, 'Animationen: ' + an.length);
@@ -231,36 +256,33 @@ const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, 
         const prevTo = L[i - 1].o.keys[1][1], prevFrom = L[i - 1].o.keys[0][1], from = L[i].o.keys[0][1];
         assert(Math.min(prevFrom, prevTo) - 0.01 <= from && from <= Math.max(prevFrom, prevTo) + 0.01, 'Sprung: ' + from + ' nicht zwischen ' + prevFrom + ' und ' + prevTo);
     }
-    // Tempo-Text höchstens 4x je Sekunde (20 Meldungen in 1,2 s)
-    const sp = cr.msgs.filter((m) => m.op === 'setText' && cr.layers.get(m.ref) && cr.layers.get(m.ref).o.max === 4);
-    assert(sp.length >= 4 && sp.length <= 6, 'Tempo-Texte: ' + sp.length);
-    // der gedrosselte Tempo-Text holt den letzten Wert nach; danach unveränderte Werte: nichts Neues
-    clk.t += 300; k.update(st, 'live');
-    assert.strictEqual(cr.layers.get(sp[0].ref).text, '95', 'letzter Tempowert fehlt');
+    // unveränderte Werte: nichts Neues
     cr.msgs.length = 0; clk.t += 300; k.update(st, 'live');
-    const extra = cr.msgs.filter((m) => m.op === 'animate' || m.op === 'setText');
+    const extra = cr.msgs.filter((m) => m.op === 'animate' || m.op === 'setText' || m.op === 'pixels');
     assert.strictEqual(extra.length, 0, 'unnötig gesendet: ' + JSON.stringify(extra));
 });
-(SHADER_READY ? check : pending)('Kombi: Tank/Öl nur bei Änderung neu, Gang-Symbol auch nach neuer Skala', () => {
+(SHADER_READY ? check : pending)('Kombi: neue Skala oder Feinjustage legt alles neu an, sichtbar wie vorher', () => {
     const clk = { t: 4e6 }, o = {}, { k } = kombiWith(o, clk);
     k.show(true);
     const cr = ClientMod.ClusterRender.last;
     cr.hello(HELLO);
-    const imgRef = (x) => cr.msgs.filter((m) => m.op === 'image' && m.o.x === x).map((m) => m.ref).pop();
-    const st = { speed: 50, rpm: 2000, fuel: null, oil: 80, gear: '3', gearSym: true, range: 400, clock: '11:52', temp: 20.5, street: '' };
-    cr.msgs.length = 0; clk.t += 1000; k.update(st, 'live');
-    const px = () => cr.msgs.filter((m) => m.op === 'pixels').map((m) => m.ref);
-    assert.deepStrictEqual(px(), [imgRef(1666) || px()[0]], 'nur Öl neu: ' + JSON.stringify(px()));
-    cr.msgs.length = 0; clk.t += 1000; st.oil = 81; k.update(st, 'live');
-    assert.strictEqual(px().length, 1, 'Tank ohne Wert neu gezeichnet');
-    cr.msgs.length = 0; clk.t += 100; st.oil = 90; k.update(st, 'live');
-    assert.strictEqual(px().length, 0, 'öfter als zweimal je Sekunde');
-    // neue Skala: alles neu angelegt, das Gang-Symbol muss wieder erscheinen
-    o.rpmMax = 7; o.redline = 6; k.reconfigure();
-    const sym = imgRef(1394);
-    assert(sym, 'Gang-Symbol nicht neu angelegt');
-    cr.msgs.length = 0; clk.t += 1000; k.update(st, 'live');
-    assert(cr.msgs.some((m) => m.op === 'set' && m.ref === sym && m.o.visible === true), 'Gang-Symbol bleibt nach neuer Skala verborgen');
+    const st = { speed: 50, rpm: 2000 };
+    clk.t += 1000; k.update(st, 'live');
+    // nur u_bg: nichts neu angelegt
+    cr.msgs.length = 0; o.bg = true; k.reconfigure();
+    assert.strictEqual(cr.msgs.filter((m) => m.op === 'effect').length, 0, 'wegen Hintergrund neu angelegt');
+    // neue Skala: alles neu, alte Ebenen weg, neue sichtbar
+    cr.msgs.length = 0; o.rpmMax = 7; o.redline = 6; k.reconfigure();
+    assert(cr.msgs.filter((m) => m.op === 'drop').length >= 9, 'alte Ebenen nicht entfernt');
+    cr.msgs.filter((m) => m.op === 'effect' || m.op === 'image').forEach((m) => assert.strictEqual(m.o.visible, true, 'neu angelegt, aber verborgen'));
+    // Feinjustage: alles neu und 4 px weiter außen
+    cr.msgs.length = 0; o.fit = { scale: 116, x: 4, y: 0 }; k.reconfigure();
+    const fx = cr.msgs.filter((m) => m.op === 'effect');
+    assert.strictEqual(fx.length, 2, 'nach Feinjustage nicht neu angelegt');
+    assert.strictEqual(fx[0].o.x, Gm.screenRect('L', o).scr.x);
+    // verborgen neu angelegt bleibt verborgen
+    k.show(false); cr.msgs.length = 0; o.fit = { scale: 117, x: 0, y: 0 }; k.reconfigure();
+    cr.msgs.filter((m) => m.op === 'effect' || m.op === 'image').forEach((m) => assert.strictEqual(m.o.visible, false, 'verborgen, aber sichtbar angelegt'));
 });
 (SHADER_READY ? check : pending)('Kombi: verborgen gibt alles frei, Fehler werden Status statt Absturz', () => {
     const clk = { t: 3e6 }, { k } = kombiWith({}, clk);
@@ -270,7 +292,7 @@ const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, 
     cr.msgs.length = 0;
     k.show(false);
     const sets = cr.msgs.filter((m) => m.op === 'set');
-    assert(sets.length >= 10 && sets.every((m) => m.o.visible === false), 'nicht alles verborgen');
+    assert(sets.length >= 3 && sets.every((m) => m.o.visible === false), 'nicht alles verborgen');
     assert.strictEqual(k.status().kind, 'off');
     cr.emit('refused', 'layer', 3, 'the renderer refused its shader');
     k.show(true);
@@ -290,7 +312,7 @@ check('Kern: nur echte Daten, Check-Control, Modus, eingefrorene Drehzahl, Auto 
     let now = 5e12;
     Date.now = () => now;
     const handlers = {};
-    const settingsVals = { mode: 'on', rpmMax: 8, redline: 7, tank: 52, street: true, ccHold: 30, background: 'clear', zoneLeft: 190, zoneRight: 70, smooth: 'anim', demo: 'off' };
+    const settingsVals = { mode: 'on', rpmMax: 8, redline: 7, ccHold: 30, background: 'clear', fitScale: 116, fitX: 0, fitY: 0, smooth: 'anim', demo: 'off' };
     const listeners = [];
     const host = {
         log: { info() {}, warn() {}, error() {}, debug() {} },
@@ -340,25 +362,15 @@ check('Kern: nur echte Daten, Check-Control, Modus, eingefrorene Drehzahl, Auto 
         now += 100;
         assert.strictEqual(shown(), false, 'Demo-Daten im Kombi');
         host.settings.set('demo', 'off');
-        // Tank, Reichweite, Uhrzeit (aus dem Kombi), Außentemperatur, Gang
-        const K = handlers['de.bmw.infotainment.KombiIF'];
-        K.statusRangeTankStatus({ fluidLevelFuelTank: 26, range: 427, mileageKilometre: 1 });
-        K.statusShowTimeDate({ statusDisplayClockTimeDate: 1, displayHour: 11, displayMinute: 52, displaySecond: 0 });
-        handlers['de.bmw.infrastructure.EnvironmentalInformation'].ExteriorTemperature({ temperatureExterior: 121 });
-        handlers['de.bmw.infrastructure.VehicleInformation'].DataPowerTrain2({ statusGearSelectionDrive: '_3' });
+        // nur Tempo und Drehzahl; Gang, Tank, Öl, Reichweite usw. zeigt BMW
         const s = core.snapshot();
-        assert.strictEqual(s.fuel, 0.5); assert.strictEqual(s.range, 427); assert.strictEqual(s.clock, '11:52'); assert.strictEqual(s.temp, 20.5);
-        assert.strictEqual(s.gear, '3'); assert.strictEqual(s.gearSym, true);
-        handlers['de.bmw.infrastructure.VehicleInformation'].DataPowerTrain2({ statusGearSelectionDrive: 'P' });
-        assert.strictEqual(core.snapshot().gear, 'P');
+        assert.deepStrictEqual(Object.keys(s).sort(), ['demo', 'rpm', 'speed']);
+        assert(!handlers['de.bmw.infotainment.KombiIF'] && !handlers['de.bmw.infotainment.navigation.guiding.Guidance'], 'unnötige Signale abonniert');
+        assert.deepStrictEqual(core.opts().fit, { scale: 116, x: 0, y: 0 });
     } finally { Date.now = realNow; }
 });
-check('Hilfen: Sport-Modus, Straße, Gang', () => {
+check('Hilfen: Sport-Modus', () => {
     assert.strictEqual(Main.sportOf('SPORT_PLUS'), true); assert.strictEqual(Main.sportOf(5), false); assert.strictEqual(Main.sportOf(''), null);
-    assert.strictEqual(Main.roadOf({ roadName: { name: 'Hauptstraße' } }), 'Hauptstraße');
-    assert.strictEqual(Main.roadOf('A9'), 'A9'); assert.strictEqual(Main.roadOf(null), '');
-    assert.deepStrictEqual(Main.gearText({ stage: 'D', gear: 4 }), { text: '4', sym: true });
-    assert.deepStrictEqual(Main.gearText({ stage: 'R' }), { text: 'R', sym: false });
 });
 check('app.json: Version, Einstellungen, Signale, Hinweis auf das Tool', () => {
     const j = JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8'));
@@ -366,7 +378,9 @@ check('app.json: Version, Einstellungen, Signale, Hinweis auf das Tool', () => {
     assert(/Cluster-Renderer/.test(j.description), 'Beschreibung nennt das nötige Tool nicht');
     assert.deepStrictEqual(j.mguHmi, ['ID7']);
     const keys = j.settings.map((s) => s.key);
-    ['mode', 'rpmMax', 'redline', 'tank', 'street', 'ccHold', 'background', 'zoneLeft', 'zoneRight', 'smooth', 'demo'].forEach((k) => assert(keys.indexOf(k) >= 0, 'Einstellung ' + k));
+    ['mode', 'rpmMax', 'redline', 'ccHold', 'background', 'fitScale', 'fitX', 'fitY', 'smooth', 'demo'].forEach((k) => assert(keys.indexOf(k) >= 0, 'Einstellung ' + k));
+    ['tank', 'street', 'zoneLeft', 'zoneRight'].forEach((k) => assert(keys.indexOf(k) < 0, 'alte Einstellung ' + k));
+    assert.strictEqual(j.settings.filter((x) => x.key === 'fitScale')[0].default, Math.round(Gm.FIT.s * 100), 'fitScale passt nicht zur Vermessung');
     j.settings.forEach((s) => { if (s.type === 'number') assert(s.steps.indexOf(s.default) >= 0, s.key + ': Standard nicht in den Stufen'); });
     assert(fs.existsSync(path.join(APP, 'icon.png')));
     const main = fs.readFileSync(path.join(APP, 'main.js'), 'utf8');
