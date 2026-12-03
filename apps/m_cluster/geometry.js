@@ -13,7 +13,8 @@
  *   angleOf(f, scale)      Winkel zum Skalenanteil f (0..1); scale 'speed' | 'rpm' (Stützstellen = große Teilstriche)
  *   toPivot(p, side)       Einheitsvektor vom Punkt p (Bildschirm) zum Zielpunkt der Striche und Zeiger
  *   outline(side)          Außenlinie als Linienzug (Bildschirm), inline(side) die Innenlinie; beide ohne Unterkante
- *                          und Stufe (zeigt BMW), coverM(side) die Deckfläche bis knapp darüber
+ *                          und Stufe (zeigt BMW), coverM(side) die Deckfläche bis knapp darüber (mit Seitenfläche)
+ *   panel(side)            eigene Seitenfläche im Instrument (deckt BMWs ab), panelEdge(side) ihre Kante zur Mitte
  *   place(side, o)         Einpassung auf BMWs Bögen: Bildschirm = s * Punkt + t (fwd, screenRect, boxOn)
  *   freeZones()            Zonen, die immer frei bleiben (Kontrollleuchten links/rechts, Mitte)
  *
@@ -164,11 +165,36 @@ function fromAbove(pts, y0) {
 function ringM(side) { return fromAbove(outlineM(side).slice(2), M.BOTTOM[side] - CUT); }
 /** Innenlinie, die die App zeichnet: RIM px innen, ebenso ohne Unterkante */
 function innerRingM(side) { return fromAbove(offset(outlineM(side).slice(2), RIM), M.BOTTOM[side] - CUT); }
-/** Deckfläche (gespiegelte Koordinaten): der Ring bis CUT px über BMWs Unterkante und Stufe, zur Mitte hin gerade zu */
-function coverM(side) {
-    const b = M.BOTTOM[side], st = M.STEP;
-    return [[st.end, st.y - CUT], [st.x1 - 5, st.y - CUT], [st.x0 - 5, b - CUT]].concat(ringM(side));
+/*
+ * Deckfläche (gespiegelte Koordinaten): der Ring bis CUT px über BMWs Unterkante, dazu innen die eigene Seitenfläche
+ * (panelM) bis an BMWs schräge Kante (meas.PANEL_EDGE, PANEL_MARGIN px darüber hinaus: BMWs graue / orange Fläche und
+ * sein Zeiger darauf verschwinden ganz). Ihre Grenze zur Mitte (edgeM): vom Endwert oben (rechts neben seiner Ziffer:
+ * dahinter schiene sonst BMW durch die Ziffer) an BMWs Kante entlang nach unten und unten steil bis auf die
+ * Unterkante, gleich hinter "km/h": rechts davon zeigt BMW das Verkehrszeichen, die Unterkante und die Stufe.
+ */
+const PANEL_MARGIN = 3;
+const TOP_X = 854;          // rechts neben der obersten Ziffer (330 / 8: bis x 846) mit Rand
+function edgeM(side) {
+    const e = offset(M.PANEL_EDGE, -PANEL_MARGIN), last = e[e.length - 1], b = M.BOTTOM[side] - CUT;
+    // oben eng um die Ziffer des Endwerts herum (abgerundet, kein Kasten), dann schräg zu BMWs Kante
+    return [[830, 121], [845, 135], [TOP_X, 152], [TOP_X, 170], [846, 184]].concat(e, [[last[0] + 0.18 * (b - last[1]), b]]);
 }
+function coverM(side) { return ringM(side).concat(edgeM(side)); }
+/** eigene Seitenfläche (gespiegelte Koordinaten): die Zifferblattfläche, soweit sie in der Deckfläche liegt */
+function panelM(side) {
+    const f = FACE_M[side === 'R' ? 'R' : 'L'], e = edgeM(side), yb = f[0][1], yt = f[f.length - 1][1];
+    // Schnitt der Grenze mit der Unterkante der Fläche
+    let xb = e[e.length - 1][0];
+    for (let i = 5; i + 1 < e.length; i++) {
+        const a = e[i], c = e[i + 1];
+        if ((a[1] - yb) * (c[1] - yb) <= 0 && a[1] !== c[1]) { xb = a[0] + (c[0] - a[0]) * (yb - a[1]) / (c[1] - a[1]); break; }
+    }
+    const inner = e.slice(4).filter((p) => p[1] < yb);
+    return [[xb, yb]].concat(f.slice(1, -1), [[848, yt]], inner);
+}
+function panel(side) { return panelM(side).map((p) => S(p, side)); }
+/** Grenze der Seitenfläche zur Mitte (Bildschirmseite, ohne das Stück oben am Endwert) */
+function panelEdge(side) { return edgeM(side).slice(4).map((p) => S(p, side)); }
 function outline(side) { return ringM(side).map((p) => S(p, side)); }
 function inline(side) { return innerRingM(side).map((p) => S(p, side)); }
 
@@ -233,6 +259,6 @@ function boxOn(box, side, o) {
 module.exports = {
     W, H, AXIS, C, PIVOT, A0, A1, RIM, SPEED_MAX, POS: M.POS, LABELS: M.LABELS, STEP: M.STEP, BOTTOM: M.BOTTOM, KNOTS: M.KNOTS,
     RECT_L, RECT_R, FIT, ZONES,
-    dir, polar, rc, at, toPivot, angleOf, fOf, mirror, mx, S, offset, outline, inline, outlineM, coverM, CUT, speedTicks, rpmTicks,
+    dir, polar, rc, at, toPivot, angleOf, fOf, mirror, mx, S, offset, outline, inline, outlineM, coverM, panel, panelEdge, CUT, speedTicks, rpmTicks,
     facePoly, freeZones, place, fwd, screenRect, boxOn, labels,
 };

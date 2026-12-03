@@ -4,8 +4,9 @@
  * (meas.js, geometry.js; Striche und Ziffern wie im G42): doppelte Kontur, innen grau schattiert, Kerben und Zähne
  * als Teilstriche, von jeder großen Kerbe eine feine Linie bis an ihre Ziffer, Skalenziffern an ihren gemessenen
  * Stellen (andere Drehzahlskalen dazwischen), Beschriftung. Je Seite auf BMWs eigene Bögen eingepasst
- * (geometry.place). Eigene Formen; das einzige Bild ist das austauschbare Emblem (emblem.js). Tank, Öl und
- * Infozeile zeichnet die App nicht: dort scheint BMWs Anzeige durch.
+ * (geometry.place). Innen eine eigene dunkelgraue Seitenfläche (in jedem Fahrmodus gleich; sie deckt BMWs Fläche ab,
+ * die je Fahrmodus anders gefärbt ist). Eigene Formen; das einzige Bild ist das austauschbare Emblem (emblem.js). Tank,
+ * Öl und Infozeile zeichnet die App nicht: dort scheint BMWs Anzeige durch.
  *
  * Gezeichnet wird einmal (nie je Bild):
  *   - fürs Kombi als Graustufen-Maske je Seite (mask()); der Shader legt Farben, Zeiger, Band und Glühen darüber;
@@ -101,6 +102,81 @@ function lookup(d) {
 }
 function shade(S, side) { shadeRuns(side).forEach((r) => S.polyline(r.pts, 3.4, grey(r.v))); }
 
+/* ---------- eigene Seitenfläche ----------
+ * BMW legt innen in jedes Instrument eine Fläche, die je Fahrmodus anders aussieht (Sport grau mit Raster, Comfort grau
+ * mit orangem Schein und BMWs Zeiger darauf); durch die durchsichtige Mitte sah man sie neben dem Ring. Die App deckt sie
+ * mit einer eigenen ab (geometry.panel): dunkelgrau, nach unten etwas heller, zum Ring hin weich ins Schwarz des
+ * Rings auslaufend, an der schrägen Kante zur Mitte eine hellere Fase wie bei BMW. In der Maske je Pixel gerechnet
+ * (Graustufen mit leichtem Raster gegen Stufen), auf dem Bildschirm einfarbig mit Fase. */
+const PANEL = { top: 16, bottom: 30, bevel: 40, bevelW: 8, rim0: 8, rim1: 32 };      // rim0/rim1: FACE_INSET - 6 / + 18
+const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const DITHER = [-0.375, 0.125, 0.375, -0.125];
+/** Grau der Seitenfläche bei p (Zeichenkoordinaten): dRim Abstand zum Ring, dEdge zur Kante zur Mitte */
+function panelGrey(p, dRim, dEdge) {
+    let v = PANEL.top + (PANEL.bottom - PANEL.top) * smooth(200, 550, p[1]);
+    v += (PANEL.bevel - v) * (1 - smooth(PANEL.bevelW - 2, PANEL.bevelW + 1, dEdge));
+    return 2 + (v - 2) * smooth(PANEL.rim0, PANEL.rim1, dRim);
+}
+/** Rand der Seitenfläche am Ring (dort läuft sie ins Schwarz aus): die Zifferblattfläche entlang bis oben rechts neben
+ * den Endwert; und ihre Kante zur Mitte (mit Fase) ohne das waagrechte Stück oben */
+function panelRim(side) { const face = Gm.facePoly(side); return [Gm.S([860, 562], side)].concat(face.slice(1, -1), [Gm.S([900, face[face.length - 1][1]], side)]); }
+function panelBevel(side) { return Gm.panelEdge(side).slice(1); }
+/** in die Maske (Canvas in Bildschirmpixeln, Rechteck R); zeilenweise: Innen aus den Schnittpunkten der Zeile, Abstände
+ * nur zu den Kanten, die der Zeile nahe genug kommen (sonst zählt nur, dass sie weit weg sind) */
+function segs(pts, reach) {
+    const out = [];
+    for (let i = 0; i + 1 < pts.length; i++) {
+        const a = pts[i], b = pts[i + 1];
+        out.push({ a, b, y0: Math.min(a[1], b[1]) - reach, y1: Math.max(a[1], b[1]) + reach });
+    }
+    return out;
+}
+function distSegs(p, list, far) {
+    let m = far;
+    for (let i = 0; i < list.length; i++) {
+        const a = list[i].a, b = list[i].b, vx = b[0] - a[0], vy = b[1] - a[1], l2 = vx * vx + vy * vy || 1;
+        const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / l2));
+        m = Math.min(m, Math.hypot(p[0] - a[0] - vx * t, p[1] - a[1] - vy * t));
+    }
+    return m;
+}
+function panelMask(cv, side, o, R) {
+    const t = Gm.place(side, o), poly = Gm.panel(side);
+    const rimS = segs(panelRim(side), PANEL.rim1 + 1), edgeS = segs(panelBevel(side), PANEL.bevelW + 2);
+    const sy = poly.map((p) => p[1] * t.s + t.ty - R.y);
+    const y0 = Math.max(0, Math.floor(Math.min.apply(null, sy))), y1 = Math.min(R.h - 1, Math.ceil(Math.max.apply(null, sy)));
+    for (let y = y0; y <= y1; y++) {
+        const py = (y + R.y + 0.5 - t.ty) / t.s;
+        // Schnittpunkte der Zeile mit dem Vieleck (Zeichenkoordinaten), paarweise innen
+        const xs = [];
+        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+            const a = poly[i], b = poly[j];
+            if ((a[1] > py) !== (b[1] > py)) xs.push(a[0] + (b[0] - a[0]) * (py - a[1]) / (b[1] - a[1]));
+        }
+        xs.sort((a, b) => a - b);
+        const rimRow = rimS.filter((q) => py >= q.y0 && py <= q.y1), edgeRow = edgeS.filter((q) => py >= q.y0 && py <= q.y1);
+        for (let k = 0; k + 1 < xs.length; k += 2) {
+            const xa = Math.max(0, Math.ceil(xs[k] * t.s + t.tx - R.x - 0.5)), xb = Math.min(R.w - 1, Math.floor(xs[k + 1] * t.s + t.tx - R.x - 0.5));
+            for (let x = xa; x <= xb; x++) {
+                const p = [(x + R.x + 0.5 - t.tx) / t.s, py];
+                const g = panelGrey(p, distSegs(p, rimRow, 99), distSegs(p, edgeRow, 99));
+                const v = Math.max(2, Math.min(60, Math.round(g + DITHER[(y & 1) * 2 + (x & 1)]))), i = (y * R.w + x) * 4;
+                cv.d[i] = v; cv.d[i + 1] = v; cv.d[i + 2] = v; cv.d[i + 3] = 255;
+            }
+        }
+    }
+}
+/** auf den Bildschirm (Kit-Zeichenfeld): einfarbig, Fase an der Kante */
+function panelDraw(S, side) {
+    const poly = Gm.panel(side), yb = Gm.facePoly(side)[0][1];
+    S.fill(poly, grey(20));
+    // Fase innen an der Kante, nur so weit die Fläche reicht (darunter auf dem Bildschirm nur Schwarz)
+    const e = panelBevel(side).filter((p) => p[1] < yb - 2);
+    let off = Gm.offset(e, PANEL.bevelW / 2);
+    if (!insidePoly(off[off.length >> 1], poly)) off = Gm.offset(e, -PANEL.bevelW / 2);
+    S.polyline(off, PANEL.bevelW, grey(PANEL.bevel));
+}
+
 /* ---------- große Striche: Kerbe und Linie zur Ziffer ----------
  * Im G42-Foto läuft von der Kerbe in der Innenlinie eine feine hellgraue Linie bis an die Ziffer (hell an der Kerbe,
  * zur Ziffer hin etwas dunkler). */
@@ -177,35 +253,35 @@ function draw(cv, opts) {
     const P = Gm.POS;
     if (o.side !== 'R') {
         const S = sideS(cv, 'L', o);
+        if (o.colour && o.part !== 'top') panelDraw(S, 'L');
         gauge(S, 'L', o);
         if (o.part !== 'base') S.text('km/h', P.unitL.x, P.unitL.base, P.unitL.size, GREY, { font: 'label', align: 'center' });
     }
     if (o.side !== 'L') {
         const S = sideS(cv, 'R', o);
+        if (o.colour && o.part !== 'top') panelDraw(S, 'R');
         gauge(S, 'R', o);
-        if (o.part !== 'base') S.text('1/min x1000', P.unitR.right, P.unitR.base, P.unitR.size, GREY, { font: 'label', align: 'right' });
+        // zweizeilig unter der 0 (einzeilig reichte es bis in die freie Mitte)
+        if (o.part !== 'base') P.unitR.lines.forEach((t, i) => S.text(t, P.unitR.right, P.unitR.base[i], P.unitR.size, GREY, { font: 'label', align: 'right' }));
     }
     // Emblem (Bildschirmkoordinaten, 1:1): nur wenn gewünscht, in der oberen Ebene
     if (o.emblem && o.part !== 'base' && o.side === 'both') Emblem.draw(scaled(cv, o.k, o.ox, o.oy), o);
 }
 
 /**
- * Deckfläche einer Seite (Zeichenkoordinaten): das Instrument innen bis zur Mitte. Dort ist die App im Kombi schwarz
- * und deckend (BMWs eigene Skala und Zeiger darunter verschwinden), überall sonst durchsichtig: Tank, Öl, Reichweite,
- * Uhrzeit, Temperatur und alles andere zeigt BMW selbst. In der Maske ist zusätzlich die Zifferblattfläche innen
- * durchsichtig (bis auf einen Rand von FACE_INSET px an Ziffern und Zeigerspitzen): dort scheint BMWs Mitte des
- * Instruments durch, mit Digitaltempo, km/h und Gang.
+ * Deckfläche einer Seite (Zeichenkoordinaten): Ring und eigene Seitenfläche bis an BMWs schräge Kante (geometry.coverM).
+ * Dort ist die App im Kombi deckend (BMWs eigene Skala, Fläche und Zeiger darunter verschwinden), überall sonst
+ * durchsichtig: Digitaltempo, Verkehrszeichen, Tank, Öl, Reichweite, Uhrzeit, Temperatur und alles andere zeigt BMW
+ * selbst. FACE_INSET: so breit läuft die Seitenfläche am Ring ins Schwarz aus (dort liegen Ziffern und Zeigerspitzen).
  */
 const FACE_INSET = 14;
 function coverPolys(side) {
     const T = side === 'R' ? (p) => Gm.mirror(p) : (p) => p;
-    // nur der Ring: die Kontur, vom Skalenende oben gerade zurück zur Stufe unten (dahinter ist bei BMW nur Schwarz);
-    // Unterkante und Stufe bleiben frei: die zeigt BMW selbst (geometry.coverM)
     return [Gm.coverM(side).map(T)];
 }
 
 /** Graustufen-Maske einer Seite für das Kombi (r8, Größe des Bildschirmrechtecks screenRect): die Deckfläche als
- * Wert 2, darüber die statische Zeichnung. Der Shader macht alles ab Wert 1 deckend. */
+ * Wert 2, die Seitenfläche als Verlauf (bis 60), darüber die statische Zeichnung. Der Shader macht alles ab Wert 1 deckend. */
 function mask(side, opts) {
     const o = Object.assign({}, opts);
     const R = Gm.screenRect(side, o).scr;
@@ -214,12 +290,7 @@ function mask(side, opts) {
     const so = Object.assign({}, o, { k: 1, ox: -R.x, oy: -R.y });
     const S = sideS(cv, side, so);
     coverPolys(side).forEach((poly) => S.fill(poly, [2, 2, 2, 255]));
-    // die Zifferblattfläche innen durchsichtig (BMWs Digitaltempo, Gang usw. scheinen durch), ihr Rand bleibt FACE_INSET px
-    // deckend: dort liegen Ziffern und Zeigerspitzen, BMWs gleiche darunter sollen nicht durchscheinen
-    const face = Gm.facePoly(side);
-    S.fill(face, [0, 0, 0, 255]);
-    // Rand nur, wo die Fläche an Ziffern und Zeiger grenzt (nicht an ihren geraden Enden zur Mitte hin)
-    S.polyline([Gm.S([860, 562], side)].concat(face.slice(1, -1)), 2 * FACE_INSET, [2, 2, 2, 255]);
+    panelMask(cv, side, o, R);
     draw(cv, Object.assign({}, so, { colour: false, side: side }));
     const px = Buffer.alloc(R.w * R.h);
     for (let i = 0; i < px.length; i++) px[i] = cv.d[i * 4];

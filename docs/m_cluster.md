@@ -1,9 +1,10 @@
 # M Kombi
 
 Tacho und Drehzahlmesser im Stil der BMW-M-Modelle für den iDrive 7 (MGU), selbst nachgezeichnet nach Formen,
-Farben und Anordnung des Vorbilds und **genau über BMWs eigenen Bögen eingepasst**. Alles andere bleibt durchsichtig:
-Digitaltempo mit km/h, Gang, Tank, Öltemperatur, Reichweite, Uhrzeit, Außentemperatur, Fahrzeugbild, Fahrmodus und
-Check-Control zeigt BMW selbst.
+Farben und Anordnung des Vorbilds und **genau über BMWs eigenen Bögen eingepasst**. Innen in jedem Instrument liegt
+eine eigene dunkelgraue Seitenfläche, in jedem Fahrmodus gleich (sie deckt BMWs Fläche ab, die je Modus anders
+aussieht). Alles andere bleibt durchsichtig: Digitaltempo mit km/h, Verkehrszeichen, Gang, Tank, Öltemperatur,
+Reichweite, Uhrzeit, Außentemperatur, Fahrzeugbild, Fahrmodus und Check-Control zeigt BMW selbst.
 Konturen, Skalen, die eckige Ziffernschrift (`apps/m_cluster/mfont.js`) und die Symbole sind eigene Zeichnungen.
 Einzige Ausnahme ist das Emblem: das Bild `apps/m_cluster/emblem.png` ist austauschbar. Wer dort ein BMW- oder
 M-Logo ablegt, verwendet eine Marke von BMW; das ist nur für den privaten Gebrauch gedacht und gehört nicht in ein
@@ -131,7 +132,7 @@ im Repository; die Ergebnisse stehen in `meas.js`. So wurde gemessen:
 - **Graue Linien** von der Kerbe jedes großen Strichs bis kurz vor die Ziffer (ohne „0“).
 - Das **dunkelgraue Schattenband** innen an der Kontur. Es läuft unten zum Skalenanfang und oben zum Skalenende
   hin aus.
-- Die Einheiten **km/h** und **1/min x1000** an den gemessenen Stellen.
+- Die Einheiten **km/h** und **1/min x1000** an den gemessenen Stellen (rechts seit 1.4.4 zweizeilig unter der 0).
 
 Bei den Skalen 5, 6 und 7 (Diesel) stehen die Ziffern an derselben Stelle wie beim G42-Benziner. Dazwischen werden
 sie entlang des Bogens verteilt. Die oberste Ziffer steht immer an der Stelle der „8“, und darauf sitzt das Emblem.
@@ -162,8 +163,10 @@ Die Skala richtet sich nach dem Motor:
 - rote Zeiger als gleichmäßig rote, weich leuchtende Linie von der Außenkontur bis an den inneren Rand des Bands; von
   dort läuft eine feine rote Linie am Rand zurück und verblasst, dazwischen schimmert das Band rot (wie in BMWs M-Kombi
   in Fahrt). Das graue Band von 0 bis zum Zeiger beginnt gleich an der Innenlinie, ist etwa halb so hell wie die
-  Ziffern und wird nach innen fast gleichmäßig dunkler; es endet genau an der Linie des Zeigers. Um die Zeigerspitze
-  ein weicher roter Schimmer, im Stand etwas größer. Steht der Zeiger ganz am Anfang (0 km/h), läuft die rote Linie
+  Ziffern und wird nach innen fast gleichmäßig dunkler; es endet genau an der Linie des Zeigers. Die Zeigerspitze
+  endet gerade abgeschnitten (seit 1.4.4; vorher lief sie rund mit einem großen roten Leuchtpunkt aus, was bei
+  stehendem Auto unnatürlich aussah); ein schwacher roter Schimmer liegt nur noch hinter der Spitze auf dem Zeiger.
+  Bei 0 U/min endet der Drehzahlzeiger vor „1/min x1000“, damit er die Schrift nicht kreuzt. Steht der Zeiger ganz am Anfang (0 km/h), läuft die rote Linie
   von der Spitze nach vorn zu höheren Werten (wie in den Fotos bei 0 km/h; im Leerlauf läuft sie zurück zur 0). Das
   rote Punktraster-Glühen im Stand (bis 1.4.2) gibt es nicht mehr: im M-Kombi ist es nicht zu sehen
 - **Schaltblitz** (`shift.js`): ab 1000 U/min vor dem roten Bereich färbt sich das Drehzahlband zunehmend rot, ab
@@ -180,23 +183,43 @@ Die Skala richtet sich nach dem Motor:
     los, bricht er sofort ab; tritt die M-Anzeige zurück, endet alles sofort mit ihr.
   - Einstellbar: Logo und Zeigerausschlag, nur Logo, aus. Der Knopf **Startanimation zeigen** spielt sie von Hand im
     Kombi, wenn es die M-Anzeige zeigt. Von selbst kommt sie nur, wenn die M-Anzeige mindestens eine Minute weg war.
-- Digitaltempo mit km/h und Gang zeichnet die App **nicht**: die ganze Innenfläche der Instrumente ist
-  durchsichtig, dort scheint BMWs eigene Anzeige durch
+- eine eigene **Seitenfläche** innen in jedem Instrument (seit 1.4.4, `art.js`, Form `geometry.panel`): dunkelgrau,
+  nach unten etwas heller, zum Ring hin weich ins Schwarz auslaufend, an der schrägen Kante zur Mitte eine hellere
+  Fase wie bei BMW. Sie liegt genau über BMWs eigener Fläche (deren Kante aus den Fotos vermessen, `meas.js
+  PANEL_EDGE`, 3 px darüber hinaus). Bis 1.4.3 war die Mitte des Instruments durchsichtig: dann sah man neben dem Ring
+  BMWs Fläche, im Sport grau mit Raster, im Comfort grau mit orangem Schein und BMWs orangem Zeiger darauf
+- Digitaltempo mit km/h und Gang zeichnet die App **nicht**: die Mitte rechts von der Seitenfläche ist durchsichtig,
+  dort zeigt BMW sie selbst
 - ein **Emblem**: das Bild `apps/m_cluster/emblem.png`, 1:1 **oben in der Mitte**, dort, wo die M-Modelle ihr
   Modell-Logo zeigen: waagrecht mittig, senkrecht auf der Höhe der obersten Drehzahlziffer (der sichtbare Teil
   des Bildes wird gemittelt, nicht der durchsichtige Rand; mit dem jetzigen Bild y 65–135). Es folgt der senkrechten
   Feinjustage und lässt sich ausschalten. Das Bild ist austauschbar (PNG, 8 Bit RGBA oder RGB, ohne Interlace,
-  durchsichtiger Hintergrund, höchstens 232 × 120 px); eine Vorlage (kursives „N“ in Rot/Bernstein) erzeugt
-  `node kit/tools/m_cluster_emblem.js`
+  durchsichtiger Hintergrund, höchstens 232 × 120 px). Seit 1.4.4 sind es nur drei schräge Farbstreifen
+  nebeneinander (hellblau, dunkelblau, rot; 112 × 70 px wie zuvor, damit die freie Mitte darunter gleich bleibt). Eine
+  andere Vorlage (kursives „N“ in Rot/Bernstein) erzeugt `node kit/tools/m_cluster_emblem.js`
 - auf dem Bildschirm des Head Units Status und Einstellungen (siehe
   [Der Bildschirm im Head Unit](#der-bildschirm-im-head-unit))
 
-Deckend schwarz ist nur der **Ring** mit Kontur, Skala, Ziffern und Zeigern (bis 14 px in die Fläche hinein, weil die
-Ziffer 0 und die Drehzahl-Zeigerspitze knapp hineinragen): dort sollen BMWs gleiche Skala und Nadel darunter nicht
-doppelt zu sehen sein. **Unten zeichnet die App seit 1.4.0 keinen Strich mehr:** die gerade Unterkante und die Stufe
-zur Mitte zeigt nur BMW. Kontur und Deckfläche der App enden 8 px darüber, dort laufen BMWs eigene Linien an
-derselben Stelle weiter. Die Fläche innen und die Bereiche hinter dem Skalenende zur Mitte hin sind durchsichtig.
-Zeiger, rote Linie und Schimmer zeichnet die App nur in der deckenden Fläche (Ring und Rand der Mitte).
+Deckend sind nur der **Ring** mit Kontur, Skala, Ziffern und Zeigern und die **Seitenfläche** innen: dort sollen
+BMWs gleiche Skala, Nadel und Fläche darunter nicht doppelt zu sehen sein. Die Grenze zur Mitte (`geometry.coverM`):
+
+- oben eng um die oberste Ziffer (330 bzw. 8) herum; bis 1.4.3 lief sie mitten durch die Ziffer, dahinter schien
+  ein kleines Symbol von BMW durch die „0“;
+- innen an BMWs schräger Kante entlang nach unten;
+- unten steil auf die Unterkante, gleich hinter „km/h“. Bis 1.4.3 lief unten ein dunkler Streifen bis an die Stufe
+  zur Mitte und verdeckte das Verkehrszeichen (Tempolimit) zur Hälfte; jetzt ist es ganz frei, ebenso BMWs
+  Unterkante mit der Stufe. Rechts steht „1/min x1000“ dafür zweizeilig unter der 0 (einzeilig reichte es bis in
+  die freie Mitte).
+
+**Unten zeichnet die App seit 1.4.0 keinen Strich mehr:** die gerade Unterkante und die Stufe zur Mitte zeigt nur
+BMW. Kontur und Deckfläche der App enden 8 px darüber, dort laufen BMWs eigene Linien an derselben Stelle weiter.
+Zeiger, rote Linie und Schimmer zeichnet die App nur im Ring.
+
+**Nm und kW im Comfort verschwinden mit der M-Anzeige:** Das macht das Kombi selbst. Solange die Fläche „panel“ des
+Cluster-Renderers zu sehen ist, nimmt das Kombi BMWs Widget-Platz (Slot 0x200, dort stehen Nm/kW) vom Bildschirm und
+gibt ihn erst zurück, wenn die Fläche wieder weg ist (README des Cluster-Renderers, im Auto beobachtet). Eine App
+kann das nicht ändern. Abhilfe wäre, Nm und kW selbst zu zeichnen (das Drehmoment gibt es als
+`FES.statusActualValueTorque2`); das macht die App noch nicht.
 
 ## Kann eine App das Kombi überhaupt bespielen? (geklärt vor dem Bau)
 
@@ -231,8 +254,10 @@ Fest eingebaut, nicht abschaltbar:
 4. **Nur echte Daten im Kombi.** Demo-Daten nur auf dem Bildschirm des Head Units. Ohne Daten, bei ausgeschaltetem
    Auto oder wenn bei laufendem Motor 2,5 s keine Drehzahl mehr kommt, tritt die App zurück.
 
-**Was verdeckt ist:** nur was BMW im Ring der beiden Instrumente zeichnet (Nadel, Skala, Ziffern; falls BMW dort
-Markierungen wie ein ACC-Wunschtempo zeigt, auch diese). **Testbild 10 s** macht die
+**Was verdeckt ist:** was BMW im Ring der beiden Instrumente und auf seiner Seitenfläche innen zeichnet (Nadel,
+Skala, Ziffern, die Fläche selbst; falls BMW dort Markierungen wie ein ACC-Wunschtempo zeigt, auch diese), dazu ein
+kleines Stück rechts neben der obersten Ziffer, wo im Foto ein graues Symbol von BMW lag (vermutlich Tempomat bzw.
+Begrenzer in Bereitschaft; keine Kontrollleuchte, die liegen außen). **Testbild 10 s** macht die
 ganze Fläche der App 10 s lang schwarz, so dass man im Stand sieht, was sie abdeckt.
 
 ## Flüssig, ohne Ruckeln
@@ -240,9 +265,16 @@ ganze Fläche der App 10 s lang schwarz, so dass man im Stand sieht, was sie abd
 - Je Meldung des Autos schickt die App **eine Animation** je Zeiger an den Renderer des Kombis; der Renderer spielt
   sie mit seiner eigenen Bildrate ab.
 - **Seit 1.4.0 (`motion.js`):** Die Animation ist eine weiche Kurve von der jetzigen Stelle **mit der jetzigen
-  Geschwindigkeit** zum neuen Wert, sanft auslaufend und ohne Überschwingen. Sie dauert das 1,5-Fache des Abstands der
-  Meldungen (Median der letzten neun), ist also noch unterwegs, wenn die nächste Meldung kommt, und geht dort ohne
-  Knick weiter. Sie geht als einige Schlüssel hinaus (höchstens 40 ms bzw. etwa 2° auseinander).
+  Geschwindigkeit** zum neuen Wert, sanft auslaufend und ohne Überschwingen. Sie dauert das 2-Fache des Abstands der
+  Meldungen (Median der letzten neun; bis 1.4.3 das 1,5-Fache), ist also noch unterwegs, wenn die nächste Meldung
+  kommt, und geht dort ohne Knick weiter. Sie geht als einige Schlüssel hinaus (höchstens 40 ms bzw. etwa 2°
+  auseinander).
+- **Gemessen im Auto (QR-Log 1.4.3, 3.12.2026):** die Drehzahl kommt etwa alle 115–120 ms, aber nur, wenn sie sich
+  ändert (im ruhigen Leerlauf rund einmal je Sekunde); das Tempo meldete das Auto im Stand gar nicht. Bei diesem
+  Abstand lief der Zeiger mit dem 1,5-Fachen spürbar ungleichmäßig: er beschleunigte zu jeder Meldung und bremste
+  davor wieder (im Modell schwankte seine Geschwindigkeit um 14 %, kurz bis auf die Hälfte). Mit dem 2-Fachen sind es
+  4 %, der Ruck sinkt um ein Drittel, dafür kommt er etwa 35 ms später an. Fehler der App standen im Log keine; die
+  `SDK_ERROR`-Zeilen (Analytics, USSO, `INVALID_MODELID`) kommen von BMWs Plattform und stehen bei jeder App dort.
 - Bis 1.3.0 war es eine gerade Strecke von höchstens 160 ms. Meldet das Auto seltener als etwa 6× je Sekunde,
   blieb der Zeiger dazwischen stehen und sprang dann schnell weiter. Genau das war im Auto zu sehen („geht
   ruckartig, dann recht schnell hoch“).
@@ -272,6 +304,13 @@ Zeigers von Bild zu Bild ändert, im Verhältnis zur echten Drehzahl (unter 1 is
 | **3/s** | 295 ms / **51 %** / 0,8 | 300 ms / **9 %** / 0,2 |
 | 20/s, Renderer übernimmt bis 40 ms später | 90 ms / 8 % / 2,3 | 95 ms / 6 % / 1,8 |
 
+| Meldungen vom Auto (Drehzahl) | 1.4.3 (1,5 × Abstand): Verzug / stockt / Ruck | 1.4.4 (2 × Abstand) |
+|---|---|---|
+| **etwa alle 120 ms, Zeitversatz 25 ms (wie im Auto gemessen)** | 170 ms / 3,6 % / **0,49** | 205 ms / 3,9 % / **0,33** |
+| 10/s | 135 ms / 1,3 % / 0,53 | 165 ms / 1,3 % / 0,37 |
+| 5/s | 265 ms / 3,2 % / 0,32 | 300 ms / 5,1 % / 0,21 |
+| 20/s | 75 ms / 1,6 % / 1,02 | 90 ms / 1,0 % / 0,68 |
+
 - Der Preis für ruhige Zeiger ist ein Verzug von etwas mehr als einem Meldeabstand. Bleiben Meldungen ganz aus
   (Hänger), läuft der Zeiger sanft aus und gleitet dann ohne Sprung zum neuen Wert.
 - Ganz schnelle Sprünge (Kickdown, Zwischengas: über 2000 U/min in 0,1 s) liegen kurz hinter dem echten Wert, weil
@@ -281,7 +320,7 @@ Zeigers von Bild zu Bild ändert, im Verhältnis zur echten Drehzahl (unter 1 is
   RTX 3060 Ti 0,033 ms je Bild. Auf der viel schwächeren GPU des Head Units sind es geschätzt 2–3 ms je Bild (von
   16,7 ms); gemessen ist das nicht.
 - Die Prüfung „Flüssig“ im Kurztest hält diese Werte fest (20/s: stockt unter 5 %; 5/s: unter 8 %, Ruck unter 0,6;
-  3/s: unter 15 %, Ruck unter 0,5).
+  3/s: unter 15 %, Ruck unter 0,5; alle 120 ms: Ruck unter 0,4).
 
 ## Einstellungen
 
@@ -316,9 +355,18 @@ WebGL im Browser. **Nicht** geprüft, weil es nur im Auto geht:
 
 - ob die Einpassung im Auto auf den Pixel sitzt (das Foto war schräg; dafür die Feinjustage);
 - ob der Shader auf der GPU des Kombis kompiliert und schnell genug ist (zwei Effektebenen über je 760 × 705 px);
-- wie flüssig die Zeiger im Auto wirken und wie oft der G42 neue Werte meldet (steht nach einer Fahrt im QR-Log:
-  „kombi: neue Werte …“); ob der Renderer Animationen mit mehreren Schlüsseln so gerade verbindet wie angenommen;
+- wie flüssig die Zeiger im Auto mit dem 2-Fachen des Meldeabstands wirken (die Drehzahl kommt etwa alle 120 ms,
+  gemessen im Stand; wie oft das Tempo in Fahrt kommt, zeigt das nächste QR-Log: „kombi: neue Werte …“); ob der
+  Renderer Animationen mit mehreren Schlüsseln so gerade verbindet wie angenommen;
+- ob die neue Seitenfläche BMWs Fläche in jedem Fahrmodus ganz abdeckt (kein grauer oder oranger Saum an der
+  schrägen Kante) und ob ein dreistelliges Digitaltempo die Kante berührt (BMW schreibt es auf seine Fläche, die
+  App deckt dort ab);
+- ob das Verkehrszeichen unten und BMWs Unterkante mit Stufe jetzt ganz frei sind und „1/min x1000“ zweizeilig unter
+  der 0 gut lesbar ist;
+- was das graue Symbol rechts neben „330“ ist, das jetzt abgedeckt wird (im Foto im Stand zu sehen);
 - ob BMWs Nadel innen nicht doch ein Stück aus dem Ring herausragt (Zeigerlänge aus dem Nachtfoto);
+- ob die gerade abgeschnittene Zeigerspitze im Auto so aussieht wie in der Vorschau, vor allem bei ausgeschaltetem
+  Motor (Tempo und Drehzahl 0; der Drehzahlzeiger ist dort jetzt kürzer);
 - wie der G42 Sport Individual meldet (Comfort und Sport sind aus den Logs bekannt) und ob es am Namen erkannt wird;
   sonst den Chip einmal lang drücken. Bis das klappt, zeigt der Standard „Nur in Sport Individual“ die M-Anzeige
   nicht (dann „Immer“ wählen);
@@ -350,8 +398,8 @@ Meldung vollständig zu sehen ist, während die M-Anzeige stehen bleibt.
 | Datei | Inhalt |
 |---|---|
 | `apps/m_cluster/meas.js` | Messwerte aus dem Nachtfoto und dem G42-Foto (Zeichenkoordinaten) |
-| `apps/m_cluster/geometry.js` | Kontur, Skala entlang der Kontur, Ziffernlagen je Skala (`labels`), Einpassung auf BMWs Bögen (`place`), freie Zonen |
-| `apps/m_cluster/art.js` | statische Teile: Graustufen-Masken fürs Kombi, farbige Ebene für Bildschirm und Vorschau |
+| `apps/m_cluster/geometry.js` | Kontur, Skala entlang der Kontur, Ziffernlagen je Skala (`labels`), Deckfläche und Seitenfläche (`coverM`, `panel`), Einpassung auf BMWs Bögen (`place`), freie Zonen |
+| `apps/m_cluster/art.js` | statische Teile: Graustufen-Masken fürs Kombi (mit dem Verlauf der Seitenfläche), farbige Ebene für Bildschirm und Vorschau |
 | `apps/m_cluster/view.js` | bewegte Teile mit Kit-Befehlen (Bildschirm des Head Units, PC-Vorschau) |
 | `apps/m_cluster/fields.js` | vorberechnete Texturen und kleine Bilder fürs Kombi |
 | `apps/m_cluster/shader.js` | Fragment-Shader je Seite, Uniforms, WebGL-Prüfseite |

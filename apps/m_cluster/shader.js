@@ -11,7 +11,7 @@
  *     am Anfang weich einblendend – wie view.js;
  *   - hinter dem Zeiger roten Schimmer im Band und die rote Linie am inneren Bandrand zurück (im Stand auch nach vorn);
  *   - den Zeiger: gleichmäßig rote, weich leuchtende Linie vom Fuß p0 in Richtung u bis an den Bandrand;
- *   - den roten Schimmer um die Zeigerspitze (im Stand größer, u_still).
+ *   - einen kleinen roten Schimmer an der Zeigerspitze, die gerade abgeschnitten endet.
  * Flüssig: u_nd animiert der Renderer des Kombis selbst zwischen den Meldungen des Autos (motion.js), als EINE Animation je
  * Zeiger: das Band rechnet seinen Winkel aus dem Fuß des Zeigers (u_nd.xy liegt im Winkel des Zeigers um C), so laufen
  * Zeiger und Band nie auseinander.
@@ -20,7 +20,7 @@
  * unter 1/255).
  *
  *   u_nd    vec4  Zeiger: Fuß x, y (Zeichenkoordinaten), Richtung (Grad, Bildschirm, 0 = rechts, im Uhrzeigersinn), Länge
- *   u_still float 0..1 im Stand (größerer Schimmer an der Spitze, rote Linie auch nach vorn)
+ *   u_still float 0..1 im Stand (rote Linie auch nach vorn)
  *   u_bg    float 1: ganzes Rechteck schwarz (Testbild / Einstellung)
  *   u_fade  float 0..1 Deckkraft der ganzen Ebene (Ein- und Ausblenden beim Wechsel des Fahrmodus)
  *   u_shift float 0..1 Schaltblitz: das Band wird rot (shift.js; nur die Drehzahl nutzt es)
@@ -107,16 +107,18 @@ function fragment(side, o) {
     L.push('  if (dot(d, d) < rr * rr) {');
     L.push('    vec2 u = vec2(cos(radians(u_nd.z)), sin(radians(u_nd.z)));');
     L.push('    float al = dot(d, u); float pp = abs(d.x * u.y - d.y * u.x);');
-    // gleichmäßig rote, weich leuchtende Linie (Foto: kein weißer Kern, keine Kanten), Enden abgerundet
+    // gleichmäßig rote, weich leuchtende Linie (Foto: kein weißer Kern), die Spitze gerade abgeschnitten (quer zum
+    // Zeiger, scharf; bis 1.4.3 weich gerundet mit großem Schimmer, das wirkte bei stehendem Auto unnatürlich)
     L.push('    float k = clamp(al / u_nd.w, 0.0, 1.0); float w = 2.7 - 0.7 * k;');
-    L.push('    float ends = smoothstep(-1.5, 0.5, al) * (1.0 - smoothstep(u_nd.w - 1.5, u_nd.w + 0.5, al));');
+    L.push('    float cut = 1.0 - smoothstep(u_nd.w - 0.6, u_nd.w + 0.4, al);');
+    L.push('    float ends = smoothstep(-1.5, 0.5, al) * cut;');
     L.push('    body = ends * (1.0 - smoothstep(w - 1.1, w + 1.1, pp));');
     L.push('    float core = ends * (1.0 - smoothstep(0.2, 1.3, pp)) * 0.55;');
     L.push('    halo = ends * exp(-pp / 5.0) * 0.38;');
-    // Schimmer um die Spitze (dort treffen Zeiger und rote Linie zusammen), im Stand größer
-    L.push('    float rs = 15.0 + 5.0 * u_still; vec2 dt = d - u * u_nd.w;');
-    // weich (Gauß, ohne sichtbaren Rand), nur in der deckenden Fläche (Ring und Rand der Mitte), nicht über der Zeichnung
-    L.push('    blob = exp(-dot(dt, dt) / (rs * rs)) * (0.35 + 0.12 * u_still) * step(1.5 / 255.0, art) * (1.0 - step(0.5, art));');
+    // kleiner Schimmer an der Spitze (dort treffen Zeiger und rote Linie zusammen), nur bis zur geraden Kante der Spitze
+    L.push('    vec2 dt = d - u * u_nd.w;');
+    // weich (Gauß), nur in der deckenden Fläche, nicht über der Zeichnung
+    L.push('    blob = exp(-dot(dt, dt) / 144.0) * 0.3 * cut * step(1.5 / 255.0, art) * (1.0 - step(0.5, art));');
     L.push('    col = mix(col, vec3(1.0, 0.1, 0.14), max(halo, blob) * (1.0 - body));');
     L.push('    col = mix(col, vec3(1.0, 0.2, 0.24), body);');
     L.push('    col = mix(col, vec3(1.0, 0.62, 0.62), core);');

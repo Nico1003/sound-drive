@@ -123,9 +123,12 @@ function needleLen(side, p0, u, maxK) {
     const xm = side === 'R' ? Gm.mx(p0[0]) : p0[0], a = Gm.polar(xm, p0[1])[0];
     let L = side === 'R' ? NEEDLE_LEN.L + (NEEDLE_LEN.R - NEEDLE_LEN.L) * Math.max(0, Math.min(1, (a - 200) / 15)) : NEEDLE_LEN.L;
     // vor dem Rechteck jeder Ziffer (mit 4 px Rand) zu Ende
-    const hh = (side === 'R' ? Gm.LABELS.rpm.h : Gm.LABELS.speed.h) / 2 + 4;
-    lab.forEach((l) => {
-        const hw = l.label.length * 10 + 4 + 4, c = l.c;
+    const hh0 = (side === 'R' ? Gm.LABELS.rpm.h : Gm.LABELS.speed.h) / 2 + 4;
+    // dazu rechts die zweizeilige Einheit unter der 0 ("1/min" / "x1000", meas.POS.unitR)
+    const U = Gm.POS.unitR, boxes = lab.map((l) => ({ c: l.c, hw: l.label.length * 10 + 4 + 4, hh: hh0 }));
+    if (side === 'R') boxes.push({ c: [U.right - 25, (U.base[0] + U.base[1]) / 2 - 7], hw: 25 + 4, hh: (U.base[1] - U.base[0]) / 2 + 9 + 4 });
+    boxes.forEach((l) => {
+        const hw = l.hw, hh = l.hh, c = l.c;
         let t0 = -Infinity, t1 = Infinity;
         [[0, hw], [1, hh]].forEach((ax) => {
             const i = ax[0], lo = c[i] - ax[1] - p0[i], hi = c[i] + ax[1] - p0[i];
@@ -189,9 +192,9 @@ function needleGeom(side, aN, maxK) {
 }
 function needle(S, side, aN, maxK, still) {
     const ng = needleGeom(side, aN, maxK), p0 = ng.p0, u = ng.u;
-    const tip = add(p0, u, ng.len), k = still || 0;
-    // roter Schimmer um die Spitze (im Stand größer)
-    for (let i = 4; i >= 1; i--) S.line(tip, add(tip, u, 0.1), (11 + 5 * k) * i * 0.9, [255, 26, 36, Math.round((20 + 8 * k) / i)]);
+    const tip = add(p0, u, ng.len);
+    // kleiner roter Schimmer an der Spitze, nur hinter ihr (die Spitze endet gerade abgeschnitten, wie im Shader)
+    for (let i = 3; i >= 1; i--) S.line(add(tip, u, -4 * i), add(tip, u, -2), 7 * i, [255, 26, 36, Math.round(24 / i)]);
     // rote Linie zurück am inneren Rand des Bands, verblassend (wie im Shader)
     const a0 = Gm.angleOf(0, side === 'R' ? 'rpm' : 'speed'), aT = Math.min(a0, Gm.polar(side === 'R' ? Gm.mx(tip[0]) : tip[0], tip[1])[0]);
     for (let a = aT; a < Math.min(a0, aT + 22); a += 1.5) {

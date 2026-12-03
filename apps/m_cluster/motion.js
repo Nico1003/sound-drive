@@ -20,7 +20,10 @@
  *   Interval                Abstand der Meldungen, geglättet und robust gegen Pakete und Lücken
  *   duration(interval)      wie lang eine Bewegung bei diesem Abstand dauert
  */
-const SPAN = 1.5;          // Dauer = SPAN x Abstand der Meldungen (gemessen: kürzer stockt es bei 3–5 Meldungen/s, länger hinkt es nach)
+// Dauer = SPAN x Abstand der Meldungen. Im Auto kommt die Drehzahl etwa alle 120 ms (Protokoll 1.4.3); bei 1,5 lief der
+// Zeiger dabei sichtbar schneller und langsamer (Tempo schwankte um 14 %, kurz bis auf die Hälfte), bei 2 gleichmäßig
+// (4 %) bei nur etwa 40 ms mehr Nachlauf; länger bringt kaum noch etwas
+const SPAN = 2.0;
 const DUR_MIN = 70, DUR_MAX = 900;
 const STEP_F = 0.012;      // höchstens so viel der Skala zwischen zwei Schlüsseln (Drehzahl bis 6: etwa 2°)
 

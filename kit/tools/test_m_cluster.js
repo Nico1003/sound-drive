@@ -214,20 +214,27 @@ check('Masken: Größe der Zeichenflächen, Zeichnung vorhanden', () => {
         assert.strictEqual(m.w, R.w); assert.strictEqual(m.h, R.h); assert.strictEqual(m.pixels.length, R.w * R.h);
         let lit = 0; for (let i = 0; i < m.pixels.length; i++) if (m.pixels[i] > 128) lit++;
         assert(lit > 8000, s + ': zu wenig gezeichnet (' + lit + ')');
-        // Zifferblattfläche innen durchsichtig (0); ihr Rand, Ziffern, Zeigerspitzen und der Ring außen deckend (>= 1)
+        // eigene Seitenfläche deckend (sie deckt BMWs je Fahrmodus andere Fläche ab), die Mitte daneben durchsichtig
+        // (BMWs Digitaltempo usw.): je Seite gegen die Kante zur Mitte geprüft (geometry.panelEdge), mit 4 px Abstand
         const at = (p) => { const q = Gm.fwd(p, s, {}), x = Math.round(q[0]) - R.x, y = Math.round(q[1]) - R.y; return x < 0 || y < 0 || x >= R.w || y >= R.h ? -1 : m.pixels[y * R.w + x]; };
-        const face = Gm.facePoly(s);
-        const inside = (p) => { let c = false; for (let i = 0, j = face.length - 1; i < face.length; j = i++) { const a = face[i], b = face[j]; if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
-        const edge = (p) => Math.min.apply(null, face.map((a, i) => { const b = face[(i + 1) % face.length], vx = b[0] - a[0], vy = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / (vx * vx + vy * vy || 1))); return Math.hypot(p[0] - a[0] - t * vx, p[1] - a[1] - t * vy); }));
-        let open = 0;
-        for (let x = 400; x < 930; x += 12) for (let y = 180; y < 565; y += 12) {
+        const inPoly = (poly, p) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+        const dist = (pts, p) => Math.min.apply(null, pts.slice(0, -1).map((a, i) => { const b = pts[i + 1], vx = b[0] - a[0], vy = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / (vx * vx + vy * vy || 1))); return Math.hypot(p[0] - a[0] - t * vx, p[1] - a[1] - t * vy); }));
+        const panel = Gm.panel(s), edge = Gm.panelEdge(s), face = Gm.facePoly(s);
+        let solid = 0, open = 0;
+        for (let x = 400; x < 930; x += 12) for (let y = 180; y < 620; y += 12) {
             const p = Gm.S([x, y], s);
-            if (!inside(p) || edge(p) < Art.FACE_INSET + 3 || Math.abs(Gm.mx(p[0]) - 928) < 1 || (s === 'L' ? p[0] : Gm.mx(p[0])) > 925) continue;
-            assert.strictEqual(at(p), 0, s + ': Fläche nicht durchsichtig bei ' + p); open++;
+            if (dist(edge, p) < 4) continue;
+            if (inPoly(panel, p)) { assert(at(p) >= 1, s + ': Seitenfläche nicht deckend bei ' + p); solid++; }
+            else if (inPoly(face, p) || (y > 565 && x > 640)) { assert.strictEqual(at(p), 0, s + ': Mitte nicht durchsichtig bei ' + p); open++; }
         }
-        assert(open > 600, s + ': zu wenig durchsichtig geprüft (' + open + ')');
-        // hinter dem Skalenende oben und an der Stufe unten zur Mitte hin: durchsichtig (bei BMW nur Schwarz)
-        [[880, 140], [900, 175], [915, 585]].forEach((p) => assert.strictEqual(at(Gm.S(p, s)), 0, s + ': zur Mitte hin deckend bei ' + p));
+        assert(solid > 300 && open > 300, s + ': zu wenig geprüft (' + solid + ' deckend, ' + open + ' durchsichtig)');
+        // Seitenfläche dunkelgrau mit Verlauf (nicht schwarz, nicht hell)
+        const mid = at(Gm.S([500, 420], s));
+        assert(mid >= 12 && mid <= 40, s + ': Grau der Seitenfläche ' + mid);
+        // rechts neben dem Endwert oben, an der Stufe unten und beim Verkehrszeichen (unten gleich hinter km/h): durchsichtig
+        [[880, 140], [900, 175], [915, 585], [660, 600], [700, 590]].forEach((p) => assert.strictEqual(at(Gm.S(p, s)), 0, s + ': zur Mitte hin deckend bei ' + p));
+        // die oberste Ziffer ganz auf deckendem Grund (sonst scheint BMW durch sie hindurch)
+        [[846, 150], [846, 170], [784, 150]].forEach((p) => assert(at(Gm.S(p, s)) >= 1, s + ': hinter der obersten Ziffer durchsichtig bei ' + p));
         const lab = s === 'R' ? Gm.LABELS.rpm : Gm.LABELS.speed;
         Object.keys(lab.at).forEach((k) => assert(at(lab.at[k]) >= 1, s + ': Ziffer ' + k + ' nicht deckend'));
         // Zeigerspitzen über die ganze Skala im deckenden Teil
@@ -349,9 +356,9 @@ const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, 
         m.o.keys.forEach((kk, i) => { assert.strictEqual(kk.length, 5, 'u_nd: vier Werte'); if (i) assert(kk[0] > m.o.keys[i - 1][0], 'Schlüssel nicht aufsteigend'); });
         const d = m.o.keys[m.o.keys.length - 1][0]; assert(d >= 70 && d <= 900, 'Dauer ' + d);
     });
-    // die Dauer folgt dem Abstand der Meldungen (60 ms -> 1,5 x = 90 ms): noch unterwegs, wenn die nächste kommt
+    // die Dauer folgt dem Abstand der Meldungen (60 ms -> 2 x = 120 ms): noch unterwegs, wenn die nächste kommt
     const lk = an[an.length - 1].o.keys, last = lk[lk.length - 1][0];
-    assert(last > 80 && last < 100, 'Dauer ' + last);
+    assert(last > 110 && last < 130, 'Dauer ' + last);
     // der Start der nächsten Animation ist, wo die vorige gerade steht (kein Sprung), und es geht in derselben Richtung
     // weiter (kein Knick: der Zeiger bremst nicht vor jeder Meldung ab)
     ['L', 'R'].forEach((side, si) => {
@@ -359,8 +366,9 @@ const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, 
         for (let i = 1; i < L.length; i++) {
             const dt = at[i] - at[i - 1], was = footAngle(keyAt(L[i - 1].o.keys, dt), side), from = footAngle(L[i].o.keys[0].slice(1), side);
             assert(Math.abs(was - from) < 0.3, side + ': Sprung ' + was.toFixed(2) + ' -> ' + from.toFixed(2));
-            const v1 = footAngle(keyAt(L[i - 1].o.keys, dt), side) - footAngle(keyAt(L[i - 1].o.keys, dt - 10), side);
-            const v2 = footAngle(keyAt(L[i].o.keys, 10), side) - footAngle(L[i].o.keys[0].slice(1), side);
+            const wrap = (x) => ((x % 360) + 540) % 360 - 180;       // Winkeldifferenz ohne Sprung über 0 / 360 Grad
+            const v1 = wrap(footAngle(keyAt(L[i - 1].o.keys, dt), side) - footAngle(keyAt(L[i - 1].o.keys, dt - 10), side));
+            const v2 = wrap(footAngle(keyAt(L[i].o.keys, 10), side) - footAngle(L[i].o.keys[0].slice(1), side));
             if (i > 3) assert(Math.sign(v1) === Math.sign(v2) && Math.abs(v2) > 0.4 * Math.abs(v1), side + ': Knick bei Meldung ' + i + ' (' + v1.toFixed(3) + ' -> ' + v2.toFixed(3) + ')');
         }
     });
@@ -538,7 +546,7 @@ check('Flüssig: Zeigerverlauf einer Fahrt bei 60 Bildern/s (Renderer-Modell, m_
         assert(a[s].jumpPct < 2, s + ': Sprünge in ' + a[s].jumpPct + ' % der Bilder');
         assert(a[s].lagMs <= 100, s + ': Verzug ' + a[s].lagMs + ' ms');
         assert(a[s].seamDeg < 0.5, s + ': Ansatz ' + a[s].seamDeg + '°');
-        assert(t[s].stallPct < 5 && t[s].lagMs <= 160, s + ' bei 10 Hz: ' + JSON.stringify(t[s]));
+        assert(t[s].stallPct < 5 && t[s].lagMs <= 180, s + ' bei 10 Hz: ' + JSON.stringify(t[s]));
     });
     // selten meldendes Auto (5 bzw. 3 neue Werte je Sekunde, wie es der G42 wohl tut): der Zeiger bleibt in Bewegung und ruckt
     // nicht (1.3.0 stand hier in 17 bzw. 51 % der Bilder, Ruck 0,8)
@@ -547,6 +555,9 @@ check('Flüssig: Zeigerverlauf einer Fahrt bei 60 Bildern/s (Renderer-Modell, m_
     assert(s5.R.stallPct < 8 && s5.R.jerk < 0.6, 'bei 5 Hz: ' + JSON.stringify(s5.R));
     assert(s3.R.stallPct < 15 && s3.R.jerk < 0.5, 'bei 3 Hz: ' + JSON.stringify(s3.R));
     assert(a.R.jerk < 1.2, 'Ruck bei 20 Hz: ' + a.R.jerk);
+    // wie im Auto gemessen (Drehzahl etwa alle 120 ms, Protokoll 1.4.3): gleichmäßig (1.4.3 mit 1,5 x Abstand: Ruck 0,49)
+    const s8 = Perf.run({ seconds: 46, period: { rpm: 118, speed: 118 }, jitter: 25, bunch: 0.03 }, 4242, { smooth: 'anim' });
+    assert(s8.R.jerk < 0.4 && s8.R.stallPct < 5 && s8.R.lagMs <= 220, 'bei 120 ms: ' + JSON.stringify(s8.R));
     assert(d.R.stallPct > 30, 'Vergleich "direkt" stockt nicht? ' + d.R.stallPct);
     assert(a.cmdsPerS < 120, 'zu viele Befehle an den Renderer: ' + a.cmdsPerS + '/s');
 });

@@ -41,7 +41,7 @@ const { Kombi } = require('./cluster');
 const Modes = require('./modes');
 const Ui = require('./ui');
 
-const VERSION = '1.4.3';
+const VERSION = '1.4.4';
 const FES = 'de.bmw.infotainment.drivingexcitement.FES';
 const CCM = 'de.bmw.infotainment.checkcontrol.CheckControlMaster';
 const STALE_MS = 2500;

@@ -49,6 +49,11 @@ const RIM_GAP = 5.5;                       // Abstand Außen- zu Innenlinie
 // Stufe zur Mitte (links; rechts gespiegelt): von der Unterkante schräg hoch auf STEP_Y, dann bis STEP_END
 const STEP = { x0: 803, x1: 832, y: 602, end: 890 };
 
+// BMWs eigene Seitenfläche im Instrument (grau in Sport, grau-orange in Comfort): ihre schräge Kante zur Mitte, von oben
+// über die Spitze nach unten (gespiegelte Koordinaten; links und rechts gleich, auf 3 px). Vermessen aus Fotos im Auto
+// (Dezember 2026, Homographie über die Skalenziffern, Rest unter 2 px). Die App deckt die Fläche mit einer eigenen ab.
+const PANEL_EDGE = [[657.5, 206], [608, 280], [570, 330], [552, 364], [552, 389], [559, 428], [578, 477], [603, 526], [617, 547]];
+
 // Lage der großen Teilstriche (Kerbe an der Innenlinie), Winkel um C: Tempo 0..330 je 30, Drehzahl 0..8 (G42)
 const KNOTS = {
     speed: [243.2, 227, 210.7, 193.8, 178.8, 165.6, 150.8, 133.8, 114.8, 93.7, 73.2, 58.2],
@@ -70,7 +75,7 @@ const LABELS = {
 // Feste Elemente (Bildschirm)
 const POS = {
     unitL: { x: 601, base: 611, size: 26 },                 // "km/h" grau im Tacho (G42)
-    unitR: { right: 1469, base: 614, size: 28 },            // "1/min x1000" grau (G42)
+    unitR: { right: 1481, base: [603, 620], size: 20, lines: ['1/min', 'x1000'] },   // "1/min x1000" grau, zweizeilig unter der 0
 };
 
-module.exports = { RC_TOP, RC_ROWS, BOTTOM, RIM_GAP, STEP, KNOTS, PIVOT, LABELS, POS };
+module.exports = { RC_TOP, RC_ROWS, BOTTOM, RIM_GAP, STEP, PANEL_EDGE, KNOTS, PIVOT, LABELS, POS };

@@ -1,8 +1,8 @@
 {
   "id": "m_cluster",
   "title": "M Kombi",
-  "description": "Tacho und Drehzahlmesser im Stil der M-Modelle, standardmäßig im Fahrmodus Sport Individual (einstellbar), selbst nachgezeichnet und genau über BMWs eigenen Bögen eingepasst: sechseckiger Tachobogen bis 330 km/h, Drehzahlbogen mit gelb/rotem Bereich und Schaltblitz, Startanimation mit M-Logo. Alles andere bleibt durchsichtig: Digitaltempo, Gang, Tank, Öl, Reichweite und Uhrzeit zeigt BMW selbst. Flüssige Zeiger (der Kombi-Renderer animiert weich zwischen den Meldungen des Autos). Auf dem Bildschirm: Status und die wichtigsten Einstellungen zum Antippen. BMWs Kontrollleuchten und die Mitte mit Check-Control bleiben immer frei; Check-Control-Meldungen erscheinen in der freien Mitte (wahlweise tritt die App dabei zurück). Braucht das Tool Cluster-Renderer aus dem Store (ab 0.8.19, separat installieren). Startet mit dem Auto.",
-  "version": "1.4.3",
+  "description": "Tacho und Drehzahlmesser im Stil der M-Modelle, standardmäßig im Fahrmodus Sport Individual (einstellbar), selbst nachgezeichnet und genau über BMWs eigenen Bögen eingepasst: sechseckiger Tachobogen bis 330 km/h, Drehzahlbogen mit gelb/rotem Bereich und Schaltblitz, Startanimation mit Logo. Innen eine eigene dunkelgraue Seitenfläche, in jedem Fahrmodus gleich. Alles andere bleibt durchsichtig: Digitaltempo, Verkehrszeichen, Gang, Tank, Öl, Reichweite und Uhrzeit zeigt BMW selbst. Flüssige Zeiger (der Kombi-Renderer animiert weich zwischen den Meldungen des Autos). Auf dem Bildschirm: Status und die wichtigsten Einstellungen zum Antippen. BMWs Kontrollleuchten und die Mitte mit Check-Control bleiben immer frei; Check-Control-Meldungen erscheinen in der freien Mitte (wahlweise tritt die App dabei zurück). Braucht das Tool Cluster-Renderer aus dem Store (ab 0.8.19, separat installieren). Startet mit dem Auto.",
+  "version": "1.4.4",
   "vendor": "custom",
   "loggingId": "MKMB",
   "iconGlyph": "gauge",
