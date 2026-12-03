@@ -1,0 +1,78 @@
+'use strict';
+/**
+ * M Kombi – Zeigerbewegung ohne Ruckeln.
+ *
+ * Das Auto meldet Drehzahl und Tempo unregelmäßig und nicht sehr oft. Der Renderer des Kombis spielt je Zeiger eine
+ * Animation aus Schlüsseln ab; jede Meldung ersetzt sie. Damit der Zeiger dabei nie steht, springt oder abknickt:
+ *   - die Bewegung ist eine kubische Kurve (Hermite) von der jetzigen Stelle MIT der jetzigen Geschwindigkeit zum neuen
+ *     Wert, dort sanft auslaufend: an jeder neuen Meldung gehen Stelle und Geschwindigkeit ohne Knick weiter;
+ *   - sie dauert etwas länger als der Abstand der Meldungen (span x Abstand): der Zeiger ist noch unterwegs, wenn die
+ *     nächste kommt, und bleibt nicht vorher stehen;
+ *   - kein Überschwingen: die mitgenommene Geschwindigkeit wird so begrenzt, dass die Kurve nicht über das Ziel läuft
+ *     (gegen die Richtung höchstens um ein wenig, wenn der Wert umkehrt).
+ * Die Kurve geht als einige Schlüssel (je höchstens stepMs) hinaus, der Renderer verbindet sie gerade.
+ *
+ *   new Glide(v)            Wert v (beliebige Einheit, hier der Skalenanteil 0..1)
+ *   g.pos(t), g.vel(t)      Stelle und Geschwindigkeit (je ms) zur Zeit t
+ *   g.go(t, to, dur, stepMs)  neu ansteuern; -> [[ms ab t, Wert], ...] (erster Schlüssel 0: die jetzige Stelle)
+ *   g.jump(t, v)            sofort dorthin (ohne Bewegung)
+ *   g.target                wohin es gerade geht
+ *   Interval                Abstand der Meldungen, geglättet und robust gegen Pakete und Lücken
+ *   duration(interval)      wie lang eine Bewegung bei diesem Abstand dauert
+ */
+const SPAN = 1.5;          // Dauer = SPAN x Abstand der Meldungen (gemessen: kürzer stockt es bei 3–5 Meldungen/s, länger hinkt es nach)
+const DUR_MIN = 70, DUR_MAX = 900;
+const STEP_F = 0.012;      // höchstens so viel der Skala zwischen zwei Schlüsseln (Drehzahl bis 6: etwa 2°)
+
+class Glide {
+    constructor(v) { this.p0 = v; this.v0 = 0; this.p1 = v; this.t0 = 0; this.D = 0; }
+    get target() { return this.p1; }
+    _u(t) { return this.D > 0 ? (t - this.t0) / this.D : 1; }
+    pos(t) {
+        const u = this._u(t);
+        if (u >= 1) return this.p1;
+        if (u <= 0) return this.p0;
+        const u2 = u * u, u3 = u2 * u;
+        return (2 * u3 - 3 * u2 + 1) * this.p0 + (u3 - 2 * u2 + u) * this.D * this.v0 + (3 * u2 - 2 * u3) * this.p1;
+    }
+    vel(t) {
+        const u = this._u(t);
+        if (u >= 1 || u < 0) return u < 0 ? this.v0 : 0;
+        const u2 = u * u;
+        return ((6 * u2 - 6 * u) * this.p0 + (3 * u2 - 4 * u + 1) * this.D * this.v0 + (6 * u - 6 * u2) * this.p1) / this.D;
+    }
+    jump(t, v) { this.p0 = v; this.p1 = v; this.v0 = 0; this.t0 = t; this.D = 0; }
+    go(t, to, dur, stepMs) {
+        const p0 = this.pos(t), d = to - p0;
+        let v0 = this.vel(t);
+        dur = Math.max(1, dur);
+        if (Math.abs(d) < 1e-9) v0 = 0;
+        else v0 = Math.max(-1, Math.min(3, v0 * dur / d)) * d / dur;     // ohne Überschwingen über das Ziel
+        this.p0 = p0; this.v0 = v0; this.p1 = to; this.t0 = t; this.D = dur;
+        // Schlüssel je höchstens stepMs und höchstens STEP_F der Skala auseinander (der Renderer verbindet sie gerade)
+        const n = Math.max(1, Math.min(10, Math.ceil(Math.max(dur / (stepMs || 40), Math.abs(d) / STEP_F))));
+        const keys = [];
+        for (let i = 0; i <= n; i++) { const tt = dur * i / n; keys.push([tt, this.pos(t + tt)]); }
+        return keys;
+    }
+}
+
+/** Abstand der Meldungen: Median der letzten 9 (Pakete unter 15 ms und Lücken über 1,5 s zählen nicht) */
+class Interval {
+    constructor(def) { this.def = def; this.list = []; this.last = 0; }
+    add(t) {
+        const dt = this.last ? t - this.last : 0;
+        if (dt >= 15) { if (dt <= 1500) { this.list.push(dt); if (this.list.length > 9) this.list.shift(); } this.last = t; }
+        else if (!this.last) this.last = t;
+        return this.value();
+    }
+    value() {
+        if (this.list.length < 2) return this.def;
+        const s = this.list.slice().sort((a, b) => a - b);
+        return s[s.length >> 1];
+    }
+}
+
+const duration = (interval) => Math.max(DUR_MIN, Math.min(DUR_MAX, interval * SPAN));
+
+module.exports = { Glide, Interval, duration, SPAN, DUR_MIN, DUR_MAX };

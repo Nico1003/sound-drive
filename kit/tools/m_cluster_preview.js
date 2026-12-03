@@ -8,7 +8,7 @@
  *   node kit/tools/m_cluster_preview.js --diesel               -> docs/screens/m_cluster_diesel.png (Skala bis 6, rot ab 5)
  *   [--rpmMax 6 --redline 5]                                     Drehzahlskala wie die Einstellungen (x1000)
  *   node kit/tools/m_cluster_preview.js --out x.png --speed 87 --rpm 2400 --zones [--noEmblem] [--fitScale 116 --fitX 0 --fitY 0]
- *   node kit/tools/m_cluster_preview.js --cid                  -> der Bildschirm des Head Units (1600 x 600, ui.js) über
+ *   node kit/tools/m_cluster_preview.js --cid                  -> der Bildschirm des Head Units (1600 x 520, ui.js) über
  *                                                                 den Kit-Recorder und seine Wiedergabe, wie im Auto ohne GPU
  *        [--modeNow sport --raw 2 --mode custom --show 0 --demo --toast "Text" --press eco]  gestellter Fahrmodus und Status
  *   node kit/tools/m_cluster_preview.js --webgl x.html [--speed .. --rpm .. --shift 0..1]   Shader-Prüfseite (Browser)
@@ -73,11 +73,11 @@ if (has('webgl')) {
     const t0 = Date.now();
     const r = new rec.Recorder(Ui.W, Ui.H);
     Ui.draw(r, {
-        st, o: opts, layers: Ui.layers(rec.makeLayer, opts), show, demo: has('demo'),
+        st, o: opts, show, demo: has('demo'), get: (k) => ({ shift: arg('shift', 'flash'), intro: 'full', emblem: 'on', ccHold: 0, engine: 'auto', smooth: 'anim' })[k],
         why: show ? '' : Modes.wantedText(wanted) + (dm.mode ? ' (jetzt ' + Modes.NAMES[dm.mode] + ')' : ''),
         ks: show ? { kind: 'on', text: 'Kombi: M-Anzeige aktiv' } : { kind: 'off', text: 'Kombi: BMW-Anzeige' },
         drive: dm, wanted, scale: { sub: 'rot ab ' + Math.round(opts.redline * 1000) + ' · ' + (diesel ? 'Diesel erkannt' : 'Benziner erkannt') },
-        version: JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8')).version, toast: arg('toast', null), now: 0,
+        version: JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8')).version, toast: arg('toast', null),
         press: arg('press', null) ? { mode: arg('press'), k: 0.6 } : null,
     });
     const t1 = Date.now();
@@ -85,7 +85,7 @@ if (has('webgl')) {
     rec.play(r.words(), cv);
     const file = arg('out', path.join(ROOT, 'docs', 'screens', 'm_cluster_cid.png'));
     fs.writeFileSync(file, cv.png(6));
-    console.log('Bildschirm: ' + path.relative(ROOT, file) + ' (Aufzeichnung ' + (t1 - t0) + ' ms inkl. statischer Ebene, ' + r.words().length + ' Wörter je Bild)');
+    console.log('Bildschirm: ' + path.relative(ROOT, file) + ' (Aufzeichnung ' + (t1 - t0) + ' ms, ' + r.words().length + ' Wörter je Bild)');
 } else {
     const t0 = Date.now();
     const cv = new Canvas(Gm.W, Gm.H);

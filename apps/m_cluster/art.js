@@ -50,9 +50,9 @@ const add = (p, u, d) => [p[0] + u[0] * d, p[1] + u[1] * d];
  * Mitte hin) schwächer und schmaler. Das Band liegt nur im deckenden Teil (Ring und Rand der Zifferblattfläche): die
  * Fläche innen bleibt durchsichtig. Stufen von 3 px als Linienzüge gleicher Helligkeit. */
 const SHADE = [[1.5, 95], [4.5, 98], [7.5, 92], [10.5, 80], [13.5, 68], [16.5, 55], [19.5, 42], [22.5, 30], [25.5, 21], [28.5, 15], [31.5, 10], [34.5, 6]];
-/** Stärke je Winkel um C: an den Seiten voll, oben (zur Mitte) bis 40 %, entlang der geraden Unterkante fast keins
+/** Stärke je Winkel um C: an den Seiten voll, oben (zur Mitte) bis 40 %, entlang der geraden Unterkante keins
  * (dort ist das Foto gleich nach der Linie schwarz) */
-const shadeK = (a) => (a < 145 ? Math.max(0.4, (a - 95) / 50) : a <= 232 ? 1 : Math.max(0.12, 1 - (a - 232) / 20));
+const shadeK = (a) => (a < 145 ? Math.max(0.4, (a - 95) / 50) : a <= 232 ? 1 : Math.max(0, 1 - (a - 232) / 14));
 function insidePoly(p, poly) {
     let c = false;
     for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -76,7 +76,7 @@ function shadeRuns(side) {
     if (SHADES[side]) return SHADES[side];
     const T = (p) => Gm.S(p, side);
     const base = Gm.offset(Gm.outlineM(side).slice(2), Gm.RIM);           // Innenlinie (gespiegelte Koordinaten)
-    const face = Gm.facePoly(side).map(T), rim = [[860, 562]].concat(face.slice(1, -1)), cover = Gm.outlineM(side);
+    const face = Gm.facePoly(side).map(T), rim = [[860, 562]].concat(face.slice(1, -1)), cover = Gm.coverM(side);
     // sichtbar nur im deckenden Teil: in der Kontur und außerhalb der Fläche oder in ihrem Rand von FACE_INSET px
     const shown = (p) => insidePoly(p, cover) && (!insidePoly(p, face) || distLine(p, rim) <= FACE_INSET - 1);
     const out = [];
@@ -199,8 +199,9 @@ function draw(cv, opts) {
 const FACE_INSET = 14;
 function coverPolys(side) {
     const T = side === 'R' ? (p) => Gm.mirror(p) : (p) => p;
-    // nur der Ring: die Kontur, vom Skalenende oben gerade zurück zur Stufe unten (dahinter ist bei BMW nur Schwarz)
-    return [Gm.outlineM(side).map(T)];
+    // nur der Ring: die Kontur, vom Skalenende oben gerade zurück zur Stufe unten (dahinter ist bei BMW nur Schwarz);
+    // Unterkante und Stufe bleiben frei: die zeigt BMW selbst (geometry.coverM)
+    return [Gm.coverM(side).map(T)];
 }
 
 /** Graustufen-Maske einer Seite für das Kombi (r8, Größe des Bildschirmrechtecks screenRect): die Deckfläche als

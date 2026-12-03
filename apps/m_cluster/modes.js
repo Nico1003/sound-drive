@@ -9,6 +9,9 @@
  * Projekts) sind 1-3, 15, 16, 23, 28 Sport, 4-6, 10, 17-22 Comfort/Adaptiv/Hybrid, 7-9 Eco Pro.
  * Anlernen: im jeweiligen Modus den Chip auf dem Bildschirm lang drücken (oder "Fahrmodus anlernen" für Sport
  * Individual); der Wert vom Auto wird in data/drivemodes.json als dieser Modus gemerkt, nochmal vergisst ihn.
+ * Nur Zahlen und unbekannte Namen: einen Namen, den die App schon erkennt (COMFORT, SPORT_DYNAMIC, ...), biegt das Anlernen
+ * nicht auf einen anderen Modus um (im G42-Log wurde so aus Versehen COMFORT zu Sport Individual); früher so Gemerktes
+ * vergisst die App beim Start.
  *
  *   modeOf(raw, learned)   -> 'comfort' | 'eco' | 'sport' | 'sportInd' | 'sportPlus' | null
  *   wanted(settings)       -> { all: true } | { none: true } | { modes: [..] }  (Einstellung "mode" + Häkchen)
@@ -73,6 +76,9 @@ function writeWhole(file, text) {
     fs.renameSync(tmp, file);
 }
 
+/** Modus, den die App schon am Namen erkennt (nicht bei Zahlen): dann gibt es nichts anzulernen */
+const byName = (raw) => (blank(raw) || isNum(raw) ? null : modeOf(raw, null));
+
 class DriveMode {
     constructor(opts) {
         this.log = (opts && opts.log) || { info() {}, warn() {} };
@@ -84,8 +90,13 @@ class DriveMode {
         if (this.file) {
             try {
                 const j = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-                if (j && typeof j === 'object') Object.keys(j).forEach((k) => { if (MODES.indexOf(j[k]) >= 0) this.learned[k] = j[k]; });
+                if (j && typeof j === 'object') Object.keys(j).forEach((k) => {
+                    if (MODES.indexOf(j[k]) < 0) return;
+                    if (byName(k) && byName(k) !== j[k]) { this.log.info('Fahrmodus: gemerktes "' + k + '" als ' + NAMES[j[k]] + ' vergessen (der Name ist ' + NAMES[byName(k)] + ')'); this.dropped = true; return; }
+                    this.learned[k] = j[k];
+                });
             } catch (e) { /* noch nichts gelernt */ }
+            if (this.dropped) this._save();
         }
     }
     /** neuer Wert vom Auto; true, wenn sich der erkannte Modus geändert hat */
@@ -112,6 +123,9 @@ class DriveMode {
             this._save();
             this.mode = modeOf(raw, this.learned);
             return { ok: true, changed: true, text: 'Wert ' + raw + ' vergessen: jetzt ' + (this.mode ? NAMES[this.mode] : 'unbekannt') };
+        }
+        if (byName(raw) && byName(raw) !== k) {
+            return { ok: false, text: raw + ' ist ' + NAMES[byName(raw)] + ' (am Namen erkannt): erst ' + NAMES[k] + ' am Auto wählen, dann anlernen' };
         }
         if (!this.learnedAs(raw) && modeOf(raw, null) === k) {
             return { ok: true, text: isNum(raw) ? 'Wert ' + raw + ' ist schon ' + NAMES[k] : NAMES[k] + ' wird schon am Namen erkannt' };

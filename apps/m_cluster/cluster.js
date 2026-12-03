@@ -11,8 +11,9 @@
  *   - Cut-outs über den freien Zonen (links, rechts: Kontrollleuchten; Mitte, mit Emblem erst darunter): dort zeichnet keine Ebene des
  *     Renderers, auch keine einer anderen App.
  * Alles andere ist durchsichtig: Digitaltempo, Gang, Tank, Öl, Reichweite, Uhrzeit usw. zeigt BMW selbst.
- * Je Meldung des Autos geht nur eine Animation je Zeiger hinaus (von der jetzigen Stelle zum neuen Wert über die
- * Zeit bis zur nächsten Meldung); der Renderer des Kombis spielt sie mit seiner Bildrate ab.
+ * Je Meldung des Autos geht nur eine Animation je Zeiger hinaus (motion.js: eine weiche Kurve von der jetzigen Stelle
+ * mit der jetzigen Geschwindigkeit zum neuen Wert, etwas länger als der Abstand der Meldungen, als wenige Schlüssel);
+ * der Renderer des Kombis spielt sie mit seiner Bildrate ab. Wie oft das Auto neue Werte meldet, steht minütlich im Protokoll.
  *
  * Sichtbar oder nicht entscheidet die App (main.js, show(on, fade)); verborgen gibt der Renderer die Fläche nach
  * kurzer Zeit frei, BMWs eigene Anzeige kommt zurück. Während einer Warnung sperrt das Kombi die Fläche ohnehin selbst.
@@ -37,6 +38,7 @@ const Glow = require('./glow');
 const Emblem = require('./emblem');
 const Shift = require('./shift');
 const Intro = require('./intro');
+const Motion = require('./motion');
 
 const CLIENT = process.env.MK_CR_CLIENT || '/var/opt/cluster-render/current/cluster_render_client.js';
 const SOCK = process.env.MK_CR_SOCK || '/dev/shm/cluster-render/render.sock';
@@ -45,6 +47,8 @@ const TARGET = 'panel';
 const RETRY_MS = 30000;
 const FADE_MS = 400;
 const BLINK_MS = 1000 / Shift.HZ / 2;
+const KEY_MS = 40;          // höchstens so weit liegen die Schlüssel einer Zeigerbewegung auseinander
+const STATS_MS = 60000;     // so oft: Meldungen je Sekunde ins Protokoll
 
 /** Root gehört die Datei und ihr Ordner, und nur root darf sie schreiben */
 function trusted(file) {
@@ -87,11 +91,14 @@ class Kombi {
         this.target = { state: '', holder: '', reason: '' };
         this.layerState = {};
         this.refused = null;
-        this.tw = { L: null, R: null, still: null };
+        this.tw = { still: null, fade: null };
+        this.gl = { L: null, R: null };      // Zeiger: Skalenanteil 0..1 (motion.js)
+        this.dir = { L: null, R: null };     // zuletzt gesendete Richtung (Grad), damit sie nicht über ±180 springt
         this.anim = {};
         this.built = '';
-        this.dt = { L: 80, R: 60 };           // Abstand der Meldungen je Zeiger (ms), geglättet
-        this.lastAt = { L: 0, R: 0 };
+        this.iv = { L: new Motion.Interval(100), R: new Motion.Interval(100) };   // Abstand der Meldungen je Zeiger
+        this.raw = { L: null, R: null };
+        this.stats = { at: 0, L: [], R: [] };
         this.timer = o.timer || { set: (fn, ms) => setTimeout(fn, ms), clear: (t) => clearTimeout(t), every: (fn, ms) => setInterval(fn, ms), stop: (t) => clearInterval(t) };
         this.fadeT = []; this.fxOn = false;
         this.shift = { v: 0, rpm: 0, blink: null };
@@ -177,7 +184,10 @@ class Kombi {
             if (!fx) return;
             Object.keys(u[s]).forEach((k) => cr.uniform(fx, k, u[s][k]));
         });
-        this.tw.L = new Tween(u.L.u_nd.concat(u.L.u_na)); this.tw.R = new Tween(u.R.u_nd.concat(u.R.u_na));
+        const now = this.clock();
+        this.gl.L = new Motion.Glide(0); this.gl.R = new Motion.Glide(0);
+        this.gl.L.jump(now, 0); this.gl.R.jump(now, 0);
+        this.dir = { L: u.L.u_nd[2], R: u.R.u_nd[2] };
         this.tw.still = new Tween([u.L.u_still[0]]);
         this.tw.fade = new Tween([1]);
         this.fxOn = vis;
@@ -307,9 +317,8 @@ class Kombi {
             const st = this.lastSt, liveR = (st.rpm || 0) / 1000 / o.rpmMax, liveS = (st.speed || 0) / Gm.SPEED_MAX;
             const fR = Intro.sweep(t, liveR), fS = Intro.sweep(t, liveS);
             if (fR !== null) {
-                const nd = (side, f) => { const v = Sh.needle(side, f, o.rpmMax); return v.u_nd.concat(v.u_na); };
-                this._animate('L', nd('L', fS), Intro.T.frame + 10);
-                this._animate('R', nd('R', fR), Intro.T.frame + 10);
+                this._move('L', fS, Intro.T.frame * Motion.SPAN);
+                this._move('R', fR, Intro.T.frame * Motion.SPAN);
                 this._shiftSet(Shift.level(fR * o.rpmMax * 1000, o.redline, o.shift === 'off' ? 'off' : 'glow', 0));
             }
         }
@@ -346,20 +355,53 @@ class Kombi {
         else if (!on && this.shift.blink) { this.timer.stop(this.shift.blink); this.shift.blink = null; }
     }
 
-    /** Animieren: key 'L' / 'R' (Zeiger: u_nd und u_na aus einem Tween) oder 'still' (u_still beider Seiten) */
+    /** Animieren: key 'still' (u_still beider Seiten) oder 'fade' (u_fade beider Seiten), linear */
     _animate(key, to, dur) {
         const tw = this.tw[key];
         if (!tw) return;
         const now = this.clock(), from = tw.go(now, to, dur), r3 = (x) => Math.round(x * 1000) / 1000;
-        const send = (fx, uniform, a, b, id) => {
+        ['L', 'R'].forEach((s) => {
+            const fx = this.refs.fx[s], id = key + s;
             if (!fx) return;
-            if (this.opts().smooth === 'direct') { this.cr.uniform(fx, uniform, b); return; }
-            this.anim[id] = this.cr.animate(fx, { property: 'uniform', name: uniform, anim: this.anim[id], keys: [[0].concat(a.map(r3)), [Math.round(dur)].concat(b.map(r3))] });
+            if (this.opts().smooth === 'direct') { this.cr.uniform(fx, 'u_' + key, to); return; }
+            this.anim[id] = this.cr.animate(fx, { property: 'uniform', name: 'u_' + key, anim: this.anim[id], keys: [[0].concat(from.map(r3)), [Math.round(dur)].concat(to.map(r3))] });
+        });
+    }
+
+    /** u_nd eines Zeigers zum Skalenanteil f; die Richtung ohne Sprung über ±180° zur vorigen */
+    _nd(side, f, o) {
+        const v = Sh.needle(side, f, o.rpmMax).u_nd, prev = this.dir[side];
+        if (prev !== null) while (v[2] - prev > 180) v[2] -= 360;
+        if (prev !== null) while (v[2] - prev < -180) v[2] += 360;
+        this.dir[side] = v[2];
+        return v;
+    }
+
+    /** Zeiger side ('L' / 'R') weich zum Skalenanteil f, in dur ms (motion.js); eine Animation von u_nd */
+    _move(side, f, dur) {
+        const fx = this.refs && this.refs.fx[side], g = this.gl[side];
+        if (!fx || !g) return;
+        const o = this.opts(), now = this.clock(), r2 = (x) => Math.round(x * 100) / 100;
+        f = Math.max(0, Math.min(1, f));
+        if (o.smooth === 'direct') { g.jump(now, f); this.cr.uniform(fx, 'u_nd', this._nd(side, f, o).map(r2)); return; }
+        const keys = g.go(now, f, dur, KEY_MS).map((k) => [Math.round(k[0])].concat(this._nd(side, k[1], o).map(r2)));
+        const id = side + 'nd';
+        this.anim[id] = this.cr.animate(fx, { property: 'uniform', name: 'u_nd', anim: this.anim[id], keys });
+    }
+
+    /** neue Werte je Sekunde (geänderte Meldungen) und ihr Abstand (Median, längster) ins Protokoll, solange die M-Anzeige zu sehen ist */
+    _stats(now) {
+        const S = this.stats;
+        if (!S.at) { S.at = now; return; }
+        if (now - S.at < STATS_MS) return;
+        const sec = (now - S.at) / 1000, part = (name, list) => {
+            if (list.length < 2) return name + ' ' + list.length + ' Meldung(en)';
+            const d = []; for (let i = 1; i < list.length; i++) d.push(list[i] - list[i - 1]);
+            d.sort((a, b) => a - b);
+            return name + ' ' + (list.length / sec).toFixed(1) + '/s (Abstand ' + Math.round(d[d.length >> 1]) + ' ms, längster ' + Math.round(d[d.length - 1]) + ' ms)';
         };
-        if (key === 'still' || key === 'fade') { ['L', 'R'].forEach((s) => send(this.refs.fx[s], 'u_' + key, from, to, key + s)); return; }
-        const fx = this.refs.fx[key];
-        send(fx, 'u_nd', from.slice(0, 4), to.slice(0, 4), key + 'nd');
-        send(fx, 'u_na', from.slice(4), to.slice(4), key + 'na');
+        if (this.visible && (S.L.length || S.R.length)) this.log.info('kombi: neue Werte ' + part('Drehzahl', S.R) + ', ' + part('Tempo', S.L) + ', Zeiger ' + Math.round(Motion.duration(this.iv.R.value())) + '/' + Math.round(Motion.duration(this.iv.L.value())) + ' ms');
+        S.at = now; S.L = []; S.R = [];
     }
 
     /**
@@ -377,18 +419,15 @@ class Kombi {
         }
         this._safe('update', () => {
             const o = this.opts(), now = this.clock();
-            // je Zeiger: geändert -> Animation von der jetzigen Stelle zum neuen Wert, so lang wie der Abstand der
-            // Meldungen (geglättet), damit sie bis zur nächsten Meldung durchläuft
-            const nd = (side, f) => { const v = Sh.needle(side, f, o.rpmMax); return v.u_nd.concat(v.u_na); };
-            const needles = { L: nd('L', (st.speed || 0) / Gm.SPEED_MAX), R: nd('R', (st.rpm || 0) / 1000 / o.rpmMax) };
+            // je Zeiger: neuer Wert -> weiche Bewegung dorthin, etwas länger als der Abstand der Meldungen (motion.js)
+            const f = { L: (st.speed || 0) / Gm.SPEED_MAX, R: (st.rpm || 0) / 1000 / o.rpmMax }, raw = { L: st.speed || 0, R: st.rpm || 0 };
             ['L', 'R'].forEach((k) => {
-                const nv = needles[k];
-                if (Math.abs(nv[4] - this.tw[k].to[4]) <= 0.02) return;
-                const dt = now - this.lastAt[k];
-                if (kind !== 'slow' && this.lastAt[k] && dt > 5 && dt < 1000) this.dt[k] += (dt - this.dt[k]) * 0.25;
-                this.lastAt[k] = now;
-                this._animate(k, nv, kind === 'slow' ? 120 : Math.max(30, Math.min(160, this.dt[k] * 1.1)));
+                if (kind !== 'slow' && raw[k] !== this.raw[k]) { this.iv[k].add(now); if (this.stats[k].length < 5000) this.stats[k].push(now); }
+                this.raw[k] = raw[k];
+                if (Math.abs(Math.max(0, Math.min(1, f[k])) - this.gl[k].target) < 0.0002) return;
+                this._move(k, f[k], kind === 'slow' ? 250 : Motion.duration(this.iv[k].value()));
             });
+            this._stats(now);
             // Glühen nur im Stand: sanft ein- und ausblenden
             const still = Glow.standstill(st.speed || 0);
             if (Math.abs(still - this.tw.still.to[0]) > 0.02) this._animate('still', [still], 350);

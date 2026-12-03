@@ -1,44 +1,70 @@
 'use strict';
 /**
- * M Kombi – der Bildschirm des Head Units (1600 x 600): oben eine Kopfzeile (M-Streifen, Name, Status des Kombis),
- * in der Mitte das Kombi als Vorschau (dieselben Teile wie im Kombi, verkleinert), unten vier Karten:
- *   Fahrmodus (was das Auto meldet) | M-Anzeige in (die gewählten Fahrmodi als Chips, antippbar) |
- *   Drehzahlskala (bis, rot ab, Motor) | Kombi (zeigt die M-Anzeige oder warum nicht).
+ * M Kombi – der Bildschirm des Head Units (1600 x 520, wie Sound Drive): das Kombi selbst ist hier nicht noch einmal
+ * abgebildet, sondern Status und Einstellungen, groß genug für die Fahrt.
  *
- *   draw(cv, m)      zeichnet alles; m = { st, o, layers, show, why, ks, demo, drive, wanted, scale, toast, version,
- *                    press: { mode, k } (Chip wird lang gedrückt: Fortschritt 0..1), now (ms, für den Schaltblitz) }
- *                    -> { chips: [{ x, y, w, h, mode }] } für hit()
- *   hit(chips, x, y) -> Fahrmodus des angetippten Chips oder null
- *   layers(make, o)  statische Ebenen der Vorschau in der Größe des Bildschirms (make = record.makeLayer)
+ * Im Auto führt das Kit den Bildschirm (GPU-Renderer): oben in BMWs Titelleiste der Name der App mit den Reitern
+ * "Status" (diese Seite, cv.tabInfo) und "Settings"; die oberen 38 px der Seite liegen unter der Kopfzeile, gezeichnet
+ * wird von y 46 bis 516.
+ *   links   Status: ob die M-Anzeige im Kombi ist (und warum nicht), darunter was das Auto meldet (Fahrmodus, Drehzahl,
+ *           Tempo), die Drehzahlskala und der Cluster-Renderer;
+ *   rechts  "M-Anzeige in": ein Chip je Fahrmodus (antippen wählt an oder ab, lang drücken lernt den jetzigen Wert vom
+ *           Auto als diesen Modus), darunter Kacheln der häufigsten Einstellungen (antippen schaltet weiter).
  *
- * Nur Kit-Zeichenbefehle (Canvas und Recorder): roundRect, card, text, fillRect, fill, circle.
+ *   draw(cv, m)        zeichnet alles; m = { st, o, show, why, ks, demo, drive, wanted, scale, toast, version, get,
+ *                      press: { mode, k } (Chip wird lang gedrückt: Fortschritt 0..1) }
+ *                      -> { targets: [{ key, act: 'mode' | 'tile', arg, x, y, w, h, r }] } (Tippen und iDrive-Knopf)
+ *   hit(targets, x, y) -> das Ziel unter (x, y) oder null
+ *   TILES              die Kacheln: Einstellung, Titel, kurze Texte der Werte, Reihenfolge beim Weiterschalten
+ *   tileText(t, v)     Text eines Werts
+ *   next(t, v)         nächster Wert (wenn das Kit settings.cycle nicht hat)
+ *
+ * Nur Kit-Zeichenbefehle (Canvas und Recorder): roundRect, strokeRoundRect, text, textWidth, fill, circle, fillRect.
  */
-const Gm = require('./geometry');
-const Art = require('./art');
-const View = require('./view');
 const Modes = require('./modes');
-const Shift = require('./shift');
 
-const W = 1600, H = 600;
-const K = 0.7;                                      // Kombi 1920 x 720 -> 1344 x 504
-const OX = Math.round((W - Gm.W * K) / 2), OY = 44; // Ring sichtbar etwa y 68-492
-const HEAD = 62;
-const CARD = { y: 500, h: 88, gap: 16, x0: 40, w: [300, 500, 330, 342] };
-const COL = {
-    bg: '#000000', head: [[0, '#16191e'], [1, '#0c0e11']], line: '#23272e',
-    card: [[0, '#15181d'], [1, '#0f1114']], cardLine: '#262b33',
-    title: '#8a929c', text: '#f2f4f6', sub: '#9aa0a6', dim: '#5d646d',
-    on: '#3fd17a', wait: '#f2b705', off: '#9aa0a6', error: '#ff5a5a',
-    mBlue: '#1c69d4', mLight: '#4fb3e8', mDark: '#24409a', mRed: '#e3242b',
+const W = 1600, H = 520;
+const TOP = 46, BOTTOM = 512;
+// Farben wie Sound Drive (dunkler, leicht blauer Grund, feine Ränder, BMW-Blau als Akzent)
+const C = {
+    bg: '#06090e', panel: '#0f151e', panel2: '#0b1018', edge: '#233041', track: '#1b2430',
+    text: '#f2f5f8', dim: '#8d99aa', faint: '#5b6676',
+    accent: '#1c69d4', accent2: '#5fa3ff', hi: '#2f7fe6',
+    on: '#3fbf7f', wait: '#ffb020', off: '#8d99aa', error: '#e8332f',
+    mLight: '#4fb3e8', mDark: '#24409a', mRed: '#e3242b',
 };
 const T = { literal: true };
 const f = (font, extra) => Object.assign({ font: font }, T, extra || {});
+
+// Spalten
+const LX = 28, LW = 476;                 // links: Status
+const RX = 540, RW = 1032;               // rechts: Fahrmodi und Kacheln
+const CHIP = { y: 104, h: 88, gap: 12 };
+const TILE = { y: 252, h: 112, gap: 12, cols: 3 };
+
+/** Kacheln: key (Einstellung), Titel, Werte in der Reihenfolge des Weiterschaltens mit kurzem Text */
+const TILES = [
+    { key: 'shift', title: 'SCHALTBLITZ', vals: [['flash', 'Blinkt'], ['glow', 'Leuchtet rot'], ['off', 'Aus']] },
+    { key: 'intro', title: 'STARTANIMATION', vals: [['full', 'Logo und Zeiger'], ['logo', 'Nur Logo'], ['off', 'Aus']] },
+    { key: 'emblem', title: 'M-EMBLEM OBEN', vals: [['on', 'An'], ['off', 'Aus']] },
+    { key: 'ccHold', title: 'BEI CHECK-CONTROL', vals: [[0, 'Bleibt stehen'], [10, '10 s BMW'], [20, '20 s BMW'], [30, '30 s BMW'], [60, '60 s BMW'], [120, '120 s BMW']] },
+    { key: 'engine', title: 'MOTOR (SKALA)', vals: [['auto', 'Automatisch'], ['diesel', 'Diesel'], ['petrol', 'Benziner']] },
+    { key: 'smooth', title: 'ZEIGER', vals: [['anim', 'Flüssig'], ['direct', 'Direkt']] },
+];
+function tileText(t, v) {
+    for (let i = 0; i < t.vals.length; i++) if (t.vals[i][0] === v || String(t.vals[i][0]) === String(v)) return t.vals[i][1];
+    return t.vals[0][1];
+}
+function next(t, v) {
+    let i = -1;
+    t.vals.forEach((x, j) => { if (x[0] === v || String(x[0]) === String(v)) i = j; });
+    return t.vals[(i + 1) % t.vals.length][0];
+}
 
 function hexA(hex, a) {
     const n = parseInt(hex.slice(1), 16);
     return [(n >> 16) & 255, (n >> 8) & 255, n & 255, Math.round(255 * a)];
 }
-
 /** Text auf eine Breite kürzen (mit …) */
 function fit(cv, s, size, opts, maxW) {
     s = String(s);
@@ -46,129 +72,138 @@ function fit(cv, s, size, opts, maxW) {
     while (s.length > 1 && cv.textWidth(s + '…', size, opts) > maxW) s = s.slice(0, -1);
     return s.replace(/[\s,·–-]+$/, '') + '…';
 }
-
+/** auf höchstens n Zeilen der Breite maxW umbrechen (an Leerzeichen), die letzte gekürzt */
+function wrap(cv, s, size, opts, maxW, n) {
+    const words = String(s || '').split(/\s+/).filter(Boolean), lines = [];
+    let cur = '';
+    words.forEach((w) => {
+        const t = cur ? cur + ' ' + w : w;
+        if (!cur || cv.textWidth(t, size, opts) <= maxW) cur = t;
+        else { lines.push(cur); cur = w; }
+    });
+    if (cur) lines.push(cur);
+    if (lines.length > n) { const rest = lines.slice(n - 1).join(' '); lines.length = n - 1; lines.push(fit(cv, rest, size, opts, maxW)); }
+    return lines;
+}
+/** Kachel mit feinem Rand (wie Sound Drive) */
+function tile(cv, x, y, w, h, r, fill, edge) {
+    cv.roundRect(x, y, w, h, r, edge);
+    cv.roundRect(x + 1.5, y + 1.5, w - 3, h - 3, Math.max(0, r - 1.5), fill);
+}
 /** M-Streifen: drei schräge Balken (hellblau, dunkelblau, rot) */
 function stripes(cv, x, y, h, bw) {
     const sl = h * 0.32;
-    [COL.mLight, COL.mDark, COL.mRed].forEach((c, i) => {
+    [C.mLight, C.mDark, C.mRed].forEach((c, i) => {
         const x0 = x + i * (bw + 3);
         cv.fill([[x0 + sl, y], [x0 + sl + bw, y], [x0 + bw, y + h], [x0, y + h]], c);
     });
 }
+const thousands = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
-function pill(cv, xr, y, h, text, c, opts) {
-    const size = 16, tw = cv.textWidth(text, size, f('bold')), dot = !(opts && opts.dot === false);
-    const w = tw + (dot ? 46 : 28), x = xr - w;
-    cv.roundRect(x, y, w, h, h / 2, hexA(c, 0.14));
-    cv.strokeRoundRect(x, y, w, h, h / 2, 1.5, hexA(c, 0.55));
-    if (dot) cv.circle(x + 19, y + h / 2, 5, c);
-    cv.text(text, x + (dot ? 32 : 14), y + h / 2 + 6, size, c, f('bold'));
-    return x;
-}
-
-function header(cv, m) {
-    cv.gradientRect(0, 0, W, HEAD, COL.head);
-    cv.fillRect(0, HEAD, W, 1, COL.line);
-    stripes(cv, 30, 19, 24, 9);
-    cv.text('M KOMBI', 82, 41, 26, COL.text, f('bold', { spacing: 1.5 }));
-    cv.text(m.version || '', 82 + cv.textWidth('M KOMBI', 26, f('bold', { spacing: 1.5 })) + 12, 41, 15, COL.dim, f('label'));
-    let st;
-    if (m.ks && m.ks.kind === 'error') st = ['Fehler', COL.error];
-    else if (m.show) st = ['Im Kombi aktiv', COL.on];
-    else if (m.wanted && (m.wanted.none || (m.wanted.modes && !m.wanted.modes.length))) st = ['Aus', COL.off];
-    else st = ['Bereit', COL.wait];
-    let x = pill(cv, W - 28, 14, 34, st[0], st[1]);
-    if (m.demo) pill(cv, x - 12, 14, 34, 'DEMO', COL.wait, { dot: false });
-}
-
-function cardBox(cv, x, w, title) {
-    const y = CARD.y, h = CARD.h;
-    cv.card(x, y, w, h, 14, COL.card);
-    cv.strokeRoundRect(x, y, w, h, 14, 1, COL.cardLine);
-    cv.text(title, x + 18, y + 25, 13, COL.title, f('bold', { spacing: 1.6 }));
-}
-
-function valueCard(cv, x, w, title, value, sub, accent) {
-    cardBox(cv, x, w, title);
-    let tx = x + 18;
-    if (accent) { cv.circle(tx + 5, CARD.y + 50, 5, accent); tx += 18; }
-    cv.text(fit(cv, value, 24, f('bold'), x + w - 18 - tx), tx, CARD.y + 59, 24, COL.text, f('bold'));
-    cv.text(fit(cv, sub, 15, f('label'), w - 36), x + 18, CARD.y + 79, 15, COL.sub, f('label'));
-}
-
-/** Chips der Fahrmodi: gewählt = M-Blau gefüllt; der jetzige Modus hat einen weißen Strich darunter */
-function modeCard(cv, x, w, m) {
-    cardBox(cv, x, w, 'M-ANZEIGE IM KOMBI');
-    const wd = m.wanted || { modes: [] }, cur = m.drive && m.drive.mode;
-    const txt = Modes.wantedText(wd);
-    cv.text(fit(cv, txt, 13, f('label'), w - 200), x + w - 18, CARD.y + 25, 13, COL.sub, f('label', { align: 'right' }));
-    const n = Modes.MODES.length, gap = 6, cw = (w - 36 - gap * (n - 1)) / n, y = CARD.y + 38, h = 32;
-    const chips = [];
-    Modes.MODES.forEach((k, i) => {
-        const cx = x + 18 + i * (cw + gap);
-        const on = wd.all || (wd.modes && wd.modes.indexOf(k) >= 0);
-        if (on) cv.roundRect(cx, y, cw, h, 8, COL.mBlue);
-        else cv.strokeRoundRect(cx, y, cw, h, 8, 1.2, '#3a4048');
-        const size = 14, label = fit(cv, Modes.SHORT[k], size, f('bold'), cw - 10);
-        cv.text(label, cx + cw / 2, y + 21, size, on ? '#ffffff' : COL.sub, f('bold', { align: 'center' }));
-        if (k === cur) cv.roundRect(cx + cw / 2 - 14, y + h + 6, 28, 3, 1.5, on ? '#ffffff' : COL.wait);
-        // lang drücken: ein Balken unten im Chip füllt sich bis zum Anlernen
-        if (m.press && m.press.mode === k) cv.roundRect(cx + 4, y + h - 5, Math.max(3, (cw - 8) * m.press.k), 3, 1.5, on ? '#ffffff' : COL.mLight);
-        chips.push({ x: cx, y: y - 6, w: cw, h: h + 14, mode: k });
+/* ---------- links: Status ---------- */
+function status(cv, m) {
+    const ks = m.ks || {};
+    let head, col;
+    if (ks.kind === 'error') { head = 'Fehler'; col = C.error; }
+    else if (m.show) { head = 'M-Anzeige aktiv'; col = C.on; }
+    else if (m.wanted && (m.wanted.none || (m.wanted.modes && !m.wanted.modes.length))) { head = 'Aus'; col = C.off; }
+    else { head = 'BMW-Anzeige'; col = C.wait; }
+    stripes(cv, LX, 56, 22, 8);
+    cv.text('IM KOMBI', LX + 48, 74, 16, C.dim, f('bold', { spacing: 1.6 }));
+    if (m.demo) {
+        const tw = cv.textWidth('DEMO', 15, f('bold')) + 24, x = LX + LW - tw;
+        tile(cv, x, 54, tw, 28, 14, C.bg, C.wait);
+        cv.text('DEMO', x + tw / 2, 73, 15, C.wait, f('bold', { align: 'center' }));
+    }
+    cv.circle(LX + 11, 113, 9, col);
+    cv.text(fit(cv, head, 38, f('light'), LW - 34), LX + 32, 126, 38, C.text, f('light'));
+    // warum (oder was den Renderer betrifft)
+    const why = ks.kind === 'error' ? ks.text : m.show ? (ks.kind && ks.kind !== 'on' ? ks.text : 'Cluster-Renderer verbunden, Fläche im Kombi') : (m.why ? 'Grund: ' + m.why : '');
+    wrap(cv, why, 19, f('light'), LW, 2).forEach((l, i) => cv.text(l, LX, 160 + i * 25, 19, C.dim, f('light')));
+    cv.fillRect(LX, 214, LW, 1.5, C.edge);
+    cv.fillRect(LX, 214, 96, 3, C.accent);
+    // was das Auto meldet
+    const d = m.drive || {}, st = m.st || {}, o = m.o || {};
+    const modeVal = d.mode ? Modes.NAMES[d.mode] : d.raw !== null && d.raw !== undefined ? 'Unbekannt (' + d.raw + ')' : 'noch nicht gemeldet';
+    const modeSub = d.raw === null || d.raw === undefined ? '' : !d.mode ? 'Chip lang drücken lernt ihn' : (d.learnedAs && d.learnedAs(d.raw) ? 'angelernt: ' : 'vom Auto: ') + d.raw;
+    const rows = [
+        ['Fahrmodus', modeVal, modeSub],
+        ['Drehzahl', m.demo ? '–' : thousands(Math.round((st.rpm || 0) / 10) * 10) + ' U/min', ''],
+        ['Tempo', m.demo ? '–' : Math.round(st.speed || 0) + ' km/h', ''],
+        ['Drehzahlskala', 'bis ' + thousands((o.rpmMax || 8) * 1000), (m.scale && m.scale.sub) || ''],
+    ];
+    let y = 252;
+    rows.forEach((r) => {
+        cv.text(r[0], LX, y, 19, C.dim, f('light'));
+        cv.text(fit(cv, r[1], 24, f('light'), LW - 170), LX + LW, y, 24, C.text, f('light', { align: 'right' }));
+        if (r[2]) cv.text(fit(cv, r[2], 15, f('label'), LW - 170), LX + LW, y + 22, 15, C.faint, f('label', { align: 'right' }));
+        y += r[2] ? 62 : 46;
     });
-    return chips;
+    cv.text('M Kombi ' + (m.version || ''), LX, BOTTOM - 4, 15, C.faint, f('label'));
 }
 
-/** große Zahl innen im Instrument (nur auf diesem Bildschirm; im Kombi zeigt BMW dort seine Anzeige) */
-function readout(cv, cx, cy, value, unit) {
-    cv.text(value, cx, cy, 58, '#e8ebee', f('bold', { align: 'center' }));
-    cv.text(unit, cx, cy + 28, 17, COL.dim, f('label', { align: 'center' }));
+/* ---------- rechts: Fahrmodi ---------- */
+function chips(cv, m, out) {
+    const wd = m.wanted || { modes: [] }, cur = m.drive && m.drive.mode;
+    cv.text('M-ANZEIGE IN', RX, 74, 16, C.dim, f('bold', { spacing: 1.6 }));
+    cv.text(fit(cv, Modes.wantedText(wd), 19, f('light'), RW - 220), RX + RW, 74, 19, C.dim, f('light', { align: 'right' }));
+    const n = Modes.MODES.length, cw = (RW - CHIP.gap * (n - 1)) / n;
+    Modes.MODES.forEach((k, i) => {
+        const x = RX + i * (cw + CHIP.gap), y = CHIP.y, h = CHIP.h;
+        const on = wd.all || (wd.modes && wd.modes.indexOf(k) >= 0);
+        if (on) { cv.roundRect(x, y, cw, h, 8, C.accent); cv.fillRect(x + 4, y + 2, cw - 8, 2, C.hi); }
+        else tile(cv, x, y, cw, h, 8, C.panel, C.edge);
+        cv.text(fit(cv, Modes.SHORT[k], 24, f(on ? 'label' : 'light'), cw - 16), x + cw / 2, y + h / 2 + 4, 24, on ? '#ffffff' : '#c3ccd7', f(on ? 'label' : 'light', { align: 'center' }));
+        // der Modus, in dem das Auto gerade ist
+        if (k === cur) {
+            cv.roundRect(x + cw / 2 - 22, y + h - 18, 44, 4, 2, on ? '#ffffff' : C.wait);
+            cv.text('JETZT', x + cw / 2, y + 24, 12, on ? '#dce8ff' : C.wait, f('bold', { align: 'center', spacing: 1.4 }));
+        }
+        // lang drücken: ein Balken unten im Chip füllt sich bis zum Anlernen
+        if (m.press && m.press.mode === k) cv.roundRect(x + 6, y + h - 8, Math.max(4, (cw - 12) * m.press.k), 4, 2, on ? '#ffffff' : C.accent2);
+        out.push({ key: 'mode:' + k, act: 'mode', arg: k, x, y, w: cw, h, r: 8 });
+    });
+}
+
+/* ---------- rechts: Einstellungen ---------- */
+function tiles(cv, m, out) {
+    cv.text('EINSTELLUNGEN', RX, TILE.y - 22, 16, C.dim, f('bold', { spacing: 1.6 }));
+    cv.text('antippen schaltet weiter · alle unter Settings', RX + RW, TILE.y - 22, 15, C.faint, f('label', { align: 'right' }));
+    const get = m.get || (() => undefined), cols = TILE.cols, cw = (RW - TILE.gap * (cols - 1)) / cols;
+    TILES.forEach((t, i) => {
+        const x = RX + (i % cols) * (cw + TILE.gap), y = TILE.y + Math.floor(i / cols) * (TILE.h + TILE.gap), v = get(t.key);
+        tile(cv, x, y, cw, TILE.h, 8, C.panel, C.edge);
+        cv.text(t.title, x + 20, y + 32, 14, C.dim, f('bold', { spacing: 1.4 }));
+        cv.text(fit(cv, tileText(t, v), 28, f('light'), cw - 40), x + 20, y + 74, 28, C.text, f('light'));
+        // Punkte: welcher der Werte
+        const k = Math.max(0, t.vals.findIndex((q) => q[0] === v || String(q[0]) === String(v)));
+        t.vals.forEach((q, j) => cv.circle(x + cw - 20 - (t.vals.length - 1 - j) * 14, y + 28, 4, j === k ? C.accent2 : C.track));
+        if (t.key === 'engine' && m.scale && m.scale.sub) cv.text(fit(cv, m.scale.sub, 14, f('label'), cw - 40), x + 20, y + 98, 14, C.faint, f('label'));
+        out.push({ key: 'tile:' + t.key, act: 'tile', arg: t.key, x, y, w: cw, h: TILE.h, r: 8 });
+    });
 }
 
 function draw(cv, m) {
-    const o = m.o || {};
-    cv.clear(COL.bg);
-    const shift = Shift.level(m.st.rpm || 0, o.redline || 7, o.shift || 'flash', m.now === undefined ? Date.now() : m.now);
-    View.drawFrame(cv, m.st, { k: K, ox: OX, oy: OY, layers: m.layers, rpmMax: o.rpmMax, redline: o.redline, fit: o.fit, emblem: o.emblem, shift: shift });
-    readout(cv, OX + 470 * K, OY + 420 * K, String(Math.round(m.st.speed || 0)), 'km/h');
-    readout(cv, OX + 1450 * K, OY + 420 * K, String(Math.round((m.st.rpm || 0) / 50) * 50), 'U/min');
-    header(cv, m);
-    // Karten
-    const xs = [];
-    let x = CARD.x0;
-    CARD.w.forEach((w) => { xs.push(x); x += w + CARD.gap; });
-    const d = m.drive || {}, wd = m.wanted || {};
-    const curOk = wd.all || (wd.modes && wd.modes.indexOf(d.mode) >= 0);
-    valueCard(cv, xs[0], CARD.w[0], 'FAHRMODUS',
-        d.mode ? Modes.NAMES[d.mode] : d.raw !== null && d.raw !== undefined ? 'Unbekannt' : 'Noch nicht gemeldet',
-        d.raw === null || d.raw === undefined ? 'Signal vom Fahrerlebnisschalter fehlt noch'
-            : !d.mode ? 'Wert ' + d.raw + ' · Chip lang drücken lernt ihn'
-                : 'Wert vom Auto: ' + d.raw + (d.learnedAs && d.learnedAs(d.raw) ? ' · angelernt' : ''),
-        d.mode ? (curOk ? COL.on : COL.dim) : null);
-    const chips = modeCard(cv, xs[1], CARD.w[1], m);
-    const sc = m.scale || {};
-    valueCard(cv, xs[2], CARD.w[2], 'DREHZAHLSKALA', 'bis ' + (o.rpmMax || 8) * 1000 + ' U/min', sc.sub || '', null);
-    valueCard(cv, xs[3], CARD.w[3], 'KOMBI', m.show ? 'M-Anzeige aktiv' : 'BMW-Anzeige',
-        m.show ? (m.ks && m.ks.kind !== 'on' ? m.ks.text : 'Cluster-Renderer verbunden') : (m.why || ''), m.show ? COL.on : COL.dim);
-    // Meldung (z. B. nach dem Anlernen) über den Karten
+    cv.clear(C.bg);
+    const targets = [];
+    status(cv, m);
+    cv.fillRect(RX - 20, TOP + 12, 1.5, BOTTOM - TOP - 24, C.edge);
+    chips(cv, m, targets);
+    tiles(cv, m, targets);
+    // Meldung (z. B. nach dem Anlernen) unten über allem
     if (m.toast) {
-        const size = 17, tw = cv.textWidth(m.toast, size, f('bold')), w = tw + 40, tx = (W - w) / 2, ty = CARD.y - 50;
-        cv.roundRect(tx, ty, w, 38, 19, [20, 24, 30, 240]);
-        cv.strokeRoundRect(tx, ty, w, 38, 19, 1.5, hexA(COL.mLight, 0.7));
-        cv.text(m.toast, W / 2, ty + 25, size, COL.text, f('bold', { align: 'center' }));
+        const size = 19, tw = Math.min(W - 120, cv.textWidth(m.toast, size, f('label')) + 48), tx = (W - tw) / 2, ty = BOTTOM - 50;
+        cv.roundRect(tx, ty, tw, 44, 22, [16, 22, 32, 245]);
+        cv.strokeRoundRect(tx, ty, tw, 44, 22, 1.5, hexA(C.accent2, 0.8));
+        cv.text(fit(cv, m.toast, size, f('label'), tw - 32), W / 2, ty + 29, size, C.text, f('label', { align: 'center' }));
     }
-    return { chips };
+    return { targets };
 }
 
-function hit(chips, x, y) {
-    const c = (chips || []).find((q) => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h);
-    return c ? c.mode : null;
+function hit(targets, x, y) {
+    const list = targets || [];
+    for (let i = 0; i < list.length; i++) { const q = list[i]; if (x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h) return q; }
+    return null;
 }
 
-function layers(make, o) {
-    const w = Math.ceil(Gm.W * K), h = Math.ceil(Gm.H * K);
-    const mk = (part) => make(w, h, (r) => Art.draw(r, { k: K, colour: true, rpmMax: o.rpmMax, redline: o.redline, fit: o.fit, emblem: o.emblem, part: part }));
-    return { base: mk('base'), top: mk('top') };
-}
-
-module.exports = { draw, hit, layers, W, H, K, OX, OY };
+module.exports = { draw, hit, TILES, tileText, next, W, H, C };

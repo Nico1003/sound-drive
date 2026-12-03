@@ -60,6 +60,12 @@ Module._resolveFilename = function (req, parent) {
 fs.writeFileSync(path.join(TMP, 'mgu_stub.js'), "module.exports = { run() {} };\n");
 
 const Gm = require(path.join(APP, 'geometry'));
+/** Winkel des Zeigers um C aus seinem Fuß (u_nd.xy), wie der Shader ihn rechnet */
+const footAngle = (v, side) => { const x = side === 'R' ? 2 * Gm.AXIS - v[0] : v[0], a = Math.atan2(-(v[1] - Gm.C[1]), x - Gm.C[0]) * 180 / Math.PI; return a < 0 ? a + 360 : a; };
+/** Stelle einer Animation (Schlüssel [[ms, ...]]) dt ms nach ihrem Anfang, linear zwischen den Schlüsseln */
+const keyAt = (keys, dt) => { if (dt <= keys[0][0]) return keys[0].slice(1); for (let i = 1; i < keys.length; i++) if (dt <= keys[i][0]) { const a = keys[i - 1], b = keys[i], f = (dt - a[0]) / Math.max(1e-9, b[0] - a[0]); return a.slice(1).map((x, j) => x + (b[j + 1] - x) * f); } return keys[keys.length - 1].slice(1); };
+/** Winkel am Ende der letzten Zeigeranimation (u_nd) der Ebene ref */
+const lastAngle = (msgs, ref, side) => { const a = msgs.filter((m) => m.op === 'animate' && m.ref === ref && m.o.name === 'u_nd'); return a.length ? footAngle(a[a.length - 1].o.keys[a[a.length - 1].o.keys.length - 1].slice(1), side) : NaN; };
 const MF = require(path.join(APP, 'mfont'));
 const Art = require(path.join(APP, 'art'));
 const View = require(path.join(APP, 'view'));
@@ -264,7 +270,7 @@ check('Drehzahlskalen 5, 6, 7, 8: Ziffern, Zeigerspitzen und roter Bereich passe
 (SHADER_READY ? check : pending)('Shader: GLSL ES 1.00, Uniforms, keine JS-Reste, Klammern stimmen', () => {
     ['L', 'R'].forEach((s) => {
         const fs2 = Sh.fragment(s, { rpmMax: 8, redline: 7 });
-        ['u_mask', 'u_band', 'u_glow', 'u_nd', 'u_na', 'u_still', 'u_bg', 'gl_FragColor', 'v_uv'].forEach((u) => assert(fs2.indexOf(u) >= 0, s + ' ohne ' + u));
+        ['u_mask', 'u_band', 'u_glow', 'u_nd', 'u_still', 'u_bg', 'gl_FragColor', 'v_uv'].forEach((u) => assert(fs2.indexOf(u) >= 0, s + ' ohne ' + u));
         assert(!/undefined|NaN|Infinity|\$\{/.test(fs2), s + ': JS-Rest im Shader');
         assert(!/#version/.test(fs2), 'GLSL ES 1.00 ohne #version');
         let depth = 0; for (const ch of fs2) { if (ch === '{' || ch === '(') depth++; if (ch === '}' || ch === ')') depth--; assert(depth >= 0, 'Klammer'); }
@@ -274,7 +280,9 @@ check('Drehzahlskalen 5, 6, 7, 8: Ziffern, Zeigerspitzen und roter Bereich passe
         assert(fs2.length < 20000, 'Shader zu lang: ' + fs2.length);
     });
     const u = Sh.uniformsFor({ speed: 330, rpm: 8000 }, { rpmMax: 8, redline: 7 });
-    assert(Math.abs(u.L.u_na[0] - Gm.A1) < 1e-9 && u.L.u_nd.length === 4 && u.L.u_still[0] === 0, 'Uniforms bei Vollgas');
+    assert(Math.abs(footAngle(u.L.u_nd, 'L') - Gm.A1) < 1e-6 && u.L.u_nd.length === 4 && u.L.u_still[0] === 0 && !u.L.u_na, 'Uniforms bei Vollgas');
+    // der Shader rechnet den Winkel des Bands aus dem Fuß des Zeigers: der liegt in jedem Winkel genau dort
+    [0, 0.13, 0.5, 0.87, 1].forEach((f) => ['L', 'R'].forEach((s) => { const v = Sh.needle(s, f, 6); assert(Math.abs(footAngle(v.u_nd, s) - v.u_na[0]) < 1e-6, 'Fuß nicht im Winkel ' + s + ' ' + f); }));
     assert.strictEqual(Sh.uniformsFor({ speed: 0, rpm: 800 }, {}).R.u_still[0], 1, 'im Stand: Glühen an');
 });
 
@@ -330,20 +338,32 @@ const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, 
     cr.hello(HELLO);
     cr.msgs.length = 0;
     const st = { speed: 0, rpm: 800 };
-    for (let i = 0; i < 20; i++) { st.speed = i * 5; st.rpm = 800 + i * 150; clk.t += 60; k.update(st, 'live'); }
-    const an = cr.msgs.filter((m) => m.op === 'animate' && m.o.name === 'u_na');
+    const at = [];
+    for (let i = 0; i < 20; i++) { st.speed = i * 5; st.rpm = 800 + i * 150; clk.t += 60; at.push(clk.t); k.update(st, 'live'); }
+    // je Meldung und Zeiger EINE Animation (u_nd; Band und Zeiger laufen so nie auseinander), keine von u_na
+    assert.strictEqual(cr.msgs.filter((m) => m.op === 'animate' && m.o.name === 'u_na').length, 0, 'u_na wird noch animiert');
+    const an = cr.msgs.filter((m) => m.op === 'animate' && m.o.name === 'u_nd');
     assert(an.length >= 36, 'Animationen: ' + an.length);
-    cr.msgs.filter((m) => m.op === 'animate' && m.o.name === 'u_nd').forEach((m) => assert.strictEqual(m.o.keys[1].length, 5, 'u_nd: vier Werte'));
-    an.forEach((m) => { assert.strictEqual(m.o.property, 'uniform'); assert.strictEqual(m.o.keys.length, 2); assert.strictEqual(m.o.keys[0][0], 0); assert(m.o.keys[1][0] >= 30 && m.o.keys[1][0] <= 160, 'Dauer ' + m.o.keys[1][0]); assert.strictEqual(m.o.keys[1].length, 2); });
-    // die Dauer folgt dem Abstand der Meldungen (60 ms -> ~66 ms)
-    const last = an[an.length - 1].o.keys[1][0];
-    assert(last > 55 && last < 80, 'Dauer ' + last);
-    // der Start der nächsten Animation ist, wo die vorige gerade steht (kein Sprung)
-    const L = an.filter((m) => m.ref === an[0].ref);
-    for (let i = 1; i < L.length; i++) {
-        const prevTo = L[i - 1].o.keys[1][1], prevFrom = L[i - 1].o.keys[0][1], from = L[i].o.keys[0][1];
-        assert(Math.min(prevFrom, prevTo) - 0.01 <= from && from <= Math.max(prevFrom, prevTo) + 0.01, 'Sprung: ' + from + ' nicht zwischen ' + prevFrom + ' und ' + prevTo);
-    }
+    an.forEach((m) => {
+        assert.strictEqual(m.o.property, 'uniform'); assert(m.o.keys.length >= 2 && m.o.keys.length <= 11, 'Schlüssel: ' + m.o.keys.length); assert.strictEqual(m.o.keys[0][0], 0);
+        m.o.keys.forEach((kk, i) => { assert.strictEqual(kk.length, 5, 'u_nd: vier Werte'); if (i) assert(kk[0] > m.o.keys[i - 1][0], 'Schlüssel nicht aufsteigend'); });
+        const d = m.o.keys[m.o.keys.length - 1][0]; assert(d >= 70 && d <= 900, 'Dauer ' + d);
+    });
+    // die Dauer folgt dem Abstand der Meldungen (60 ms -> 1,5 x = 90 ms): noch unterwegs, wenn die nächste kommt
+    const lk = an[an.length - 1].o.keys, last = lk[lk.length - 1][0];
+    assert(last > 80 && last < 100, 'Dauer ' + last);
+    // der Start der nächsten Animation ist, wo die vorige gerade steht (kein Sprung), und es geht in derselben Richtung
+    // weiter (kein Knick: der Zeiger bremst nicht vor jeder Meldung ab)
+    ['L', 'R'].forEach((side, si) => {
+        const L = an.filter((m) => m.ref === an[si].ref);
+        for (let i = 1; i < L.length; i++) {
+            const dt = at[i] - at[i - 1], was = footAngle(keyAt(L[i - 1].o.keys, dt), side), from = footAngle(L[i].o.keys[0].slice(1), side);
+            assert(Math.abs(was - from) < 0.3, side + ': Sprung ' + was.toFixed(2) + ' -> ' + from.toFixed(2));
+            const v1 = footAngle(keyAt(L[i - 1].o.keys, dt), side) - footAngle(keyAt(L[i - 1].o.keys, dt - 10), side);
+            const v2 = footAngle(keyAt(L[i].o.keys, 10), side) - footAngle(L[i].o.keys[0].slice(1), side);
+            if (i > 3) assert(Math.sign(v1) === Math.sign(v2) && Math.abs(v2) > 0.4 * Math.abs(v1), side + ': Knick bei Meldung ' + i + ' (' + v1.toFixed(3) + ' -> ' + v2.toFixed(3) + ')');
+        }
+    });
     // unveränderte Werte: nichts Neues
     cr.msgs.length = 0; clk.t += 300; k.update(st, 'live');
     const extra = cr.msgs.filter((m) => m.op === 'animate' || m.op === 'setText' || m.op === 'pixels');
@@ -474,7 +494,7 @@ const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, 
     // Meldungen des Autos im Stand warten; die Zeiger laufen zum Ende (Drehzahl-Winkel kleiner als bei 0)
     k.update({ speed: 0, rpm: 800 }, 'live');
     run(I.T.up);
-    const angR = () => { const a = cr.msgs.filter((m) => m.op === 'animate' && m.ref === fxR && m.o.name === 'u_na'); return a[a.length - 1].o.keys[1][1]; };
+    const angR = () => lastAngle(cr.msgs, fxR, 'R');
     assert(Math.abs(angR() - Gm.angleOf(1, 'rpm')) < 3, 'Zeiger nicht am Ende: ' + angR());
     assert(cr.msgs.some((m) => m.op === 'uniform' && m.name === 'u_shift' && m.v[0] === 1), 'Band oben nicht rot');
     // Logo: Bilder in Emblemgröße, am Ende genau das Emblem, Bildrate zurück
@@ -491,7 +511,7 @@ const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, 
     k.playIntro('full'); run(200);
     cr.msgs.length = 0; clk.t += 50; k.update({ speed: 20, rpm: 1500 }, 'live');
     assert.strictEqual(k.introState(), null, 'beim Losfahren nicht abgebrochen'); assert.strictEqual(q.length, 0);
-    assert(Math.abs(cr.msgs.filter((m) => m.op === 'animate' && m.ref === fxR && m.o.name === 'u_na')[0].o.keys[1][1] - Gm.angleOf(1500 / 6000, 'rpm')) < 2);
+    assert(Math.abs(lastAngle(cr.msgs, fxR, 'R') - Gm.angleOf(1500 / 6000, 'rpm')) < 2);
     assert(cr.layers.get(em.ref).px.equals(e.pixels));
     // nur Logo: keine Zeigeranimationen von ihr, Meldungen laufen weiter
     k.playIntro('logo'); cr.msgs.length = 0; run(300);
@@ -520,6 +540,13 @@ check('Flüssig: Zeigerverlauf einer Fahrt bei 60 Bildern/s (Renderer-Modell, m_
         assert(a[s].seamDeg < 0.5, s + ': Ansatz ' + a[s].seamDeg + '°');
         assert(t[s].stallPct < 5 && t[s].lagMs <= 160, s + ' bei 10 Hz: ' + JSON.stringify(t[s]));
     });
+    // selten meldendes Auto (5 bzw. 3 neue Werte je Sekunde, wie es der G42 wohl tut): der Zeiger bleibt in Bewegung und ruckt
+    // nicht (1.3.0 stand hier in 17 bzw. 51 % der Bilder, Ruck 0,8)
+    const s5 = Perf.run({ seconds: 46, period: { rpm: 200, speed: 200 }, jitter: 20, bunch: 0.03 }, 99, { smooth: 'anim' });
+    const s3 = Perf.run({ seconds: 46, period: { rpm: 333, speed: 333 }, jitter: 40, bunch: 0.03 }, 98, { smooth: 'anim' });
+    assert(s5.R.stallPct < 8 && s5.R.jerk < 0.6, 'bei 5 Hz: ' + JSON.stringify(s5.R));
+    assert(s3.R.stallPct < 15 && s3.R.jerk < 0.5, 'bei 3 Hz: ' + JSON.stringify(s3.R));
+    assert(a.R.jerk < 1.2, 'Ruck bei 20 Hz: ' + a.R.jerk);
     assert(d.R.stallPct > 30, 'Vergleich "direkt" stockt nicht? ' + d.R.stallPct);
     assert(a.cmdsPerS < 120, 'zu viele Befehle an den Renderer: ' + a.cmdsPerS + '/s');
 });
@@ -628,10 +655,14 @@ check('Kern: nur echte Daten, Check-Control, Modus, eingefrorene Drehzahl, Auto 
         // Startanimation beim Erscheinen: im Stand mit Zeigerausschlag, in Fahrt nur Logo, abschaltbar
         const kinds = [], show1 = core.kombi.show.bind(core.kombi);
         core.kombi.show = (on, fade, intro) => { if (intro) kinds.push(intro); show1(on, fade, intro); };
+        // (nur nach einer Pause von INTRO_AGAIN_MS: beim Hin- und Herschalten der Fahrmodi nur Überblenden)
+        let rpmNow = 900;
+        const again = () => { host.settings.set('mode', 'off'); shown(); now += 61000; rpm(rpmNow); host.settings.set('mode', 'on'); shown(); };
+        again();
+        V2.statusCarSpeed2({ speedVehicleCentreOfGravity: 60 / 0.015625 }); rpmNow = 1500; rpm(1500);
+        again();
         host.settings.set('mode', 'off'); shown(); host.settings.set('mode', 'on'); shown();
-        V2.statusCarSpeed2({ speedVehicleCentreOfGravity: 60 / 0.015625 }); rpm(1500);
-        host.settings.set('mode', 'off'); shown(); host.settings.set('mode', 'on'); shown();
-        host.settings.set('intro', 'off'); host.settings.set('mode', 'off'); shown(); host.settings.set('mode', 'on'); shown();
+        host.settings.set('intro', 'off'); again();
         assert.deepStrictEqual(kinds, ['full', 'logo'], 'Startanimationen: ' + JSON.stringify(kinds));
         core.kombi.show = show1; host.settings.set('intro', 'full'); host.settings.set('mode', 'sport');
         V2.statusCarSpeed2({ speedVehicleCentreOfGravity: 0 }); rpm(900);
@@ -728,49 +759,62 @@ check('Fahrmodi: Namen und Zahlen erkannt, Auswahl, Anlernen gemerkt', () => {
     assert.strictEqual(g.learn('sport').ok, false, 'Platzhalter angelernt');
     // jeden Modus anlernen: Wert als Eco Pro, umlernen, vergessen; schon am Namen erkannt
     g.set('SPORT_DYNAMIC'); assert(/schon am Namen/.test(g.learn('sport').text));
+    // ein Name, den die App erkennt, wird nicht umgebogen (G42-Log: COMFORT war aus Versehen Sport Individual)
+    const gl = g.learn('sportInd'); assert(!gl.ok && !gl.changed && /SPORT_DYNAMIC ist Sport/.test(gl.text), gl.text); assert.strictEqual(g.mode, 'sport');
+    g.set('COMFORT'); assert(/erst Sport Individual am Auto/.test(g.learn().text)); assert.strictEqual(g.mode, 'comfort');
+    // unbekannte Namen und Zahlen: anlernen, umlernen, vergessen
+    g.set('MY_MODE'); assert.strictEqual(g.mode, null);
     assert(/als Sport Individual gemerkt/.test(g.learn('sportInd').text)); assert.strictEqual(g.mode, 'sportInd');
     assert(/als Sport Plus gemerkt/.test(g.learn('sportPlus').text)); assert.strictEqual(g.mode, 'sportPlus');
-    assert(/vergessen: jetzt Sport$/.test(g.learn('sportPlus').text)); assert.strictEqual(g.mode, 'sport');
+    assert(/vergessen: jetzt unbekannt$/.test(g.learn('sportPlus').text)); assert.strictEqual(g.mode, null);
+    // früher so Gemerktes (Name eines anderen Modus) vergisst die App beim Start
+    fs.writeFileSync(path.join(TMP, 'drivemodes.json'), JSON.stringify({ COMFORT: 'sportInd', '3': 'sportInd' }));
+    const h = new M.DriveMode({ dataDir: TMP }); h.set('COMFORT'); assert.strictEqual(h.mode, 'comfort', 'COMFORT bleibt Sport Individual');
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(TMP, 'drivemodes.json'), 'utf8')), { '3': 'sportInd' });
     g.set(99); assert.strictEqual(g.mode, null); assert(/als Eco Pro gemerkt/.test(g.learn('eco').text)); assert.strictEqual(g.mode, 'eco');
     g.set(2); assert(/ist schon Sport/.test(g.learn('sport').text));
 });
-check('Bildschirm: Kopfzeile, Vorschau, Karten, Chips antippbar (Canvas und Recorder)', () => {
+check('Bildschirm: 1600 x 520 wie Sound Drive, Status und Einstellungen, Chips und Kacheln antippbar (Canvas und Recorder)', () => {
     const Ui = require(path.join(APP, 'ui')), M = require(path.join(APP, 'modes'));
     const rec = require(path.join(ROOT, 'kit', 'runtime', 'record'));
+    assert.deepStrictEqual([Ui.W, Ui.H], [1600, 520], 'Seite nicht wie im Kit (1600 x 520)');
     const dm = new M.DriveMode({}); dm.set('SPORT');
     const o = { rpmMax: 6, redline: 5, fit: { scale: 116, x: 0, y: 0 }, emblem: true };
+    const set = { shift: 'flash', intro: 'full', emblem: 'on', ccHold: 0, engine: 'auto', smooth: 'anim' };
     const model = (extra) => Object.assign({ st: { speed: 74, rpm: 2100 }, o, show: false, why: 'nur in Sport Individual (jetzt Sport)', ks: { kind: 'off', text: 'Kombi: BMW-Anzeige' },
-        drive: dm, wanted: { modes: ['sportInd'] }, scale: { sub: 'rot ab 5000 · Diesel erkannt' }, version: '1.3.0', toast: 'Hallo' }, extra || {});
+        drive: dm, wanted: { modes: ['sportInd'] }, scale: { sub: 'rot ab 5000 · Diesel erkannt' }, version: '1.4.0', toast: 'Hallo', get: (k) => set[k] }, extra || {});
     const cv = new Canvas(Ui.W, Ui.H);
     const r = Ui.draw(cv, model());
-    assert.strictEqual(r.chips.length, 5);
-    r.chips.forEach((c) => assert.strictEqual(Ui.hit(r.chips, c.x + c.w / 2, c.y + c.h / 2), c.mode));
-    assert.strictEqual(Ui.hit(r.chips, 10, 10), null);
-    // Chips und Karten auf dem Bildschirm, Vorschau zwischen Kopfzeile und Karten
-    r.chips.forEach((c) => assert(c.x >= 0 && c.x + c.w <= Ui.W && c.y + c.h <= Ui.H, 'Chip außerhalb'));
-    assert(Ui.OX >= 0 && Ui.OX + Gm.W * Ui.K <= Ui.W);
-    // etwas gezeichnet: Kopfzeile hell (Name), Karten, Vorschau
+    const modes = r.targets.filter((q) => q.act === 'mode'), tiles = r.targets.filter((q) => q.act === 'tile');
+    assert.strictEqual(modes.length, 5); assert.strictEqual(tiles.length, Ui.TILES.length);
+    r.targets.forEach((q) => {
+        assert.strictEqual(Ui.hit(r.targets, q.x + q.w / 2, q.y + q.h / 2), q);
+        // im sichtbaren Teil (unter der Kopfzeile des Kits ab y 38, bis 520) und groß genug für die Fahrt
+        assert(q.x >= 12 && q.x + q.w <= 1588 && q.y >= 46 && q.y + q.h <= 516, 'Ziel außerhalb: ' + q.key);
+        assert(q.h >= 80 && q.w >= 150, 'Ziel zu klein: ' + q.key);
+        r.targets.forEach((p) => { if (p !== q) assert(p.x >= q.x + q.w || q.x >= p.x + p.w || p.y >= q.y + q.h || q.y >= p.y + p.h, 'Ziele überlappen: ' + p.key + ' / ' + q.key); });
+    });
+    assert.strictEqual(Ui.hit(r.targets, 10, 10), null);
+    // kein zweites Kombi mehr: keine Ziffern der Skala, kein roter Bereich; Status links, Kacheln rechts gezeichnet
     const lit = (x0, y0, x1, y1) => { let n = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (cv.d[(y * Ui.W + x) * 4] > 120) n++; return n; };
-    assert(lit(80, 15, 200, 45) > 50, 'Name in der Kopfzeile fehlt');
-    assert(lit(40, 500, 1560, 590) > 500, 'Karten fehlen');
-    assert(lit(150, 70, 1450, 490) > 2000, 'Vorschau fehlt');
-    // Schaltblitz in der Vorschau: bei hoher Drehzahl rote Bandpunkte rechts, bei niedriger keine
-    const reds = (c) => { let n = 0; for (let y = 70; y < 490; y++) for (let x = 800; x < 1500; x++) { const i = (y * Ui.W + x) * 4; if (c.d[i] > 200 && c.d[i + 1] < 90 && c.d[i + 2] < 90) n++; } return n; };
-    const cvH = new Canvas(Ui.W, Ui.H); Ui.draw(cvH, model({ st: { speed: 74, rpm: 4900 }, now: 0, toast: null }));
-    const cvL = new Canvas(Ui.W, Ui.H); Ui.draw(cvL, model({ st: { speed: 74, rpm: 4900 }, now: 0, toast: null, o: Object.assign({}, o, { shift: 'off' }) }));
-    assert(reds(cvH) > reds(cvL) + 200, 'Schaltblitz in der Vorschau fehlt: ' + reds(cvH) + ' / ' + reds(cvL));
-    // lang drücken: Fortschrittsbalken im Chip; Fahrmodus unbekannt: Hinweis
+    assert(lit(28, 90, 500, 140) > 300, 'Status fehlt');
+    assert(lit(540, 260, 1572, 480) > 1000, 'Kacheln fehlen');
+    // Kacheln: Text des Werts; weiterschalten wie in app.json
+    const sh = Ui.TILES.filter((t) => t.key === 'shift')[0];
+    assert.strictEqual(Ui.tileText(sh, 'glow'), 'Leuchtet rot'); assert.strictEqual(Ui.next(sh, 'off'), 'flash');
+    const cc = Ui.TILES.filter((t) => t.key === 'ccHold')[0]; assert.strictEqual(Ui.next(cc, 0), 10); assert.strictEqual(Ui.tileText(cc, 0), 'Bleibt stehen');
+    // lang drücken: Fortschrittsbalken unten im Chip
     const cvP = new Canvas(Ui.W, Ui.H), rP = Ui.draw(cvP, model({ press: { mode: 'eco', k: 1 }, toast: null }));
-    const eco = rP.chips.filter((c) => c.mode === 'eco')[0], by = eco.y + 6 + 32 - 4;
-    let bar = 0; for (let x = Math.round(eco.x + 6); x < eco.x + eco.w - 6; x++) { const i = (by * Ui.W + x) * 4; if (cvP.d[i + 2] > 150) bar++; }
+    const eco = rP.targets.filter((q) => q.arg === 'eco')[0], by = Math.round(eco.y + eco.h - 6);
+    let bar = 0; for (let x = Math.round(eco.x + 8); x < eco.x + eco.w - 8; x++) { const i = (by * Ui.W + x) * 4; if (cvP.d[i + 2] > 150) bar++; }
     assert(bar > eco.w * 0.7, 'Fortschrittsbalken fehlt: ' + bar);
-    // derselbe Bildschirm über den Recorder (GPU-Weg) mit statischen Ebenen, alle Zustände
+    // derselbe Bildschirm über den Recorder (GPU-Weg), alle Zustände
     [{ show: true, ks: { kind: 'on', text: 'Kombi: M-Anzeige aktiv' } }, { ks: { kind: 'error', text: 'Fehler' } }, { wanted: { none: true }, drive: new M.DriveMode({}), toast: null },
         { wanted: { all: true }, demo: true }].forEach((x) => {
         const R = new rec.Recorder(Ui.W, Ui.H);
-        const rr = Ui.draw(R, model(Object.assign({ layers: Ui.layers(rec.makeLayer, o) }, x)));
-        assert.strictEqual(rr.chips.length, 5);
-        assert(R.words().length > 1000);
+        const rr = Ui.draw(R, model(x));
+        assert.strictEqual(rr.targets.length, 5 + Ui.TILES.length);
+        assert(R.words().length > 300);
     });
 });
 check('App-Symbol: 140 x 140, durchsichtiger Grund, Bogen, rote Nadel, M-Streifen', () => {
@@ -805,7 +849,16 @@ check('app.json: Version, Einstellungen, Signale, Hinweis auf das Tool', () => {
     j.settings.filter((x) => /^mode[A-Z]/.test(x.key) && x.key !== 'modeLast').forEach((x) => { assert.strictEqual(x.type, 'bool'); assert.deepStrictEqual(x.when, { mode: 'custom' }); });
     assert(j.settings.filter((x) => x.key === 'modeLast')[0].hidden, 'modeLast nicht verborgen');
     const btns = j.screens[0].buttons.map((b) => b[0]);
-    ['BTN_TOGGLE', 'BTN_TEST', 'BTN_LEARN', 'BTN_SETTINGS'].forEach((k) => assert(btns.indexOf(k) >= 0, 'Knopf ' + k));
+    ['BTN_TOGGLE', 'BTN_TEST', 'BTN_INTRO', 'BTN_SETTINGS'].forEach((k) => assert(btns.indexOf(k) >= 0, 'Knopf ' + k));
+    // "Fahrmodus anlernen" nicht mehr in der Leiste (zu leicht aus Versehen gedrückt); in den Settings und am Chip
+    assert(btns.indexOf('BTN_LEARN') < 0, 'BTN_LEARN noch in der Leiste'); assert.strictEqual(j.screens[0].barEqual, true);
+    // Kacheln des Bildschirms: nur Einstellungen und Werte, die es in app.json gibt
+    require(path.join(APP, 'ui')).TILES.forEach((t) => {
+        const it = j.settings.filter((x) => x.key === t.key)[0];
+        assert(it, 'Kachel ohne Einstellung: ' + t.key);
+        const vals = it.type === 'choice' ? it.options.map((o) => o[0]) : it.steps;
+        assert.deepStrictEqual(t.vals.map((v) => v[0]), vals, 'Kachel ' + t.key + ': Werte wie in app.json');
+    });
     ['tank', 'street', 'zoneLeft', 'zoneRight'].forEach((k) => assert(keys.indexOf(k) < 0, 'alte Einstellung ' + k));
     assert.strictEqual(j.settings.filter((x) => x.key === 'fitScale')[0].default, Math.round(Gm.FIT.s * 100), 'fitScale passt nicht zur Vermessung');
     j.settings.forEach((s) => { if (s.type === 'number') assert(s.steps.indexOf(s.default) >= 0, s.key + ': Standard nicht in den Stufen'); });

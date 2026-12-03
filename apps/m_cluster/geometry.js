@@ -12,7 +12,8 @@
  *   at(a, r, side)         Bildschirmpunkt
  *   angleOf(f, scale)      Winkel zum Skalenanteil f (0..1); scale 'speed' | 'rpm' (Stützstellen = große Teilstriche)
  *   toPivot(p, side)       Einheitsvektor vom Punkt p (Bildschirm) zum Zielpunkt der Striche und Zeiger
- *   outline(side)          Außenlinie als Linienzug (Bildschirm), inline(side) die Innenlinie
+ *   outline(side)          Außenlinie als Linienzug (Bildschirm), inline(side) die Innenlinie; beide ohne Unterkante
+ *                          und Stufe (zeigt BMW), coverM(side) die Deckfläche bis knapp darüber
  *   place(side, o)         Einpassung auf BMWs Bögen: Bildschirm = s * Punkt + t (fwd, screenRect, boxOn)
  *   freeZones()            Zonen, die immer frei bleiben (Kontrollleuchten links/rechts, Mitte)
  *
@@ -143,14 +144,33 @@ function outlineM(side) {
     pts.push([C[0] + d[0] * r, C[1] + d[1] * r]);
     return pts;
 }
-function outline(side) { return outlineM(side).map((p) => S(p, side)); }
-/** Innenlinie: RIM px innen; an der Stufe läuft sie in die Außenlinie */
-function inline(side) {
-    const o = outlineM(side), inn = offset(o.slice(2), RIM);
-    // (offset nach innen: die Punkte laufen gegen den Uhrzeigersinn um C, innen liegt links => -RIM)
-    const st = M.STEP;
-    return [[st.x1 - 3, st.y + 1]].concat(inn).map((p) => S(p, side));
+/**
+ * Unten zeichnet die App nichts: die gerade Unterkante und die Stufe zur Mitte (Außen- und Innenlinie) zeigt BMW selbst.
+ * Die Linien der App enden, wo der Ring CUT px über der Unterkante ist, die Deckfläche ebenso (dort laufen BMWs eigene
+ * Linien darunter weiter, genau an derselben Stelle).
+ */
+const CUT = 8;
+/** Linienzug ab der Stelle, an der er zuerst höchstens bis y0 reicht (gespiegelte Koordinaten, mit Schnittpunkt) */
+function fromAbove(pts, y0) {
+    for (let i = 0; i < pts.length; i++) {
+        if (pts[i][1] > y0) continue;
+        if (!i) return pts.slice();
+        const a = pts[i - 1], b = pts[i], f = (a[1] - y0) / (a[1] - b[1]);
+        return [[a[0] + (b[0] - a[0]) * f, y0]].concat(pts.slice(i));
+    }
+    return [];
 }
+/** Außenlinie, die die App zeichnet (gespiegelte Koordinaten): ohne Unterkante und Stufe */
+function ringM(side) { return fromAbove(outlineM(side).slice(2), M.BOTTOM[side] - CUT); }
+/** Innenlinie, die die App zeichnet: RIM px innen, ebenso ohne Unterkante */
+function innerRingM(side) { return fromAbove(offset(outlineM(side).slice(2), RIM), M.BOTTOM[side] - CUT); }
+/** Deckfläche (gespiegelte Koordinaten): der Ring bis CUT px über BMWs Unterkante und Stufe, zur Mitte hin gerade zu */
+function coverM(side) {
+    const b = M.BOTTOM[side], st = M.STEP;
+    return [[st.end, st.y - CUT], [st.x1 - 5, st.y - CUT], [st.x0 - 5, b - CUT]].concat(ringM(side));
+}
+function outline(side) { return ringM(side).map((p) => S(p, side)); }
+function inline(side) { return innerRingM(side).map((p) => S(p, side)); }
 
 /* ---------- Zifferblattfläche (im Nachtbild unsichtbar; ihr Rand trägt das Glühen) ----------
  * gespiegelte Koordinaten, nach Foto: innen an den Ziffern entlang, unten waagrecht knapp über 0 / 30 (dort liegt die
@@ -213,6 +233,6 @@ function boxOn(box, side, o) {
 module.exports = {
     W, H, AXIS, C, PIVOT, A0, A1, RIM, SPEED_MAX, POS: M.POS, LABELS: M.LABELS, STEP: M.STEP, BOTTOM: M.BOTTOM, KNOTS: M.KNOTS,
     RECT_L, RECT_R, FIT, ZONES,
-    dir, polar, rc, at, toPivot, angleOf, fOf, mirror, mx, S, offset, outline, inline, outlineM, speedTicks, rpmTicks,
+    dir, polar, rc, at, toPivot, angleOf, fOf, mirror, mx, S, offset, outline, inline, outlineM, coverM, CUT, speedTicks, rpmTicks,
     facePoly, freeZones, place, fwd, screenRect, boxOn, labels,
 };

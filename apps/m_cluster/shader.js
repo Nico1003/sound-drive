@@ -12,20 +12,21 @@
  *     weich einblendend – wie view.js;
  *   - den Zeiger: sich verjüngende Leiste vom Fuß p0 in Richtung u, mit hellem Kern am Fuß, Lichthof, Glühfleck;
  *   - das Glühen, nur im Stand (u_still).
- * Flüssig: u_nd und u_na animiert der Renderer des Kombis selbst zwischen den Meldungen des Autos.
+ * Flüssig: u_nd animiert der Renderer des Kombis selbst zwischen den Meldungen des Autos (motion.js), als EINE Animation je
+ * Zeiger: das Band rechnet seinen Winkel aus dem Fuß des Zeigers (u_nd.xy liegt im Winkel des Zeigers um C), so laufen
+ * Zeiger und Band nie auseinander.
  * Sparsam (GPU des Head Units, 60 Bilder/s über 2 x 760 x 705 px): Winkel und Verlauf des Bands nur, wo das Band liegt
  * (u_band > 0), der Zeiger mit Lichthof und Glühfleck nur im Kreis um seinen Fuß (Länge + 40 px; außerhalb sind beide
  * unter 1/255). Per WebGL gegen die Fassung ohne Abkürzungen geprüft: höchstens 1/255 Unterschied, etwa 25 % schneller.
  *
  *   u_nd    vec4  Zeiger: Fuß x, y (Zeichenkoordinaten), Richtung (Grad, Bildschirm, 0 = rechts, im Uhrzeigersinn), Länge
- *   u_na    float Winkel des Zeigers um C (wie geometry.angleOf, rechts gespiegelt)
  *   u_still float 0..1 Glühen (nur im Stand)
  *   u_bg    float 1: ganzes Rechteck schwarz (Testbild / Einstellung)
  *   u_fade  float 0..1 Deckkraft der ganzen Ebene (Ein- und Ausblenden beim Wechsel des Fahrmodus)
  *   u_shift float 0..1 Schaltblitz: das Band wird rot (shift.js; nur die Drehzahl nutzt es)
  *
  *   fragment(side, opts)        GLSL-Text
- *   needle(side, f, opts)       Uniforms u_nd und u_na zum Skalenanteil f
+ *   needle(side, f, opts)       Uniform u_nd (und zur Prüfung u_na, den Winkel) zum Skalenanteil f
  *   uniformsFor(st, opts)       alle Uniforms beider Seiten für einen Stand (Vorschau, Tests)
  *   webglPage(sides, u)         HTML-Seite, die beide Seiten mit WebGL zeichnet (Prüfung am PC)
  */
@@ -37,7 +38,7 @@ const n = (x) => { const s = (Math.round(x * 1e5) / 1e5).toString(); return s.in
 const v2 = (a, b) => 'vec2(' + n(a) + ', ' + n(b) + ')';
 const scaleOf = (side) => (side === 'R' ? 'rpm' : 'speed');
 
-/** u_nd und u_na zum Skalenanteil f (maxK: Drehzahlskala bis x1000, für die Zeigerlänge vor den Ziffern) */
+/** u_nd (und u_na: Winkel um C, nur zur Prüfung, geht nicht an den Shader) zum Skalenanteil f (maxK: Drehzahlskala bis x1000, für die Zeigerlänge vor den Ziffern) */
 function needle(side, f, maxK) {
     const a = Gm.angleOf(Math.max(0, Math.min(1, f)), scaleOf(side)), g = View.needleGeom(side, a, side === 'R' ? maxK : 8);
     const dirDeg = Math.atan2(g.u[1], g.u[0]) * 180 / Math.PI;
@@ -51,7 +52,7 @@ function fragment(side, o) {
     const L = [];
     L.push('#ifdef GL_FRAGMENT_PRECISION_HIGH', 'precision highp float;', '#else', 'precision mediump float;', '#endif');
     L.push('varying vec2 v_uv;', 'uniform sampler2D u_mask;', 'uniform sampler2D u_band;', 'uniform sampler2D u_glow;',
-        'uniform vec4 u_nd;', 'uniform float u_na;', 'uniform float u_still;', 'uniform float u_bg;',
+        'uniform vec4 u_nd;', 'uniform float u_still;', 'uniform float u_bg;',
         'uniform float u_fade;', 'uniform float u_shift;');
     L.push('const vec2 C = ' + v2(Gm.C[0], Gm.C[1]) + ';');
     L.push('void main() {');
@@ -64,6 +65,8 @@ function fragment(side, o) {
     L.push('  if (bnd > 0.0) {');
     L.push(right ? '    vec2 dv = vec2(' + n(2 * Gm.AXIS) + ' - p.x, p.y) - C;' : '    vec2 dv = p - C;');
     L.push('    float a = degrees(atan(-dv.y, dv.x)); if (a < 0.0) a += 360.0;');
+    L.push(right ? '    vec2 nv = vec2(' + n(2 * Gm.AXIS) + ' - u_nd.x, u_nd.y) - C;' : '    vec2 nv = u_nd.xy - C;');
+    L.push('    float u_na = degrees(atan(-nv.y, nv.x)); if (u_na < 0.0) u_na += 360.0;');
     L.push('    float span = max(0.001, ' + n(A0) + ' - u_na);');
     L.push('    float on = step(u_na, a) * step(a, ' + n(A0 + 0.3) + ');');
     L.push('    float t = clamp((' + n(A0) + ' - a) / span, 0.0, 1.0);');
@@ -106,8 +109,8 @@ function uniformsFor(st, o) {
     const still = Glow.standstill(st.speed || 0);
     const L = needle('L', (st.speed || 0) / Gm.SPEED_MAX), R = needle('R', (st.rpm || 0) / 1000 / o.rpmMax, o.rpmMax);
     return {
-        L: { u_nd: L.u_nd, u_na: L.u_na, u_still: [still], u_bg: [o.bg ? 1 : 0], u_fade: [1], u_shift: [0] },
-        R: { u_nd: R.u_nd, u_na: R.u_na, u_still: [still], u_bg: [o.bg ? 1 : 0], u_fade: [1], u_shift: [st.shift || 0] },
+        L: { u_nd: L.u_nd, u_still: [still], u_bg: [o.bg ? 1 : 0], u_fade: [1], u_shift: [0] },
+        R: { u_nd: R.u_nd, u_still: [still], u_bg: [o.bg ? 1 : 0], u_fade: [1], u_shift: [st.shift || 0] },
     };
 }
 
