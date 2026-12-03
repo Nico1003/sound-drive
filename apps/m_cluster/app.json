@@ -1,8 +1,8 @@
 {
   "id": "m_cluster",
   "title": "M Kombi",
-  "description": "Tacho und Drehzahlmesser im Stil der M-Modelle, selbst nachgezeichnet und genau über BMWs eigenen Bögen eingepasst: sechseckiger Tachobogen bis 330 km/h, Drehzahlbogen mit gelb/rotem Bereich. Alles andere bleibt durchsichtig: Digitaltempo, Gang, Tank, Öl, Reichweite und Uhrzeit zeigt BMW selbst. Flüssige Zeiger (der Kombi-Renderer animiert zwischen den Meldungen des Autos). BMWs Kontrollleuchten und die Mitte mit Check-Control bleiben immer frei; bei einer neuen Check-Control-Meldung tritt die App zurück. Braucht das Tool Cluster-Renderer aus dem Store (ab 0.8.19, separat installieren). Startet mit dem Auto.",
-  "version": "1.1.0",
+  "description": "Tacho und Drehzahlmesser im Stil der M-Modelle, standardmäßig im Fahrmodus Sport Individual (einstellbar), selbst nachgezeichnet und genau über BMWs eigenen Bögen eingepasst: sechseckiger Tachobogen bis 330 km/h, Drehzahlbogen mit gelb/rotem Bereich. Alles andere bleibt durchsichtig: Digitaltempo, Gang, Tank, Öl, Reichweite und Uhrzeit zeigt BMW selbst. Flüssige Zeiger (der Kombi-Renderer animiert zwischen den Meldungen des Autos). BMWs Kontrollleuchten und die Mitte mit Check-Control bleiben immer frei; bei einer neuen Check-Control-Meldung tritt die App zurück. Braucht das Tool Cluster-Renderer aus dem Store (ab 0.8.19, separat installieren). Startet mit dem Auto.",
+  "version": "1.2.0",
   "vendor": "custom",
   "loggingId": "MKMB",
   "iconGlyph": "gauge",
@@ -13,14 +13,15 @@
       "statusEngineSpeed2": "rs"
     },
     "de.bmw.infotainment.vehicle.Vehicle2": {
-      "statusCarSpeed2": "rs"
+      "statusCarSpeed2": "rs",
+      "statusVehiclePartType": "rs"
     },
     "de.bmw.infrastructure.VehicleCondition": {
       "_optional": "Fahrzeugzustand: bei ausgeschaltetem Auto tritt die App zurück",
       "VehicleCondition": "s"
     },
     "de.bmw.infotainment.drivingexcitement.FES": {
-      "_optional": "Fahrmodus (Einstellung: nur im Sport-Modus zeigen)",
+      "_optional": "Fahrmodus: die M-Anzeige kommt nur in den eingestellten Fahrmodi (Standard: Sport Individual)",
       "statusFESVehicleDynamicSwitchHMI": "rs"
     },
     "de.bmw.infotainment.checkcontrol.CheckControlMaster": {
@@ -36,28 +37,39 @@
       "buttons": [
         ["BTN_TOGGLE", "Kombi an/aus"],
         ["BTN_TEST", "Testbild 10 s"],
+        ["BTN_LEARN", "Fahrmodus anlernen (Sport Individual)"],
         ["BTN_SETTINGS", "Einstellungen"]
       ]
     }
   ],
   "settings": [
-    {"key": "mode", "label": "M-Anzeige im Kombi", "type": "choice", "default": "on",
-     "options": [["on", "Immer (wenn Daten kommen)"], ["sport", "Nur im Sport-Modus"], ["off", "Aus (BMW-Anzeige)"]]},
-    {"key": "rpmMax", "label": "Drehzahlskala bis", "type": "number", "unit": "x1000 U/min", "default": 8, "steps": [6, 7, 8]},
-    {"key": "redline", "label": "Roter Bereich ab", "type": "number", "unit": "x1000 U/min", "default": 7, "steps": [4.5, 5, 5.5, 6, 6.5, 7, 7.5]},
+    {"key": "mode", "label": "M-Anzeige im Kombi", "type": "choice", "default": "sportInd", "reset": 1,
+     "options": [["sportInd", "Nur in Sport Individual"], ["sport", "In allen Sport-Modi"], ["custom", "Eigene Auswahl der Fahrmodi"], ["on", "Immer (in jedem Fahrmodus)"], ["off", "Aus (BMW-Anzeige)"]]},
+    {"key": "modeComfort", "label": "In Comfort / Adaptiv", "group": "Fahrmodi auswählen", "type": "bool", "default": false, "when": {"mode": "custom"}},
+    {"key": "modeEco", "label": "In Eco Pro", "group": "Fahrmodi auswählen", "type": "bool", "default": false, "when": {"mode": "custom"}},
+    {"key": "modeSport", "label": "In Sport", "group": "Fahrmodi auswählen", "type": "bool", "default": true, "when": {"mode": "custom"}},
+    {"key": "modeSportInd", "label": "In Sport Individual", "group": "Fahrmodi auswählen", "type": "bool", "default": true, "when": {"mode": "custom"}},
+    {"key": "modeSportPlus", "label": "In Sport Plus", "group": "Fahrmodi auswählen", "type": "bool", "default": true, "when": {"mode": "custom"}},
+    {"key": "modeLast", "label": "Letzte Auswahl der Fahrmodi (für Kombi an/aus)", "type": "choice", "hidden": true, "default": "sportInd", "options": [["sportInd", "Sport Individual"], ["sport", "Sport-Modi"], ["custom", "Eigene Auswahl"], ["on", "Immer"]]},
+    {"key": "engine", "label": "Motor", "group": "Drehzahlskala", "type": "choice", "default": "auto",
+     "options": [["auto", "Automatisch erkennen"], ["diesel", "Diesel"], ["petrol", "Benziner"]]},
+    {"key": "rpmMax", "label": "Drehzahlskala bis", "group": "Drehzahlskala", "type": "number", "unit": "x1000 U/min", "default": 0, "steps": [0, 5, 6, 7, 8], "labels": {"0": "Auto"}},
+    {"key": "redline", "label": "Roter Bereich ab", "group": "Drehzahlskala", "type": "number", "unit": "x1000 U/min", "default": 0, "steps": [0, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5], "labels": {"0": "Auto"}},
     {"key": "ccHold", "label": "Bei Check-Control zurücktreten für", "type": "number", "unit": "s", "default": 30, "steps": [10, 20, 30, 60, 120]},
-    {"key": "background", "label": "Hintergrund außerhalb der Instrumente", "type": "choice", "default": "clear",
+    {"key": "emblem", "label": "Emblem oben in der Mitte", "type": "choice", "default": "on",
+     "options": [["on", "An"], ["off", "Aus"]]},
+    {"key": "fitScale", "label": "Größe", "group": "Einpassung auf BMWs Bögen", "type": "number", "unit": "%", "default": 116, "steps": [110, 112, 113, 114, 115, 116, 117, 118, 119, 120, 122]},
+    {"key": "fitX", "label": "Lage seitlich (+ nach außen)", "group": "Einpassung auf BMWs Bögen", "type": "number", "unit": "px", "default": 0, "steps": [-12, -8, -6, -4, -2, 0, 2, 4, 6, 8, 12]},
+    {"key": "fitY", "label": "Lage senkrecht (+ nach unten)", "group": "Einpassung auf BMWs Bögen", "type": "number", "unit": "px", "default": 0, "steps": [-12, -8, -6, -4, -2, 0, 2, 4, 6, 8, 12]},
+    {"key": "background", "label": "Hintergrund außerhalb der Instrumente", "group": "Erweitert", "type": "choice", "default": "clear",
      "options": [["clear", "Durchsichtig (BMW sichtbar)"], ["black", "Schwarz"]]},
-    {"key": "fitScale", "label": "Größe (Einpassung auf BMWs Bögen)", "type": "number", "unit": "%", "default": 116, "steps": [110, 112, 113, 114, 115, 116, 117, 118, 119, 120, 122]},
-    {"key": "fitX", "label": "Lage seitlich (+ nach außen)", "type": "number", "unit": "px", "default": 0, "steps": [-12, -8, -6, -4, -2, 0, 2, 4, 6, 8, 12]},
-    {"key": "fitY", "label": "Lage senkrecht (+ nach unten)", "type": "number", "unit": "px", "default": 0, "steps": [-12, -8, -6, -4, -2, 0, 2, 4, 6, 8, 12]},
-    {"key": "smooth", "label": "Zeigerbewegung", "type": "choice", "default": "anim",
+    {"key": "smooth", "label": "Zeigerbewegung", "group": "Erweitert", "type": "choice", "default": "anim",
      "options": [["anim", "Flüssig (Kombi animiert)"], ["direct", "Direkt (je Meldung)"]]},
-    {"key": "demo", "label": "Demo auf diesem Bildschirm", "type": "choice", "default": "auto",
+    {"key": "demo", "label": "Demo auf diesem Bildschirm", "group": "Erweitert", "type": "choice", "default": "auto",
      "options": [["auto", "Auto (ohne Daten)"], ["on", "Immer"], ["off", "Nie"]]},
-    {"key": "layout", "label": "Bildschirm-Layout", "type": "choice", "default": "full",
+    {"key": "layout", "label": "Bildschirm-Layout", "group": "Erweitert", "type": "choice", "default": "full",
      "options": [["full", "Vollbild"], ["standard", "Standard"]]},
-    {"key": "renderer", "label": "Renderer (Bildschirm)", "type": "choice", "default": "auto",
+    {"key": "renderer", "label": "Renderer (Bildschirm)", "group": "Erweitert", "type": "choice", "default": "auto",
      "options": [["auto", "GPU 60 fps (Standard)"], ["software", "Software"]]}
   ]
 }

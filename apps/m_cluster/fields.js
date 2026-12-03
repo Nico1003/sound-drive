@@ -31,7 +31,7 @@ function restAngle(side, o) { return side === 'R' ? Gm.angleOf(0.8 / ((o && o.rp
 
 function mask(side, o) { return Art.mask(side, o); }
 function band(side, o) { return r8(side, o, (S) => View.band(S, side, Gm.A1, scaleOf(side), true)); }
-function glow(side, o) { return r8(side, o, (S) => View.glow(S, side, restAngle(side, o), 1)); }
+function glow(side, o) { return r8(side, o, (S) => View.glow(S, side, restAngle(side, o), 1, (o && o.rpmMax) || 8)); }
 
 /** kleines farbiges Bild: box in Zeichenkoordinaten, gezeichnet eingepasst; box der Rückgabe = Bildschirm */
 function rgba(side, box, o, draw) {
@@ -40,7 +40,13 @@ function rgba(side, box, o, draw) {
     draw(Art.sideS(cv, side, Object.assign({}, o, { k: 1, ox: -b.x, oy: -b.y })));
     return { w: b.w, h: b.h, box: { x: b.x, y: b.y, w: b.w, h: b.h }, pixels: Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length) };
 }
-const ZONE_BOX = { x: 1214, y: 98, w: 210, h: 34 };
-function rpmZone(o) { return rgba('R', ZONE_BOX, o, (S) => Art.rpmZone(S, Object.assign({ rpmMax: 8, redline: 7 }, o))); }
+/** Rechteck des gelb/roten Bereichs (Zeichenkoordinaten, rechts ungespiegelt) für jede Skala, mit Rand */
+function zoneBox(o) {
+    const z = Object.assign({ rpmMax: 8, redline: 7 }, o), pts = Art.rpmZonePts(z), M = 5;
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const x0 = Math.floor(Math.min.apply(null, xs) - M), y0 = Math.floor(Math.min.apply(null, ys) - M);
+    return { x: x0, y: y0, w: Math.ceil(Math.max.apply(null, xs) + M) - x0, h: Math.ceil(Math.max.apply(null, ys) + M) - y0 };
+}
+function rpmZone(o) { return rgba('R', zoneBox(o), o, (S) => Art.rpmZone(S, Object.assign({ rpmMax: 8, redline: 7 }, o))); }
 
-module.exports = { mask, band, glow, rpmZone, restAngle, ZONE_BOX };
+module.exports = { mask, band, glow, rpmZone, restAngle, zoneBox };

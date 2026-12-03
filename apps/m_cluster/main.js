@@ -1,17 +1,25 @@
 'use strict';
 /**
- * M Kombi – Tacho und Drehzahlmesser im Stil der BMW-M-Modelle, nachgezeichnet (keine Logos, keine Bilder aus dem
- * Netz): sechseckig angeschnittener Tachobogen, Drehzahlbogen mit gelb/rotem Bereich. Genau über BMWs eigenen Bögen
- * eingepasst; alles andere bleibt durchsichtig (Digitaltempo, Gang, Tank, Öl, Reichweite, Uhrzeit zeigt BMW).
+ * M Kombi – Tacho und Drehzahlmesser im Stil der BMW-M-Modelle, selbst gezeichnet nach Messwerten (Kontur, Striche,
+ * Ziffern wie im G42-Kombi mit M-Skala): sechseckig angeschnittener Tachobogen, Drehzahlbogen mit gelb/rotem Bereich,
+ * die Drehzahlskala passend zum Motor (Diesel bis 6, Benziner bis 8; erkannt oder eingestellt), oben in der Mitte ein
+ * austauschbares Emblem (emblem.png). Genau über BMWs eigenen Bögen eingepasst; alles andere bleibt durchsichtig
+ * (Digitaltempo, Gang, Tank, Öl, Reichweite, Uhrzeit zeigt BMW).
+ *
+ * Wann: nur in den eingestellten Fahrmodi (modes.js), Standard nur in Sport Individual; wahlweise in allen
+ * Sport-Modi, in einer eigenen Auswahl (Häkchen oder Chips auf dem Bildschirm), immer oder nie. Meldet das Auto den
+ * Fahrmodus als Zahl, lernt "Fahrmodus anlernen" im Modus Sport Individual, welche Zahl das ist.
  *
  * Wo es gezeichnet wird:
  *   - im Kombi über den Cluster-Renderer aus dem Store (cluster.js), flüssig: die Zeiger animiert der Renderer des
  *     Kombis selbst zwischen den Meldungen des Autos (10-20 je Sekunde);
- *   - auf dem Bildschirm des Head Units als Vorschau mit Statuszeile (GPU-Renderer des Kits, bis 60 Bilder/s).
+ *   - auf dem Bildschirm des Head Units (ui.js): Kopfzeile mit Status, das Kombi als Vorschau, Karten zu Fahrmodus,
+ *     Auswahl der Fahrmodi, Drehzahlskala und Kombi (GPU-Renderer des Kits, bis 60 Bilder/s).
  *
  * Sicherheit (immer, nicht abschaltbar):
  *   - BMWs Kontrollleuchten und die Mitte (Check-Control, Karte, Hinweise) bleiben frei: dort zeichnet die App nie,
- *     und Cut-outs des Cluster-Renderers halten auch andere Apps fern. Außerhalb der Instrumente ist die Fläche
+ *     und Cut-outs des Cluster-Renderers halten auch andere Apps fern. Einzige Ausnahme: das Emblem oben in der
+ *     Mitte (abschaltbar); die freie Mitte beginnt dann direkt darunter. Außerhalb der Instrumente ist die Fläche
  *     durchsichtig (Einstellung "Hintergrund").
  *   - Neue Check-Control-Meldung: die App tritt für eine Weile ganz zurück (Einstellung, Standard 30 s), BMWs
  *     eigene Anzeige kommt zurück. Während einer Warnung sperrt das Kombi die Fläche ohnehin selbst.
@@ -22,46 +30,98 @@
  */
 const mgu = require('./kit/mgu');
 const Car = require('./kit/car');
+const Engine = require('./kit/engine');
 const { makeLayer, dropLayer } = require('./kit/record');
-const Gm = require('./geometry');
-const Art = require('./art');
-const View = require('./view');
 const { Kombi } = require('./cluster');
+const Modes = require('./modes');
+const Ui = require('./ui');
 
-const VERSION = '1.1.0';
-const W = 1600, H = 600, KS = W / Gm.W;          // Bildschirm: das Kombi verkleinert (1920 x 720 -> 1600 x 600)
+const VERSION = '1.2.0';
 const FES = 'de.bmw.infotainment.drivingexcitement.FES';
 const CCM = 'de.bmw.infotainment.checkcontrol.CheckControlMaster';
 const STALE_MS = 2500;
 
-/** Sport-Modus aus dem Fahrerlebnisschalter (Zahl oder Name) */
+/** Sport-Modus aus dem Fahrerlebnisschalter (Zahl oder Name): irgendein Sport-Modus (modes.js) */
 function sportOf(raw) {
-    if (raw === undefined || raw === null || raw === '') return null;
-    if (typeof raw === 'number' || /^\d+$/.test(String(raw))) { const n = Number(raw); return n >= 1 && n <= 3 || n === 15 || n === 16 || n === 23 || n === 28; }
-    return /SPORT|BOOST/.test(String(raw).toUpperCase());
+    const m = Modes.modeOf(raw);
+    return m === null ? null : m === 'sport' || m === 'sportInd' || m === 'sportPlus';
 }
 
 /* ---------------- Kern: Signale, Sicherheit, Kombi (läuft auch ohne Bildschirm) ---------------- */
+/**
+ * Drehzahlskala je Auto: Einstellungen "rpmMax" / "redline" (x1000, 0 = Auto) und "engine" (auto / diesel / petrol)
+ * über das Kit (engine.js): Auto liest die Motorart aus Vehicle2.statusVehiclePartType (gemerkt in data/engine.json)
+ * und nimmt für Diesel die Skala bis 6 mit Rot ab 5, für Benziner bis 8 mit Rot ab 7.
+ */
+function makeEngine(host) {
+    const { settings, log } = host;
+    const k = (key) => Math.round((Number(settings.get(key)) || 0) * 1000);
+    const es = {
+        get: (key) => (key === 'engine' ? settings.get('engine') || 'auto' : key === 'rpmScale' ? k('rpmMax') : key === 'redline' ? k('redline') : settings.get(key)),
+        onChange: (fn) => settings.onChange((key) => fn(key === 'rpmMax' ? 'rpmScale' : key)),
+    };
+    // ohne Datenordner (nur in Tests denkbar) wird nichts gemerkt
+    return new Engine({ settings: es, dataDir: host.dataDir || require('path').join(require('os').tmpdir(), 'm_cluster-ohne-daten-' + process.pid), log });
+}
+/** Skala bis (x1000, ganze 5..8) und Rot ab (x1000, Viertel, mindestens 250 U/min unter dem Ende) */
+function scaleOf(engine) {
+    const rpmMax = Math.max(5, Math.min(8, Math.round(engine.scaleMax() / 1000)));
+    const redline = Math.max(3, Math.min(rpmMax - 0.25, Math.round(engine.redline() / 250) / 4));
+    return { rpmMax, redline };
+}
+const ENGINE_NAME = { diesel: 'Diesel', petrol: 'Benziner' };
+
 function makeCore(host) {
     const { settings, log } = host;
-    const opts = () => ({
-        rpmMax: Number(settings.get('rpmMax')) || 8,
-        redline: Math.min(Number(settings.get('redline')) || 7, (Number(settings.get('rpmMax')) || 8) - 0.25),
-        bg: settings.get('background') === 'black',
-        smooth: settings.get('smooth') || 'anim',
-        // Feinjustage der Einpassung auf BMWs Bögen (Standard: vermessen)
-        fit: { scale: Number(settings.get('fitScale')) || 116, x: Number(settings.get('fitX')) || 0, y: Number(settings.get('fitY')) || 0 },
-    });
-    const live = { sport: null };
+    const engine = makeEngine(host);
+    const opts = () => {
+        const sc = scaleOf(engine);
+        return {
+            rpmMax: sc.rpmMax,
+            redline: sc.redline,
+            bg: settings.get('background') === 'black',
+            smooth: settings.get('smooth') || 'anim',
+            emblem: settings.get('emblem') !== 'off',
+            // Feinjustage der Einpassung auf BMWs Bögen (Standard: vermessen)
+            fit: { scale: Number(settings.get('fitScale')) || 116, x: Number(settings.get('fitX')) || 0, y: Number(settings.get('fitY')) || 0 },
+        };
+    };
+    const drive = new Modes.DriveMode({ dataDir: host.dataDir, log });
     const cc = { known: null, active: new Set(), holdUntil: 0, last: '' };
     let rpmAt = 0;
     const now = () => Date.now();
 
     const car = new Car(host, ['speed', 'rpm', 'condition'], {
-        [FES]: { statusFESVehicleDynamicSwitchHMI: (v) => { const s = sportOf(v && v.actualValueModeDrivingExperience); if (s !== null && s !== live.sport) { live.sport = s; log.info('Sport-Modus: ' + s); decide(); } } },
+        [FES]: { statusFESVehicleDynamicSwitchHMI: (v) => { if (drive.set(v && typeof v === 'object' ? v.actualValueModeDrivingExperience : v)) { log.info('Fahrmodus: ' + (drive.mode ? Modes.NAMES[drive.mode] : 'unbekannt')); decide(); } } },
         [CCM]: { basicList: (v) => checkControl(v) },
+        [Engine.SIGNAL[0]]: engine.handlers(),
     });
-    car.setRedline(5200);
+    const demoRedline = () => car.setRedline(Math.min(7600, opts().redline * 1000 + 200));
+    demoRedline();
+    // Motorart erkannt oder Einstellung geändert: Skala neu (Kombi legt nur bei geänderter Skala neu an)
+    let lastScale = JSON.stringify(scaleOf(engine));
+    engine.onChange(() => {
+        const s = scaleOf(engine), key = JSON.stringify(s);
+        if (key === lastScale) return;
+        lastScale = key;
+        log.info('Drehzahlskala: bis ' + s.rpmMax + ', rot ab ' + s.redline + ' (' + engine.profile() + (engine.detected() ? ', erkannt' : '') + ')');
+        demoRedline();
+        kombi.reconfigure();
+    });
+
+    /** Kurz für die Karte: "rot ab 5000 · Diesel erkannt" */
+    function scaleSub() {
+        const s = scaleOf(engine), mode = settings.get('engine') || 'auto', det = engine.detected();
+        const why = mode !== 'auto' ? ENGINE_NAME[engine.profile()] + ' (eingestellt)' : det ? ENGINE_NAME[det] + ' erkannt' : 'Motor noch unbekannt';
+        return 'rot ab ' + Math.round(s.redline * 1000) + ' · ' + why;
+    }
+    /** Für die Anzeige: welche Skala und warum */
+    function engineInfo() {
+        const s = scaleOf(engine), mode = settings.get('engine') || 'auto', det = engine.detected();
+        const why = mode !== 'auto' ? ENGINE_NAME[engine.profile()] + ' (Einstellung)'
+            : det ? ENGINE_NAME[det] + ' erkannt' : 'Motor noch nicht erkannt, Benziner angenommen';
+        return 'Drehzahlskala bis ' + s.rpmMax * 1000 + ' U/min, rot ab ' + Math.round(s.redline * 1000) + ' U/min – ' + why;
+    }
     car.onSample((d) => {
         if (d.demo) return;
         if (typeof d.rpm === 'number') rpmAt = now();
@@ -101,10 +161,10 @@ function makeCore(host) {
     /* Ob das Kombi die M-Anzeige zeigt, und warum nicht */
     const state = { show: false, why: 'Start', kind: '', test: 0 };
     function decide() {
-        const mode = settings.get('mode') || 'on', t = now(), d = car.data();
+        const t = now(), d = car.data(), w = Modes.wanted(settings);
         let why = '';
-        if (mode === 'off') why = 'aus (Einstellung)';
-        else if (mode === 'sport' && !live.sport) why = 'nur im Sport-Modus';
+        if (w.none || (w.modes && !w.modes.length)) why = 'aus (Einstellung)';
+        else if (w.modes && w.modes.indexOf(drive.mode) < 0) why = Modes.wantedText(w) + (drive.mode ? ' (jetzt ' + Modes.NAMES[drive.mode] + ')' : drive.raw !== null ? ' (Fahrmodus ' + drive.raw + ' unbekannt)' : ' (Fahrmodus noch nicht gemeldet)');
         else if (d.demo || settings.get('demo') === 'on' || !car.carPresent()) why = 'keine Daten vom Auto';
         else if (typeof d.condition === 'number' && d.condition <= 3) why = 'Auto aus';
         else if (cc.holdUntil > t) why = 'Check-Control: noch ' + Math.ceil((cc.holdUntil - t) / 1000) + ' s BMW-Anzeige';
@@ -129,52 +189,94 @@ function makeCore(host) {
         kombi.reconfigure();
         setTimeout(() => { kombi.reconfigure(); }, 10100);
     }
+    /** Kombi an/aus: aus merkt sich die Auswahl der Fahrmodi und stellt sie beim Einschalten wieder her */
+    function toggle() {
+        const m = settings.get('mode') || 'sportInd';
+        if (m === 'off') settings.set('mode', settings.get('modeLast') || 'sportInd');
+        else { settings.set('modeLast', m); settings.set('mode', 'off'); }
+    }
+    /**
+     * Einen Fahrmodus an- oder abwählen (Chip auf dem Bildschirm): macht aus der jetzigen Auswahl eine eigene und
+     * schaltet den Modus darin um; eine Auswahl, die einer festen entspricht, wird wieder diese. true = jetzt an.
+     */
+    function chooseMode(k) {
+        const w = Modes.wanted(settings), cur = w.all ? Modes.MODES.slice() : w.none ? [] : w.modes.slice();
+        const i = cur.indexOf(k);
+        if (i >= 0) cur.splice(i, 1); else cur.push(k);
+        Modes.MODES.forEach((m) => { if (settings.get(Modes.KEYS[m]) !== (cur.indexOf(m) >= 0)) settings.set(Modes.KEYS[m], cur.indexOf(m) >= 0); });
+        const same = (list) => list.length === cur.length && list.every((m) => cur.indexOf(m) >= 0);
+        settings.set('mode', same(['sportInd']) ? 'sportInd' : same(['sport', 'sportInd', 'sportPlus']) ? 'sport' : cur.length ? 'custom' : 'off');
+        return cur.indexOf(k) >= 0;
+    }
+    /** jetzigen Fahrmodus als Sport Individual anlernen (oder wieder vergessen) */
+    function learn() {
+        const r = drive.learn();
+        log.info('Fahrmodus anlernen: ' + r.text);
+        if (r.changed) decide();
+        return r;
+    }
     settings.onChange((k) => {
-        if (['rpmMax', 'redline', 'background', 'smooth', 'fitScale', 'fitX', 'fitY'].indexOf(k) >= 0) kombi.reconfigure();
-        if (k === 'rpmMax' || k === 'redline') car.setRedline(Math.min(7600, opts().redline * 1000 + 200));
+        if (['rpmMax', 'redline', 'engine', 'background', 'smooth', 'emblem', 'fitScale', 'fitX', 'fitY'].indexOf(k) >= 0) kombi.reconfigure();
+        if (k === 'rpmMax' || k === 'redline' || k === 'engine') demoRedline();
         decide();
     });
     setInterval(() => { try { decide(); if (state.show) kombi.update(snapshot(), 'slow'); } catch (e) { log.warn('Takt: ' + (e && e.stack || e)); } }, 250);
     decide();
     log.info('M Kombi ' + VERSION + ' läuft');
-    return { car, kombi, state, opts, snapshot, test, decide };
+    return { car, kombi, state, opts, snapshot, test, decide, engine, engineInfo, scaleSub, drive, toggle, learn, chooseMode, wanted: () => Modes.wanted(settings) };
 }
 
-/* ---------------- Bildschirm im Head Unit: Vorschau mit Statuszeile ---------------- */
+/* ---------------- Bildschirm im Head Unit: Kopfzeile, Vorschau des Kombis, Karten (ui.js) ---------------- */
 mgu.run({
     background(bg) { return makeCore(bg); },
 
     async start(ctx) {
         const { ui, log, settings } = ctx;
         const core = ctx.background || makeCore(ctx);
-        let layers = null, layerKey = '';
+        let layers = null, layerKey = '', chips = [], toast = null;
         const staticLayers = () => {
-            const o = core.opts(), key = JSON.stringify([o.rpmMax, o.redline, o.fit]);
+            const o = core.opts(), key = JSON.stringify([o.rpmMax, o.redline, o.fit, o.emblem]);
             if (key !== layerKey) {
                 if (layers) { dropLayer(layers.base); dropLayer(layers.top); }
-                const mk = (part) => makeLayer(W, H, (r) => Art.draw(r, { k: KS, colour: true, rpmMax: o.rpmMax, redline: o.redline, fit: o.fit, part: part }));
-                layers = { base: mk('base'), top: mk('top') };
+                layers = Ui.layers(makeLayer, o);
                 layerKey = key;
             }
             return layers;
         };
-        const COL = { on: '#3fd17a', wait: '#f2b705', off: '#9aa0a6', error: '#ff5a5a' };
+        const say = (text) => { toast = { text, until: Date.now() + 4000 }; };
         async function render() {
             const st = core.snapshot(), o = core.opts();
-            const cv = ctx.canvas(W, H).clear('#000000');
-            View.drawFrame(cv, st, { k: KS, layers: staticLayers(), rpmMax: o.rpmMax, redline: o.redline, fit: o.fit });
-            // Statuszeile oben (im Kombi frei)
-            const ks = core.kombi.status(), why = core.state.show ? '' : core.state.why;
-            cv.text(ks.text, 24, 34, 24, COL[ks.kind] || '#fff', { font: 'bold' });
-            if (why) cv.text('Kombi an BMW: ' + why, 24, 64, 20, '#c8c8c8', { font: 'label' });
-            if (st.demo) cv.text('DEMO (nur hier, nie im Kombi)', W - 24, 34, 20, '#f2b705', { font: 'bold', align: 'right' });
+            const cv = ctx.canvas(Ui.W, Ui.H);
+            const r = Ui.draw(cv, {
+                st, o, layers: staticLayers(), show: core.state.show, why: core.state.why, ks: core.kombi.status(), demo: st.demo,
+                drive: core.drive, wanted: core.wanted(), scale: { sub: core.scaleSub() }, version: VERSION,
+                toast: toast && Date.now() < toast.until ? toast.text : null,
+            });
+            chips = r.chips;
             await ui.image('MAIN_GFX', cv);
         }
-        ui.onClick('BTN_TOGGLE', () => { settings.set('mode', settings.get('mode') === 'off' ? 'on' : 'off'); });
-        ui.onClick('BTN_TEST', () => { core.test(); });
+        // Chips der Fahrmodi antippen (wo das Kit den Bildschirm zeichnet und Berührungen bekommt)
+        if (ui.onTap) {
+            ui.onTap((x, y) => {
+                const k = Ui.hit(chips, x, y);
+                if (!k) return;
+                const on = core.chooseMode(k);
+                say(Modes.NAMES[k] + (on ? ': M-Anzeige an' : ': M-Anzeige aus'));
+            });
+        }
+        ui.onClick('BTN_TOGGLE', () => { core.toggle(); say(settings.get('mode') === 'off' ? 'M-Anzeige im Kombi aus' : 'M-Anzeige im Kombi an: ' + Modes.wantedText(core.wanted())); });
+        ui.onClick('BTN_TEST', () => { core.test(); say('Testbild: 10 s schwarz im Kombi'); });
+        ui.onClick('BTN_LEARN', () => { say(core.learn().text); });
+        if (ctx.settingsRow) {
+            ctx.settingsRow({
+                label: 'Fahrmodus anlernen (Sport Individual)',
+                value: () => (core.drive.raw === null ? 'Noch kein Fahrmodus vom Auto' : 'Jetzt: ' + core.drive.raw + (core.drive.learnedAs(core.drive.raw) === 'sportInd' ? ' (angelernt, drücken vergisst)' : ' – im Modus Sport Individual drücken')),
+                open: () => { say(core.learn().text); return null; },
+            });
+        }
         ctx.loop('MAIN', 15, render);
         render().then(() => log.info('M Kombi ' + VERSION + ': erstes Bild')).catch((e) => log.warn('erstes Bild: ' + e));
     },
 });
 
-module.exports = { sportOf, makeCore };
+module.exports = { sportOf, makeCore, scaleOf };

@@ -50,26 +50,48 @@ function band(S, side, aN, scale, flat) {
 /* ---------- Zeiger ----------
  * gemessen: am Fuß 8 px breit mit fast weißem Kern, rot-lachsfarben (245, 90, 85), zur Spitze 2 px. */
 const NEEDLE_IN = 8;
-/** Zeigerlänge: höchstens NEEDLE_LEN, aber vor der nächsten Skalenziffer auf dem Weg zum Zielpunkt zu Ende */
-function needleLen(side, p0, u) {
-    const lab = side === 'R' ? Gm.LABELS.rpm : Gm.LABELS.speed;
+/** Zeigerlänge: höchstens NEEDLE_LEN, aber vor der nächsten Skalenziffer auf dem Weg zum Zielpunkt zu Ende
+ * (Ziffern der eingestellten Skala: maxK = Drehzahlskala bis x1000) */
+function needleLen(side, p0, u, maxK) {
+    const lab = Gm.labels(side === 'R' ? 'rpm' : 'speed', maxK || 8);
     // die gemessenen 100 px der Drehzahl gelten unten in der Ecke; sonst so lang wie beim Tacho
     const xm = side === 'R' ? Gm.mx(p0[0]) : p0[0], a = Gm.polar(xm, p0[1])[0];
     let L = side === 'R' ? NEEDLE_LEN.L + (NEEDLE_LEN.R - NEEDLE_LEN.L) * Math.max(0, Math.min(1, (a - 200) / 15)) : NEEDLE_LEN.L;
-    Object.keys(lab.at).forEach((k) => {
-        const c = lab.at[k], dx = c[0] - p0[0], dy = c[1] - p0[1], t = dx * u[0] + dy * u[1], perp = Math.abs(dx * u[1] - dy * u[0]);
-        const half = (String(k).length * 10 + 4);                      // halbe Breite der Ziffer (etwa)
+    lab.forEach((l) => {
+        const c = l.c, dx = c[0] - p0[0], dy = c[1] - p0[1], t = dx * u[0] + dy * u[1], perp = Math.abs(dx * u[1] - dy * u[0]);
+        const half = (l.label.length * 10 + 4);                        // halbe Breite der Ziffer (etwa)
         if (t > 0 && perp < half + 5) L = Math.min(L, Math.max(28, t - half * 0.7 - 6));
     });
+    // und nie über den deckenden Rand hinaus in die durchsichtige Fläche (dort läge BMWs Zeiger darunter)
+    const hit = rayHit(p0, u, polys(side).face);
+    if (hit < Infinity) L = Math.min(L, Math.max(20, hit + Art.FACE_INSET - 4));
+    // ganz am Skalenende auch nicht über die Deckfläche hinaus (dahinter, zur Mitte hin, ist sie durchsichtig)
+    const out = rayHit(p0, u, polys(side).cover);
+    if (out < Infinity) L = Math.min(L, Math.max(12, out - 3));
     return L;
+}
+/** Zifferblattfläche und Deckfläche je Seite (einmal gerechnet: die Zeigerlänge wird je Meldung des Autos gebraucht) */
+const POLYS = {};
+function polys(side) { return POLYS[side] || (POLYS[side] = { face: Gm.facePoly(side), cover: Art.coverPolys(side)[0] }); }
+/** Abstand von p längs u bis zur ersten Kante des Vielecks (Infinity: keine) */
+function rayHit(p, u, poly) {
+    let best = Infinity;
+    for (let i = 0; i < poly.length; i++) {
+        const a = poly[i], b = poly[(i + 1) % poly.length], ex = b[0] - a[0], ey = b[1] - a[1];
+        const den = u[0] * ey - u[1] * ex;
+        if (Math.abs(den) < 1e-9) continue;
+        const wx = a[0] - p[0], wy = a[1] - p[1], t = (wx * ey - wy * ex) / den, s = (wx * u[1] - wy * u[0]) / den;
+        if (t > 0 && s >= 0 && s <= 1) best = Math.min(best, t);
+    }
+    return best;
 }                         // der Fuß liegt 8 px innerhalb der Innenlinie (auf Höhe der Bandkante)
 /** Zeiger zum Winkel aN: Fuß p0, Richtung u (zum Zielpunkt), Länge len (Bildschirm-px) */
-function needleGeom(side, aN) {
+function needleGeom(side, aN, maxK) {
     const p0 = Gm.at(aN, Gm.rc(aN, side) - Gm.RIM - NEEDLE_IN, side), u = Gm.toPivot(p0, side);
-    return { p0, u, len: needleLen(side, p0, u) };
+    return { p0, u, len: needleLen(side, p0, u, maxK) };
 }
-function needle(S, side, aN) {
-    const ng = needleGeom(side, aN), p0 = ng.p0, u = ng.u, n = [-u[1], u[0]];
+function needle(S, side, aN, maxK) {
+    const ng = needleGeom(side, aN, maxK), p0 = ng.p0, u = ng.u, n = [-u[1], u[0]];
     const tip = add(p0, u, ng.len);
     S.line(add(p0, u, -6), add(p0, u, 6), 30, [255, 25, 15, 38]);           // Glühfleck am Fuß
     S.line(add(p0, u, -3), add(p0, u, 4), 16, [255, 30, 20, 60]);
@@ -121,13 +143,13 @@ function edgePts(side) {
     return (EDGES[side] = out);
 }
 /** Zeigerspitze (auf dem Rand der Fläche) */
-function tipOf(side, aN) {
-    const p0 = Gm.at(aN, Gm.rc(aN, side) - Gm.RIM - NEEDLE_IN, side), u = Gm.toPivot(p0, side);
-    return add(p0, u, needleLen(side, p0, u));
+function tipOf(side, aN, maxK) {
+    const g = needleGeom(side, aN, maxK);
+    return add(g.p0, g.u, g.len);
 }
-function glow(S, side, aN, k) {
+function glow(S, side, aN, k, maxK) {
     if (!(k > 0.01)) return;
-    const D = Glow.DOT, tip = tipOf(side, aN);
+    const D = Glow.DOT, tip = tipOf(side, aN, maxK);
     cells(side).forEach((c) => {
         const g = k * Glow.intensity(c.d, Math.hypot(c.x - tip[0], c.y - tip[1]), c.a < aN);
         if (g < 0.03) return;
@@ -151,17 +173,17 @@ function drawDynamic(cv, st, opts) {
     if (o.stage !== 'front') {
         // das Glühen nur im Stand: ab etwa 2 km/h blendet es aus, ab 10 km/h ist es weg (beide Instrumente)
         const still = Glow.standstill(st.speed || 0);
-        glow(SL, 'L', aS, still); glow(SR, 'R', aR, still);
+        glow(SL, 'L', aS, still); glow(SR, 'R', aR, still, o.rpmMax);
         band(SL, 'L', aS, 'speed'); band(SR, 'R', aR, 'rpm');
     }
     if (o.stage === 'glow') return;
-    needle(SL, 'L', aS); needle(SR, 'R', aR);
+    needle(SL, 'L', aS); needle(SR, 'R', aR, o.rpmMax);
 }
 
 function drawFrame(cv, st, opts) {
     const o = Object.assign({ k: 1, ox: 0, oy: 0, rpmMax: 8, redline: 7 }, opts || {});
     cv.fillRect(o.ox, o.oy, Gm.W * o.k, Gm.H * o.k, '#000000');
-    const art = (part) => Art.draw(cv, { k: o.k, ox: o.ox, oy: o.oy, colour: true, rpmMax: o.rpmMax, redline: o.redline, fit: o.fit, part: part });
+    const art = (part) => Art.draw(cv, { k: o.k, ox: o.ox, oy: o.oy, colour: true, rpmMax: o.rpmMax, redline: o.redline, fit: o.fit, emblem: o.emblem, part: part });
     if (o.layers && cv.blit) cv.blit(o.layers.base, o.ox, o.oy); else art('base');
     drawDynamic(cv, st, Object.assign({}, o, { stage: 'glow' }));
     if (o.layers && cv.blit) cv.blit(o.layers.top, o.ox, o.oy); else art('top');
@@ -170,7 +192,7 @@ function drawFrame(cv, st, opts) {
         const S = Art.scaled(cv, o.k, o.ox, o.oy);
         o.zones.forEach((z) => {
             S.rect(z.x, z.y, z.w, z.h, [40, 120, 255, 40]);
-            S.text('frei', z.x + z.w / 2, 40, 22, '#6fa8ff', { font: 'label', align: 'center' });
+            S.text('frei', z.x + z.w / 2, z.y + 40, 22, '#6fa8ff', { font: 'label', align: 'center' });
         });
     }
 }

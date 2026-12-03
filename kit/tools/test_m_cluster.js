@@ -62,10 +62,13 @@ fs.writeFileSync(path.join(TMP, 'mgu_stub.js'), "module.exports = { run() {} };\
 const Gm = require(path.join(APP, 'geometry'));
 const MF = require(path.join(APP, 'mfont'));
 const Art = require(path.join(APP, 'art'));
+const View = require(path.join(APP, 'view'));
 const Sh = require(path.join(APP, 'shader'));
 const Cl = require(path.join(APP, 'cluster'));
+const F = require(path.join(APP, 'fields'));
 const Main = require(path.join(APP, 'main'));
 const ClientMod = require(FAKE);
+const { Canvas } = require(path.join(ROOT, 'kit', 'runtime', 'canvas'));
 
 let failed = 0, open = 0;
 // (Prüfungen, die vorübergehend nicht gelten können, laufen über pending() und werden als offen ausgegeben.)
@@ -129,6 +132,45 @@ check('Kontur und Ebenen nie in den freien Zonen, auch mit Feinjustage', () => {
     // die Parkbremse rechts (im Foto x 1842..1903) liegt in der freien Zone
     assert(inRect([1842, 213], zones[1], 0) && inRect([1903, 266], zones[1], 0), 'Kontrollleuchte nicht in der Zone');
 });
+
+check('Emblem: emblem.png lesbar, oben mittig, nie in den freien Zonen', () => {
+    const Emblem = require(path.join(APP, 'emblem'));
+    const Png = require(path.join(APP, 'png'));
+    const e = Emblem.load();
+    assert(e, 'emblem.png nicht lesbar (8 Bit RGBA/RGB, ohne Interlace)');
+    // klein genug für die Mitte (240 px breit) und oben
+    assert(e.w >= 16 && e.w <= 232 && e.h >= 8 && e.h <= 120, 'Größe ' + e.w + ' x ' + e.h);
+    assert.strictEqual(e.pixels.length, e.w * e.h * 4);
+    let lit = 0, clear = 0;
+    for (let i = 3; i < e.pixels.length; i += 4) { if (e.pixels[i] > 128) lit++; else if (e.pixels[i] === 0) clear++; }
+    assert(lit > 200, 'Emblem fast leer: ' + lit);
+    assert(clear > 0, 'Emblem ohne durchsichtigen Hintergrund');
+    assert.throws(() => Png.decode(Buffer.from('kein png')));
+    // der Erzeuger der Vorlage (kursives N) läuft weiter
+    const g = require(path.join(ROOT, 'kit', 'tools', 'm_cluster_emblem')).render(1);
+    assert.strictEqual(g.pixels.length, g.w * g.h * 4);
+    const fits = [{}];
+    [110, 116, 122].forEach((scale) => [-12, 0, 12].forEach((x) => [-12, 0, 12].forEach((y) => fits.push({ fit: { scale, x, y } }))));
+    fits.forEach((o) => {
+        const b = Emblem.box(o), zs = Emblem.zones(Object.assign({ emblem: true }, o));
+        assert(b.x >= 0 && b.y >= 0 && b.x + b.w <= Gm.W && b.y + b.h <= Gm.H, 'Emblem außerhalb: ' + JSON.stringify(b));
+        // sichtbarer Teil waagrecht mittig, senkrecht auf der Höhe der Drehzahlziffer 8
+        let ix0 = e.w, ix1 = -1, iy0 = e.h, iy1 = -1;
+        for (let y = 0; y < e.h; y++) for (let x = 0; x < e.w; x++) if (e.pixels[(y * e.w + x) * 4 + 3] > 40) { ix0 = Math.min(ix0, x); ix1 = Math.max(ix1, x); iy0 = Math.min(iy0, y); iy1 = Math.max(iy1, y); }
+        assert(Math.abs(b.x + (ix0 + ix1 + 1) / 2 - Gm.W / 2) <= 0.5, 'Emblem nicht mittig');
+        const eight = Gm.fwd(Gm.LABELS.rpm.at[8], 'R', o);
+        assert(Math.abs(b.y + (iy0 + iy1 + 1) / 2 - eight[1]) <= 1, JSON.stringify(o) + ': Emblem nicht auf Höhe der 8');
+        zs.forEach((z) => assert(!overlap(z, b), JSON.stringify(o) + ': Emblem in Zone ' + z.name));
+        // die Mitte bleibt bis auf das oberste Band frei, links und rechts unverändert
+        const mid = zs.filter((z) => z.name === 'Mitte')[0];
+        assert(mid.y === b.y + b.h + 4 && mid.y <= 250 && mid.y + mid.h === Gm.H && mid.x === 840 && mid.w === 240, 'Mitte: ' + JSON.stringify(mid));
+        assert.deepStrictEqual(zs.filter((z) => z.name !== 'Mitte'), Gm.freeZones().filter((z) => z.name !== 'Mitte'));
+        // Emblem nicht über der Kontur der Instrumente
+        ['L', 'R'].forEach((sd) => assert(!overlap(Gm.screenRect(sd, o).scr, b), 'Emblem über ' + sd));
+    });
+    // ohne Emblem: die ganze Mitte frei
+    assert.deepStrictEqual(Emblem.zones({ emblem: false }), Gm.freeZones());
+});
 check('Konturabstand stetig (kein Sprung über 3 px je 0,5°), Unterkante wie gemessen', () => {
     ['L', 'R'].forEach((sd) => {
         let last = Gm.rc(Gm.A0, sd);
@@ -166,14 +208,58 @@ check('Masken: Größe der Zeichenflächen, Zeichnung vorhanden', () => {
         assert.strictEqual(m.w, R.w); assert.strictEqual(m.h, R.h); assert.strictEqual(m.pixels.length, R.w * R.h);
         let lit = 0; for (let i = 0; i < m.pixels.length; i++) if (m.pixels[i] > 128) lit++;
         assert(lit > 8000, s + ': zu wenig gezeichnet (' + lit + ')');
-        // im Fenster (BMWs Digitaltempo / Gang) durchsichtig (0), daneben in der Fläche deckend (>= 1)
-        const at = (p) => { const q = Gm.fwd(p, s, {}); return m.pixels[Math.round(q[1]) - R.y] === undefined ? -1 : m.pixels[(Math.round(q[1]) - R.y) * R.w + Math.round(q[0]) - R.x]; };
-        const h = Gm.HOLES[s];
-        for (let x = h.x + 4; x < h.x + h.w - 4; x += 20) for (let y = h.y + 4; y < h.y + h.h - 4; y += 10) assert.strictEqual(at([x, y]), 0, s + ': Fenster nicht durchsichtig bei ' + x + ',' + y);
-        assert(at([s === 'R' ? 1300 : 700, 300]) >= 1, s + ': Fläche über dem Fenster nicht deckend');
-        assert(at([s === 'R' ? 1300 : 700, 480]) >= 1, s + ': Fläche unter dem Fenster nicht deckend');
+        // Zifferblattfläche innen durchsichtig (0); ihr Rand, Ziffern, Zeigerspitzen und der Ring außen deckend (>= 1)
+        const at = (p) => { const q = Gm.fwd(p, s, {}), x = Math.round(q[0]) - R.x, y = Math.round(q[1]) - R.y; return x < 0 || y < 0 || x >= R.w || y >= R.h ? -1 : m.pixels[y * R.w + x]; };
+        const face = Gm.facePoly(s);
+        const inside = (p) => { let c = false; for (let i = 0, j = face.length - 1; i < face.length; j = i++) { const a = face[i], b = face[j]; if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+        const edge = (p) => Math.min.apply(null, face.map((a, i) => { const b = face[(i + 1) % face.length], vx = b[0] - a[0], vy = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / (vx * vx + vy * vy || 1))); return Math.hypot(p[0] - a[0] - t * vx, p[1] - a[1] - t * vy); }));
+        let open = 0;
+        for (let x = 400; x < 930; x += 12) for (let y = 180; y < 565; y += 12) {
+            const p = Gm.S([x, y], s);
+            if (!inside(p) || edge(p) < Art.FACE_INSET + 3 || Math.abs(Gm.mx(p[0]) - 928) < 1 || (s === 'L' ? p[0] : Gm.mx(p[0])) > 925) continue;
+            assert.strictEqual(at(p), 0, s + ': Fläche nicht durchsichtig bei ' + p); open++;
+        }
+        assert(open > 600, s + ': zu wenig durchsichtig geprüft (' + open + ')');
+        // hinter dem Skalenende oben und an der Stufe unten zur Mitte hin: durchsichtig (bei BMW nur Schwarz)
+        [[880, 140], [900, 175], [915, 585]].forEach((p) => assert.strictEqual(at(Gm.S(p, s)), 0, s + ': zur Mitte hin deckend bei ' + p));
+        const lab = s === 'R' ? Gm.LABELS.rpm : Gm.LABELS.speed;
+        Object.keys(lab.at).forEach((k) => assert(at(lab.at[k]) >= 1, s + ': Ziffer ' + k + ' nicht deckend'));
+        // Zeigerspitzen über die ganze Skala im deckenden Teil
+        for (let f = 0; f <= 1.0001; f += 0.02) {
+            const g = View.needleGeom(s, Gm.angleOf(f, s === 'R' ? 'rpm' : 'speed')), tip = [g.p0[0] + g.u[0] * g.len, g.p0[1] + g.u[1] * g.len];
+            assert(at(tip) >= 1, s + ': Zeigerspitze bei ' + f.toFixed(2) + ' über durchsichtiger Fläche');
+        }
     });
     assert(Date.now() - t0 < 8000, 'Masken zu langsam: ' + (Date.now() - t0) + ' ms');
+});
+check('Drehzahlskalen 5, 6, 7, 8: Ziffern, Zeigerspitzen und roter Bereich passen', () => {
+    const R = Gm.screenRect('R', {}).scr;
+    [5, 6, 7, 8].forEach((k) => {
+        const o = { rpmMax: k, redline: k - 1 }, m = Art.mask('R', o);
+        const at = (p) => { const q = Gm.fwd(p, 'R', {}), x = Math.round(q[0]) - R.x, y = Math.round(q[1]) - R.y; return x < 0 || y < 0 || x >= R.w || y >= R.h ? -1 : m.pixels[y * R.w + x]; };
+        const lab = Gm.labels('rpm', k);
+        assert.deepStrictEqual(lab.map((l) => l.label), Array.from({ length: k + 1 }, (_, i) => String(i)), k + ': Ziffern');
+        lab.forEach((l) => {
+            let ink = 0;
+            for (let dx = -8; dx <= 8; dx += 2) for (let dy = -12; dy <= 12; dy += 2) if (at([l.c[0] + dx, l.c[1] + dy]) >= 128) ink++;
+            assert(ink > 12, k + ': Ziffer ' + l.label + ' nicht gezeichnet (' + ink + ')');
+        });
+        // Ziffern überlappen sich nicht (Mittenabstand größer als Ziffernhöhe)
+        for (let i = 1; i < lab.length; i++) assert(Math.hypot(lab[i].c[0] - lab[i - 1].c[0], lab[i].c[1] - lab[i - 1].c[1]) > Gm.LABELS.rpm.h + 4, k + ': Ziffern ' + (i - 1) + '/' + i + ' zu eng');
+        // die oberste Ziffer immer am Skalenende (dort hängt auch das Emblem)
+        assert.deepStrictEqual(lab[k].c, Gm.LABELS.rpm.at[8]);
+        for (let f = 0; f <= 1.0001; f += 0.02) {
+            const g = View.needleGeom('R', Gm.angleOf(f, 'rpm'), k), tip = [g.p0[0] + g.u[0] * g.len, g.p0[1] + g.u[1] * g.len];
+            assert(at(tip) >= 1, k + ': Zeigerspitze bei ' + f.toFixed(2) + ' über durchsichtiger Fläche');
+        }
+        // roter Bereich: ganz im Bild der Ebene und nicht in einer freien Zone
+        const z = F.rpmZone(o), b = z.box;
+        Gm.freeZones().forEach((q) => assert(!overlap(q, b), k + ': roter Bereich in Zone ' + q.name));
+        let red = 0;
+        for (let i = 0; i < z.pixels.length; i += 4) if (z.pixels[i + 3] > 200) red++;
+        assert(red > 150, k + ': roter Bereich fast leer (' + red + ')');
+        Art.rpmZonePts(o).forEach((p) => { const q = Gm.fwd(p, 'R', {}); assert(q[0] > b.x && q[0] < b.x + b.w && q[1] > b.y && q[1] < b.y + b.h, k + ': roter Bereich angeschnitten'); });
+    });
 });
 (SHADER_READY ? check : pending)('Shader: GLSL ES 1.00, Uniforms, keine JS-Reste, Klammern stimmen', () => {
     ['L', 'R'].forEach((s) => {
@@ -196,10 +282,10 @@ check('Masken: Größe der Zeichenflächen, Zeichnung vorhanden', () => {
 function kombiWith(o, clockRef) {
     const logs = [];
     const log = { info: (m) => logs.push('I ' + m), warn: (m) => logs.push('W ' + m), error: (m) => logs.push('E ' + m), debug() {} };
-    const k = new Cl.Kombi({ log, app: 'm_cluster_test', opts: () => Object.assign({ rpmMax: 8, redline: 7, bg: false, smooth: 'anim', fit: { scale: 116, x: 0, y: 0 } }, o || {}), clock: () => clockRef.t });
+    const k = new Cl.Kombi({ log, app: 'm_cluster_test', opts: () => Object.assign({ rpmMax: 8, redline: 7, bg: false, smooth: 'anim', emblem: true, fit: { scale: 116, x: 0, y: 0 } }, o || {}), clock: () => clockRef.t });
     return { k, logs };
 }
-const zonesNow = () => Gm.freeZones();
+const zonesNow = () => require(path.join(APP, 'emblem')).zones({ emblem: true, fit: { scale: 116, x: 0, y: 0 } });
 const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, texts: true };
 (SHADER_READY ? check : pending)('Kombi: legt Texturen, Shader und Cut-outs an (einmal), nur die Bögen (keine Texte)', () => {
     const clk = { t: 1e6 }, { k } = kombiWith({}, clk);
@@ -211,8 +297,10 @@ const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, 
     const assets = by('asset');
     assert.strictEqual(assets.length, 6, 'Texturen: ' + assets.length);
     assets.forEach((a) => { assert.strictEqual(a.o.format, 'r8'); assert.strictEqual(a.o.target, 'panel'); });
-    assert.strictEqual(by('pixels').length, 7, 'Pixel: ' + by('pixels').length);
-    assert.strictEqual(by('image').length, 1, 'Bildebenen');
+    assert.strictEqual(by('pixels').length, 8, 'Pixel: ' + by('pixels').length);
+    assert.strictEqual(by('image').length, 2, 'Bildebenen (Drehzahlbereich, Emblem)');
+    const em = by('image')[1].o, ee = require(path.join(APP, 'emblem')).load();
+    assert.deepStrictEqual([em.w, em.h, em.iw, em.ih], [ee.w, ee.h, ee.w, ee.h], 'Emblem 1:1');
     by('image').forEach((im) => zonesNow().forEach((z) => assert(!overlap(im.o, z), 'Bildebene in Zone ' + z.name)));
     const fx = by('effect');
     assert(fx.length === 2, 'Effektebenen: ' + fx.length);
@@ -283,6 +371,12 @@ const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, 
     // verborgen neu angelegt bleibt verborgen
     k.show(false); cr.msgs.length = 0; o.fit = { scale: 117, x: 0, y: 0 }; k.reconfigure();
     cr.msgs.filter((m) => m.op === 'effect' || m.op === 'image').forEach((m) => assert.strictEqual(m.o.visible, false, 'verborgen, aber sichtbar angelegt'));
+    // Emblem aus: neu angelegt, nur noch die Bildebene des Drehzahlbereichs
+    cr.msgs.length = 0; o.emblem = false; k.reconfigure();
+    assert.strictEqual(cr.msgs.filter((m) => m.op === 'image').length, 1, 'Emblem trotz "Aus"');
+    // und die Mitte ist wieder über die ganze Höhe frei
+    const mc = cr.msgs.filter((m) => m.op === 'cutout' && m.id === 3 && m.r)[0];
+    assert(mc && mc.r.y === 0 && mc.r.h === Gm.H, 'Mitte ohne Emblem nicht ganz frei: ' + JSON.stringify(mc && mc.r));
 });
 (SHADER_READY ? check : pending)('Kombi: verborgen gibt alles frei, Fehler werden Status statt Absturz', () => {
     const clk = { t: 3e6 }, { k } = kombiWith({}, clk);
@@ -312,12 +406,13 @@ check('Kern: nur echte Daten, Check-Control, Modus, eingefrorene Drehzahl, Auto 
     let now = 5e12;
     Date.now = () => now;
     const handlers = {};
-    const settingsVals = { mode: 'on', rpmMax: 8, redline: 7, ccHold: 30, background: 'clear', fitScale: 116, fitX: 0, fitY: 0, smooth: 'anim', demo: 'off' };
+    const settingsVals = { mode: 'on', engine: 'petrol', rpmMax: 8, redline: 7, ccHold: 30, background: 'clear', fitScale: 116, fitX: 0, fitY: 0, smooth: 'anim', emblem: 'on', demo: 'off' };
     const listeners = [];
     const host = {
         log: { info() {}, warn() {}, error() {}, debug() {} },
         settings: { get: (k) => settingsVals[k], set: (k, v) => { settingsVals[k] = v; listeners.forEach((f) => f(k, v)); }, onChange: (f) => listeners.push(f) },
         spec: { config: {} },
+        dataDir: path.join(TMP, 'nicht-da'),
         signals: { watch: (iface, inst, h) => { handlers[iface] = Object.assign(handlers[iface] || {}, h); return Promise.resolve({ available: true }); } },
     };
     try {
@@ -346,12 +441,34 @@ check('Kern: nur echte Daten, Check-Control, Modus, eingefrorene Drehzahl, Auto 
         now += 3000;
         assert.strictEqual(shown(), false, 'eingefrorene Drehzahl gezeigt');
         rpm(900); assert.strictEqual(shown(), true);
-        // Modus aus / nur Sport
+        // Fahrmodi: aus, alle Sport-Modi, nur Sport Individual (Standard), eigene Auswahl, Anlernen, an/aus
+        const FES = handlers['de.bmw.infotainment.drivingexcitement.FES'].statusFESVehicleDynamicSwitchHMI;
         host.settings.set('mode', 'off'); assert.strictEqual(shown(), false);
         host.settings.set('mode', 'sport'); assert.strictEqual(shown(), false);
-        handlers['de.bmw.infotainment.drivingexcitement.FES'].statusFESVehicleDynamicSwitchHMI({ actualValueModeDrivingExperience: 'SPORT' });
+        assert(/noch nicht gemeldet/.test(core.state.why), core.state.why);
+        FES({ actualValueModeDrivingExperience: 'SPORT' });
         assert.strictEqual(shown(), true, 'im Sport-Modus nicht gezeigt');
-        host.settings.set('mode', 'on');
+        host.settings.set('mode', 'sportInd'); assert.strictEqual(shown(), false, 'Sport statt Sport Individual gezeigt');
+        assert(/nur in Sport Individual \(jetzt Sport\)/.test(core.state.why), core.state.why);
+        FES({ actualValueModeDrivingExperience: 'SPORT_INDIVIDUAL' });
+        assert.strictEqual(shown(), true, 'in Sport Individual nicht gezeigt');
+        FES({ actualValueModeDrivingExperience: 'COMFORT' }); assert.strictEqual(shown(), false);
+        // als Zahl: erst unbekannt welcher Sport-Modus, nach dem Anlernen Sport Individual; nochmal vergisst
+        FES({ actualValueModeDrivingExperience: 2 }); assert.strictEqual(shown(), false);
+        assert(/Wert 2 als Sport Individual/.test(core.learn().text)); assert.strictEqual(shown(), true, 'angelernt, nicht gezeigt');
+        FES({ actualValueModeDrivingExperience: 6 }); assert.strictEqual(shown(), false);
+        FES({ actualValueModeDrivingExperience: 2 }); assert.strictEqual(shown(), true);
+        assert(/vergessen/.test(core.learn().text)); assert.strictEqual(shown(), false);
+        // eigene Auswahl über die Chips: Comfort dazu -> eigene Auswahl; wieder weg -> zurück zu "nur Sport Individual"
+        FES({ actualValueModeDrivingExperience: 'COMFORT' });
+        assert.strictEqual(core.chooseMode('comfort'), true); assert.strictEqual(host.settings.get('mode'), 'custom');
+        assert.strictEqual(shown(), true, 'Comfort gewählt, nicht gezeigt');
+        assert.strictEqual(core.chooseMode('comfort'), false); assert.strictEqual(host.settings.get('mode'), 'sportInd');
+        core.chooseMode('sportInd'); assert.strictEqual(host.settings.get('mode'), 'off', 'nichts gewählt ist aus');
+        ['sport', 'sportInd', 'sportPlus'].forEach((k) => core.chooseMode(k)); assert.strictEqual(host.settings.get('mode'), 'sport');
+        // Kombi an/aus merkt sich die Auswahl
+        core.toggle(); assert.strictEqual(host.settings.get('mode'), 'off'); core.toggle(); assert.strictEqual(host.settings.get('mode'), 'sport');
+        host.settings.set('mode', 'on'); assert.strictEqual(shown(), true, 'Immer: in Comfort nicht gezeigt');
         // Auto aus
         handlers['de.bmw.infrastructure.VehicleCondition'].VehicleCondition({ statusConditionVehicle: 'PARKEN_BN_IO' });
         assert.strictEqual(shown(), false, 'Auto aus, trotzdem gezeigt');
@@ -369,8 +486,115 @@ check('Kern: nur echte Daten, Check-Control, Modus, eingefrorene Drehzahl, Auto 
         assert.deepStrictEqual(core.opts().fit, { scale: 116, x: 0, y: 0 });
     } finally { Date.now = realNow; }
 });
+check('Drehzahlskala je Auto: Motor erkannt, gemerkt, Einstellungen gehen vor', () => {
+    const vals = { mode: 'on', engine: 'auto', rpmMax: 0, redline: 0, ccHold: 30, background: 'clear', fitScale: 116, fitX: 0, fitY: 0, smooth: 'anim', emblem: 'on', demo: 'off' };
+    const mk = () => {
+        const handlers = {}, listeners = [];
+        const host = {
+            log: { info() {}, warn() {}, error() {}, debug() {} },
+            settings: { get: (k) => vals[k], set: (k, v) => { vals[k] = v; listeners.forEach((f) => f(k, v)); }, onChange: (f) => listeners.push(f) },
+            spec: { config: {} }, dataDir: TMP,
+            signals: { watch: (iface, inst, h) => { handlers[iface] = Object.assign(handlers[iface] || {}, h); return Promise.resolve({ available: true }); } },
+        };
+        return { core: Main.makeCore(host), handlers, host };
+    };
+    try { fs.unlinkSync(path.join(TMP, 'engine.json')); } catch (e) { /* noch keine */ }
+    const a = mk(), sc = () => [a.core.opts().rpmMax, a.core.opts().redline];
+    // noch nichts erkannt: wie ein Benziner
+    assert.deepStrictEqual(sc(), [8, 7]);
+    assert(/nicht erkannt/.test(a.core.engineInfo()));
+    let rebuilt = 0;
+    a.core.kombi.reconfigure = () => { rebuilt++; };
+    const V2 = a.handlers['de.bmw.infotainment.vehicle.Vehicle2'];
+    assert(V2 && V2.statusVehiclePartType && V2.statusCarSpeed2, 'Motorart nicht über dieselbe Vehicle2-Anmeldung abonniert');
+    V2.statusVehiclePartType({ typeEngine: 'DIESEL_DIREKTEINSPRITZUNG' });
+    assert.deepStrictEqual(sc(), [6, 5], 'Diesel: Skala bis 6, rot ab 5');
+    assert(rebuilt >= 1, 'Kombi nach dem Erkennen nicht neu eingestellt');
+    assert(/Diesel erkannt/.test(a.core.engineInfo()), a.core.engineInfo());
+    // "kein Wert" ändert nichts; beim nächsten Start sofort Diesel (gemerkt)
+    V2.statusVehiclePartType({ typeEngine: 0 });
+    assert.deepStrictEqual(sc(), [6, 5]);
+    const b = mk();
+    assert.deepStrictEqual([b.core.opts().rpmMax, b.core.opts().redline], [6, 5], 'Motorart nicht gemerkt');
+    // Benziner als Zahl
+    b.handlers['de.bmw.infotainment.vehicle.Vehicle2'].statusVehiclePartType({ typeEngine: 4 });
+    assert.deepStrictEqual([b.core.opts().rpmMax, b.core.opts().redline], [8, 7]);
+    // Einstellungen gehen vor: Motor, Skala, Rot
+    a.host.settings.set('engine', 'diesel'); assert.deepStrictEqual(sc(), [6, 5]);
+    a.host.settings.set('rpmMax', 5); assert.deepStrictEqual(sc(), [5, 4.75], 'Rot muss unter dem Skalenende bleiben');
+    a.host.settings.set('redline', 4); assert.deepStrictEqual(sc(), [5, 4]);
+    a.host.settings.set('rpmMax', 0); a.host.settings.set('redline', 0); a.host.settings.set('engine', 'petrol');
+    assert.deepStrictEqual(sc(), [8, 7]);
+    a.host.settings.set('redline', 5.5); assert.deepStrictEqual(sc(), [7, 5.5], 'Auto-Skala folgt dem Rot');
+    a.host.settings.set('redline', 7.5); assert.deepStrictEqual(sc(), [8, 7.5], 'Skala höchstens bis 8');
+    assert(/Einstellung/.test(a.core.engineInfo()));
+});
 check('Hilfen: Sport-Modus', () => {
     assert.strictEqual(Main.sportOf('SPORT_PLUS'), true); assert.strictEqual(Main.sportOf(5), false); assert.strictEqual(Main.sportOf(''), null);
+});
+check('Fahrmodi: Namen und Zahlen erkannt, Auswahl, Anlernen gemerkt', () => {
+    const M = require(path.join(APP, 'modes'));
+    const cases = { SPORT_INDIVIDUAL: 'sportInd', 'Sport Individual': 'sportInd', SPORT_PLUS: 'sportPlus', 'SPORT+': 'sportPlus', SPORT: 'sport', ECO_PRO: 'eco',
+        COMFORT: 'comfort', ADAPTIV: 'comfort', 2: 'sport', 15: 'sport', 8: 'eco', 5: 'comfort', 19: 'comfort', 0: null, 99: null, '': null, WAS: null };
+    Object.keys(cases).forEach((k) => assert.strictEqual(M.modeOf(k), cases[k], 'modeOf(' + k + ')'));
+    assert.strictEqual(M.modeOf(2, { 2: 'sportInd' }), 'sportInd');
+    const S = (o) => ({ get: (k) => o[k] });
+    assert.deepStrictEqual(M.wanted(S({})), { modes: ['sportInd'] }, 'Standard: nur Sport Individual');
+    assert.deepStrictEqual(M.wanted(S({ mode: 'sport' })), { modes: ['sport', 'sportInd', 'sportPlus'] });
+    assert.deepStrictEqual(M.wanted(S({ mode: 'custom', modeEco: true, modeSport: true })), { modes: ['eco', 'sport'] });
+    assert.strictEqual(M.wantedText(M.wanted(S({ mode: 'custom', modeEco: true, modeSport: true }))), 'in Eco Pro und Sport');
+    assert(M.wanted(S({ mode: 'on' })).all && M.wanted(S({ mode: 'off' })).none);
+    // anlernen: in data/drivemodes.json gemerkt, beim nächsten Start da
+    try { fs.unlinkSync(path.join(TMP, 'drivemodes.json')); } catch (e) { /* noch keine */ }
+    const a = new M.DriveMode({ dataDir: TMP });
+    assert.strictEqual(a.learn().ok, false, 'ohne Wert angelernt');
+    a.set(3); assert.strictEqual(a.mode, 'sport');
+    assert(a.learn().changed); assert.strictEqual(a.mode, 'sportInd');
+    const b = new M.DriveMode({ dataDir: TMP }); b.set('3'); assert.strictEqual(b.mode, 'sportInd', 'Anlernen nicht gemerkt');
+    const c = new M.DriveMode({}); c.set('SPORT_INDIVIDUAL'); assert(/schon am Namen/.test(c.learn().text));
+});
+check('Bildschirm: Kopfzeile, Vorschau, Karten, Chips antippbar (Canvas und Recorder)', () => {
+    const Ui = require(path.join(APP, 'ui')), M = require(path.join(APP, 'modes'));
+    const rec = require(path.join(ROOT, 'kit', 'runtime', 'record'));
+    const dm = new M.DriveMode({}); dm.set('SPORT');
+    const o = { rpmMax: 6, redline: 5, fit: { scale: 116, x: 0, y: 0 }, emblem: true };
+    const model = (extra) => Object.assign({ st: { speed: 74, rpm: 2100 }, o, show: false, why: 'nur in Sport Individual (jetzt Sport)', ks: { kind: 'off', text: 'Kombi: BMW-Anzeige' },
+        drive: dm, wanted: { modes: ['sportInd'] }, scale: { sub: 'rot ab 5000 · Diesel erkannt' }, version: '1.2.0', toast: 'Hallo' }, extra || {});
+    const cv = new Canvas(Ui.W, Ui.H);
+    const r = Ui.draw(cv, model());
+    assert.strictEqual(r.chips.length, 5);
+    r.chips.forEach((c) => assert.strictEqual(Ui.hit(r.chips, c.x + c.w / 2, c.y + c.h / 2), c.mode));
+    assert.strictEqual(Ui.hit(r.chips, 10, 10), null);
+    // Chips und Karten auf dem Bildschirm, Vorschau zwischen Kopfzeile und Karten
+    r.chips.forEach((c) => assert(c.x >= 0 && c.x + c.w <= Ui.W && c.y + c.h <= Ui.H, 'Chip außerhalb'));
+    assert(Ui.OX >= 0 && Ui.OX + Gm.W * Ui.K <= Ui.W);
+    // etwas gezeichnet: Kopfzeile hell (Name), Karten, Vorschau
+    const lit = (x0, y0, x1, y1) => { let n = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (cv.d[(y * Ui.W + x) * 4] > 120) n++; return n; };
+    assert(lit(80, 15, 200, 45) > 50, 'Name in der Kopfzeile fehlt');
+    assert(lit(40, 500, 1560, 590) > 500, 'Karten fehlen');
+    assert(lit(150, 70, 1450, 490) > 2000, 'Vorschau fehlt');
+    // derselbe Bildschirm über den Recorder (GPU-Weg) mit statischen Ebenen, alle Zustände
+    [{ show: true, ks: { kind: 'on', text: 'Kombi: M-Anzeige aktiv' } }, { ks: { kind: 'error', text: 'Fehler' } }, { wanted: { none: true }, drive: new M.DriveMode({}), toast: null },
+        { wanted: { all: true }, demo: true }].forEach((x) => {
+        const R = new rec.Recorder(Ui.W, Ui.H);
+        const rr = Ui.draw(R, model(Object.assign({ layers: Ui.layers(rec.makeLayer, o) }, x)));
+        assert.strictEqual(rr.chips.length, 5);
+        assert(R.words().length > 1000);
+    });
+});
+check('App-Symbol: 140 x 140, durchsichtiger Grund, Bogen, rote Nadel, M-Streifen', () => {
+    const Png = require(path.join(APP, 'png'));
+    const e = Png.decode(fs.readFileSync(path.join(APP, 'icon.png')));
+    assert.deepStrictEqual([e.w, e.h], [140, 140]);
+    const px = (x, y) => Array.prototype.slice.call(e.pixels, (y * e.w + x) * 4, (y * e.w + x) * 4 + 4);
+    [[0, 0], [139, 0], [0, 139], [139, 139], [70, 135]].forEach((p) => assert.strictEqual(px(p[0], p[1])[3], 0, 'Ecke nicht durchsichtig'));
+    let white = 0, red = 0, blue = 0;
+    for (let i = 0; i < e.w * e.h; i++) {
+        const r = e.pixels[i * 4], g = e.pixels[i * 4 + 1], b = e.pixels[i * 4 + 2], a = e.pixels[i * 4 + 3];
+        if (a < 200) continue;
+        if (r > 230 && g > 230 && b > 230) white++; else if (r > 190 && g < 80 && b < 80) red++; else if (b > 180 && r < 120) blue++;
+    }
+    assert(white > 800 && red > 300 && blue > 60, 'Symbol: weiß ' + white + ', rot ' + red + ', blau ' + blue);
 });
 check('app.json: Version, Einstellungen, Signale, Hinweis auf das Tool', () => {
     const j = JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8'));
@@ -378,7 +602,16 @@ check('app.json: Version, Einstellungen, Signale, Hinweis auf das Tool', () => {
     assert(/Cluster-Renderer/.test(j.description), 'Beschreibung nennt das nötige Tool nicht');
     assert.deepStrictEqual(j.mguHmi, ['ID7']);
     const keys = j.settings.map((s) => s.key);
-    ['mode', 'rpmMax', 'redline', 'ccHold', 'background', 'fitScale', 'fitX', 'fitY', 'smooth', 'demo'].forEach((k) => assert(keys.indexOf(k) >= 0, 'Einstellung ' + k));
+    ['mode', 'modeComfort', 'modeEco', 'modeSport', 'modeSportInd', 'modeSportPlus', 'engine', 'rpmMax', 'redline', 'ccHold', 'background', 'emblem', 'fitScale', 'fitX', 'fitY', 'smooth', 'demo'].forEach((k) => assert(keys.indexOf(k) >= 0, 'Einstellung ' + k));
+    // Standard: nur in Sport Individual, einmal auch für Autos mit der alten Einstellung ("reset")
+    const mode = j.settings.filter((x) => x.key === 'mode')[0];
+    assert.strictEqual(mode.default, 'sportInd'); assert(mode.reset >= 1, 'neuer Standard erreicht gespeicherte Einstellungen nicht');
+    const opts = mode.options.map((o) => o[0]);
+    ['sportInd', 'sport', 'custom', 'on', 'off'].forEach((k) => assert(opts.indexOf(k) >= 0, 'Modus ' + k));
+    j.settings.filter((x) => /^mode[A-Z]/.test(x.key) && x.key !== 'modeLast').forEach((x) => { assert.strictEqual(x.type, 'bool'); assert.deepStrictEqual(x.when, { mode: 'custom' }); });
+    assert(j.settings.filter((x) => x.key === 'modeLast')[0].hidden, 'modeLast nicht verborgen');
+    const btns = j.screens[0].buttons.map((b) => b[0]);
+    ['BTN_TOGGLE', 'BTN_TEST', 'BTN_LEARN', 'BTN_SETTINGS'].forEach((k) => assert(btns.indexOf(k) >= 0, 'Knopf ' + k));
     ['tank', 'street', 'zoneLeft', 'zoneRight'].forEach((k) => assert(keys.indexOf(k) < 0, 'alte Einstellung ' + k));
     assert.strictEqual(j.settings.filter((x) => x.key === 'fitScale')[0].default, Math.round(Gm.FIT.s * 100), 'fitScale passt nicht zur Vermessung');
     j.settings.forEach((s) => { if (s.type === 'number') assert(s.steps.indexOf(s.default) >= 0, s.key + ': Standard nicht in den Stufen'); });

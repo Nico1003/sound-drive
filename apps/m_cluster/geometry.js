@@ -100,6 +100,30 @@ function rpmTicks(maxK) {
     return out;
 }
 
+/**
+ * Mitten der Skalenziffern: [{ label, f, c }] (c in Zeichenkoordinaten, rechts ungespiegelt). Tempo und die
+ * Drehzahlskala bis 8 an den gemessenen Stellen; andere Drehzahlskalen (5, 6, 7: Diesel usw.) zwischen den gemessenen
+ * Ziffern in Polarkoordinaten um C eingeschoben, beim selben Skalenanteil wie ihr Strich (angleOf rechnet ebenso).
+ */
+const LABEL_CACHE = {};
+function labels(scale, maxK) {
+    const key = (scale === 'rpm' ? 'rpm' : 'speed') + (scale === 'rpm' ? maxK || 8 : '');
+    return LABEL_CACHE[key] || (LABEL_CACHE[key] = makeLabels(scale, maxK));
+}
+function makeLabels(scale, maxK) {
+    const L = M.LABELS[scale === 'rpm' ? 'rpm' : 'speed'];
+    if (scale !== 'rpm') return speedTicks().filter((t) => t.label !== null).map((t) => ({ label: t.label, f: t.f, c: L.at[t.label] }));
+    const m = maxK || 8, side = 'R';
+    const pol = (k) => { const p = S(L.at[k], side); return polar(p[0], p[1]); };
+    return rpmTicks(m).filter((t) => t.label !== null).map((t) => {
+        const x = t.f * 8;
+        if (Math.abs(x - Math.round(x)) < 1e-9) return { label: t.label, f: t.f, c: L.at[Math.round(x)] };   // gemessene Stelle
+        const i = Math.min(7, Math.floor(x)), u = x - i, a = pol(i), b = pol(i + 1);
+        const ang = a[0] + (b[0] - a[0]) * u, r = a[1] + (b[1] - a[1]) * u, d = dir(ang);
+        return { label: t.label, f: t.f, c: S([C[0] + d[0] * r, C[1] + d[1] * r], side) };
+    });
+}
+
 /* ---------- Außen- und Innenlinie ---------- */
 /** Linienzug um d px nach innen versetzt (Normale aus den Nachbarn; Punkte im Uhrzeigersinn => innen rechts) */
 function offset(pts, d) {
@@ -166,12 +190,6 @@ const ZONES = [
     { id: 3, name: 'Mitte', x: 840, y: 0, w: 240, h: H },
 ];
 function freeZones() { return ZONES.map((z) => Object.assign({}, z)); }
-/** Fenster in der Deckfläche (Zeichenkoordinaten): dort bleibt die App durchsichtig, BMWs eigenes Digitaltempo mit
- * km/h und der Gang (mit Linie darunter) scheinen durch. Groß genug für vierstellig / Gang mit Symbol. */
-const HOLES = {
-    L: { x: 440, y: 340, w: 368, h: 92 },
-    R: { x: 1234, y: 336, w: 372, h: 96 },
-};
 /** Zeichenrechtecke (Zeichenkoordinaten) */
 const RECT_L = { x: 190, y: 88, w: 740, h: 612 };
 const RECT_R = { x: 2 * AXIS - (RECT_L.x + RECT_L.w), y: RECT_L.y, w: RECT_L.w, h: RECT_L.h };
@@ -194,7 +212,7 @@ function boxOn(box, side, o) {
 
 module.exports = {
     W, H, AXIS, C, PIVOT, A0, A1, RIM, SPEED_MAX, POS: M.POS, LABELS: M.LABELS, STEP: M.STEP, BOTTOM: M.BOTTOM, KNOTS: M.KNOTS,
-    RECT_L, RECT_R, FIT, ZONES, HOLES,
+    RECT_L, RECT_R, FIT, ZONES,
     dir, polar, rc, at, toPivot, angleOf, fOf, mirror, mx, S, offset, outline, inline, outlineM, speedTicks, rpmTicks,
-    facePoly, freeZones, place, fwd, screenRect, boxOn,
+    facePoly, freeZones, place, fwd, screenRect, boxOn, labels,
 };

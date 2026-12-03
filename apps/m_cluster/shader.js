@@ -32,9 +32,9 @@ const n = (x) => { const s = (Math.round(x * 1e5) / 1e5).toString(); return s.in
 const v2 = (a, b) => 'vec2(' + n(a) + ', ' + n(b) + ')';
 const scaleOf = (side) => (side === 'R' ? 'rpm' : 'speed');
 
-/** u_nd und u_na zum Skalenanteil f */
-function needle(side, f) {
-    const a = Gm.angleOf(Math.max(0, Math.min(1, f)), scaleOf(side)), g = View.needleGeom(side, a);
+/** u_nd und u_na zum Skalenanteil f (maxK: Drehzahlskala bis x1000, für die Zeigerlänge vor den Ziffern) */
+function needle(side, f, maxK) {
+    const a = Gm.angleOf(Math.max(0, Math.min(1, f)), scaleOf(side)), g = View.needleGeom(side, a, side === 'R' ? maxK : 8);
     const dirDeg = Math.atan2(g.u[1], g.u[0]) * 180 / Math.PI;
     return { u_nd: [g.p0[0], g.p0[1], dirDeg, g.len], u_na: [a] };
 }
@@ -89,7 +89,7 @@ function fragment(side, o) {
 function uniformsFor(st, o) {
     o = Object.assign({ rpmMax: 8, redline: 7, bg: 0 }, o || {});
     const still = Glow.standstill(st.speed || 0);
-    const L = needle('L', (st.speed || 0) / Gm.SPEED_MAX), R = needle('R', (st.rpm || 0) / 1000 / o.rpmMax);
+    const L = needle('L', (st.speed || 0) / Gm.SPEED_MAX), R = needle('R', (st.rpm || 0) / 1000 / o.rpmMax, o.rpmMax);
     return {
         L: { u_nd: L.u_nd, u_na: L.u_na, u_still: [still], u_bg: [o.bg ? 1 : 0] },
         R: { u_nd: R.u_nd, u_na: R.u_na, u_still: [still], u_bg: [o.bg ? 1 : 0] },

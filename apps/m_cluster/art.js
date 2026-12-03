@@ -1,10 +1,11 @@
 'use strict';
 /**
  * M Kombi – die statischen Teile von Tacho und Drehzahlmesser, nachgezeichnet nach den Messwerten des Referenzfotos
- * (meas.js, geometry.js): doppelte Kontur, Kerben und Zähne als Teilstriche (alle auf den gemessenen Zielpunkt
- * gerichtet), weich auslaufende graue Streifen an den großen Strichen, Skalenziffern an ihren gemessenen Stellen,
- * Beschriftung. Je Seite auf BMWs eigene Bögen eingepasst (geometry.place). Eigene Formen,
- * keine Logos, kein Bild. Tank, Öl und Infozeile zeichnet die App nicht: dort scheint BMWs Anzeige durch.
+ * (meas.js, geometry.js; Striche und Ziffern wie im G42): doppelte Kontur, innen grau schattiert, Kerben und Zähne
+ * als Teilstriche, von jeder großen Kerbe eine feine Linie bis an ihre Ziffer, Skalenziffern an ihren gemessenen
+ * Stellen (andere Drehzahlskalen dazwischen), Beschriftung. Je Seite auf BMWs eigene Bögen eingepasst
+ * (geometry.place). Eigene Formen; das einzige Bild ist das austauschbare Emblem (emblem.js). Tank, Öl und
+ * Infozeile zeichnet die App nicht: dort scheint BMWs Anzeige durch.
  *
  * Gezeichnet wird einmal (nie je Bild):
  *   - fürs Kombi als Graustufen-Maske je Seite (mask()); der Shader legt Farben, Zeiger, Band und Glühen darüber;
@@ -16,6 +17,7 @@
  */
 const Gm = require('./geometry');
 const MF = require('./mfont');
+const Emblem = require('./emblem');
 const { Canvas } = require('./kit/canvas');
 
 const WHITE = '#f2f2f2';
@@ -43,25 +45,83 @@ function scaled(cv, k, ox, oy) {
 function grey(v, a) { return [v, v, v, Math.round(255 * (a === undefined ? 1 : a))]; }
 const add = (p, u, d) => [p[0] + u[0] * d, p[1] + u[1] * d];
 
-/** Weicher Streifen von p aus in Richtung u (Länge L), grau auslaufend: wie die großen Striche des Vorbilds */
-function streak(S, p, u, L, w, v0, a0) {
-    const n = 10;
+/* ---------- Schattenband innen am Ring ----------
+ * Im G42-Foto ist der Ring innen grau schattiert: an der Innenlinie etwa Grau 95, nach gut 30 px schwarz; oben (zur
+ * Mitte hin) schwächer und schmaler. Das Band liegt nur im deckenden Teil (Ring und Rand der Zifferblattfläche): die
+ * Fläche innen bleibt durchsichtig. Stufen von 3 px als Linienzüge gleicher Helligkeit. */
+const SHADE = [[1.5, 95], [4.5, 98], [7.5, 92], [10.5, 80], [13.5, 68], [16.5, 55], [19.5, 42], [22.5, 30], [25.5, 21], [28.5, 15], [31.5, 10], [34.5, 6]];
+/** Stärke je Winkel um C: an den Seiten voll, oben (zur Mitte) bis 40 %, entlang der geraden Unterkante fast keins
+ * (dort ist das Foto gleich nach der Linie schwarz) */
+const shadeK = (a) => (a < 145 ? Math.max(0.4, (a - 95) / 50) : a <= 232 ? 1 : Math.max(0.12, 1 - (a - 232) / 20));
+function insidePoly(p, poly) {
+    let c = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const a = poly[i], b = poly[j];
+        if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c;
+    }
+    return c;
+}
+function distLine(p, pts) {
+    let m = Infinity;
+    for (let i = 0; i + 1 < pts.length; i++) {
+        const a = pts[i], b = pts[i + 1], vx = b[0] - a[0], vy = b[1] - a[1], l2 = vx * vx + vy * vy || 1;
+        const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / l2));
+        m = Math.min(m, Math.hypot(p[0] - a[0] - vx * t, p[1] - a[1] - vy * t));
+    }
+    return m;
+}
+/** Linienzüge des Bands: [{ pts (Zeichenkoordinaten der Seite), v (Grau), w }] – einmal je Seite gerechnet */
+const SHADES = {};
+function shadeRuns(side) {
+    if (SHADES[side]) return SHADES[side];
+    const T = (p) => Gm.S(p, side);
+    const base = Gm.offset(Gm.outlineM(side).slice(2), Gm.RIM);           // Innenlinie (gespiegelte Koordinaten)
+    const face = Gm.facePoly(side).map(T), rim = [[860, 562]].concat(face.slice(1, -1)), cover = Gm.outlineM(side);
+    // sichtbar nur im deckenden Teil: in der Kontur und außerhalb der Fläche oder in ihrem Rand von FACE_INSET px
+    const shown = (p) => insidePoly(p, cover) && (!insidePoly(p, face) || distLine(p, rim) <= FACE_INSET - 1);
+    const out = [];
+    SHADE.forEach((st) => {
+        let run = null, runV = -1;
+        Gm.offset(base, st[0]).forEach((p) => {
+            const a = Gm.polar(p[0], p[1])[0], k = shadeK(a);
+            // oben auch schmaler: die Stufe rückt mit der Stärke zusammen
+            const v = Math.round(lookup(st[0] / (0.5 + 0.5 * k)) * k / 4) * 4;
+            if (!shown(p) || v < 3) { run = null; return; }
+            if (!run || v !== runV) { if (run) run.push(p); run = [p]; runV = v; out.push({ pts: run, v }); } else run.push(p);
+        });
+    });
+    out.forEach((r) => { r.pts = r.pts.map(T); });
+    return (SHADES[side] = out.filter((r) => r.pts.length > 1));
+}
+/** Grau des Bands im Abstand d (px innen von der Innenlinie) */
+function lookup(d) {
+    if (d <= SHADE[0][0]) return SHADE[0][1];
+    for (let i = 1; i < SHADE.length; i++) if (d <= SHADE[i][0]) { const a = SHADE[i - 1], b = SHADE[i]; return a[1] + (b[1] - a[1]) * (d - a[0]) / (b[0] - a[0]); }
+    return 0;
+}
+function shade(S, side) { shadeRuns(side).forEach((r) => S.polyline(r.pts, 3.4, grey(r.v))); }
+
+/* ---------- große Striche: Kerbe und Linie zur Ziffer ----------
+ * Im G42-Foto läuft von der Kerbe in der Innenlinie eine feine hellgraue Linie bis an die Ziffer (hell an der Kerbe,
+ * zur Ziffer hin etwas dunkler). */
+function tickLine(S, tip, lab, h, st) {
+    const w = MF.width(lab.label, h, st) / 2 + 4, hh = h / 2 + 4, c = lab.c;
+    const dx = c[0] - tip[0], dy = c[1] - tip[1];
+    if (Math.abs(dx) <= w && Math.abs(dy) <= hh) return;                  // Kerbe schon an der Ziffer
+    // Eintritt in das (um 4 px vergrößerte) Ziffernrechteck: dort endet die Linie
+    const t = Math.max(Math.abs(dx) > w ? 1 - w / Math.abs(dx) : 0, Math.abs(dy) > hh ? 1 - hh / Math.abs(dy) : 0);
+    const n = 6, end = [tip[0] + dx * t, tip[1] + dy * t];
     for (let i = 0; i < n; i++) {
-        const t0 = i / n, t1 = (i + 1) / n, a = a0 * Math.pow(1 - t0, 1.6);
-        S.line(add(p, u, L * t0), add(p, u, L * t1), w * (1 - 0.5 * t0) + 3, grey(v0, a * 0.18));
-        S.line(add(p, u, L * t0), add(p, u, L * t1), w * (1 - 0.5 * t0), grey(v0, a));
+        const a = [tip[0] + (end[0] - tip[0]) * i / n, tip[1] + (end[1] - tip[1]) * i / n];
+        const b = [tip[0] + (end[0] - tip[0]) * (i + 1) / n, tip[1] + (end[1] - tip[1]) * (i + 1) / n];
+        S.line(a, b, 2.1, grey(Math.round(205 - 75 * (i + 0.5) / n)));
     }
 }
 
 /* ---------- ein großes Instrument ---------- */
 function gauge(S, side, o) {
     const right = side === 'R', scale = right ? 'rpm' : 'speed';
-    if (o.part !== 'top') {
-        // kaum sichtbarer Schimmer innen an der Kontur (im Nachtbild nur zu ahnen)
-        // nur an den Seiten und unten (oben ist das Foto schwarz)
-        const base = Gm.outlineM(side).slice(2).filter((p) => Gm.polar(p[0], p[1])[0] > 135);
-        [[3, 0.06], [11, 0.04], [21, 0.02]].forEach((b) => S.polyline(Gm.offset(base, Gm.RIM + b[0]).map((p) => Gm.S(p, side)), 9, grey(150, b[1])));
-    }
+    if (o.part !== 'top') shade(S, side);
     if (o.part === 'base') return;
     S.polyline(Gm.outline(side), 2.6, WHITE);
     S.polyline(Gm.inline(side), 1.6, grey(232));
@@ -70,6 +130,9 @@ function gauge(S, side, o) {
     S.line(pE, add(pE, uE, Gm.RIM + 6), 2.6, WHITE);
 
     const ticks = right ? Gm.rpmTicks(o.rpmMax) : Gm.speedTicks();
+    const lab = Gm.labels(scale, o.rpmMax), byLabel = {}, LH = right ? Gm.LABELS.rpm.h : Gm.LABELS.speed.h;
+    const st = right ? MF.STYLES.rpm : MF.STYLES.scale;
+    lab.forEach((l) => { byLabel[l.label] = l; });
     ticks.forEach((t) => {
         if (t.f >= 1 - 1e-9) return;                         // das Ende hat den Haken
         const a = Gm.angleOf(t.f, scale), p = Gm.at(a, Gm.rc(a, side) - Gm.RIM, side), u = Gm.toPivot(p, side);
@@ -77,35 +140,30 @@ function gauge(S, side, o) {
             // Kerbe: kleines Dreieck an der Innenlinie, Spitze nach innen; dazu der graue Streifen
             const n = [-u[1], u[0]], tip = add(p, u, 6.5);
             S.fill([add(p, n, 4.2), add(p, n, -4.2), tip], WHITE);
-            // gemessen: an den Seiten kräftig, oben nur schwach
-            const w = Math.max(0.28, Math.min(1, (a - 95) / 75));
-            streak(S, add(p, u, 5), u, 56, 3.2, 210, 0.78 * w);
+            // zur 0 keine Linie: dort ruht der Zeiger (und rechts stünde sie im "1/min x1000")
+            if (byLabel[t.label] && t.label !== '0') tickLine(S, tip, byLabel[t.label], LH, st);
         } else {
             S.line(add(p, u, -0.5), add(p, u, 6.5), 2.2, WHITE);
         }
     });
-    // Skalenziffern an den gemessenen Stellen (andere Drehzahlskalen: entlang der Striche)
-    const lab = right ? Gm.LABELS.rpm : Gm.LABELS.speed, st = right ? MF.STYLES.rpm : MF.STYLES.scale;
-    ticks.filter((t) => t.label !== null).forEach((t) => {
-        let c = right && o.rpmMax !== 8 ? null : lab.at[t.label];
-        if (!c) {
-            const a = Gm.angleOf(t.f, scale), p = Gm.at(a, Gm.rc(a, side), side), u = Gm.toPivot(p, side);
-            c = add(p, u, 62);
-        }
-        S.mtext(t.label, c[0], c[1] + lab.h / 2, lab.h, '#ffffff', Object.assign({ align: 'center' }, st));
-    });
+    // Skalenziffern an den gemessenen Stellen (andere Drehzahlskalen: dazwischen eingeschoben, Gm.labels)
+    lab.forEach((l) => S.mtext(l.label, l.c[0], l.c[1] + LH / 2, LH, '#ffffff', Object.assign({ align: 'center' }, st)));
     if (right && o.colour) rpmZone(S, o);
 }
 /** gelber / roter Bereich der Drehzahl zwischen Außen- und Innenlinie, in Viertel-Segmenten */
-function rpmZone(S, o) {
-    const side = 'R';
+function zoneSegs(o) {
+    const side = 'R', out = [];
     for (let q = Math.round((o.redline - 0.25) * 4); q < o.rpmMax * 4; q++) {
         const v0 = q / 4, v1 = v0 + 0.25, col = v0 < o.redline - 0.24 ? YELLOW : v0 < o.redline ? ORANGE : RED;
         const a0 = Gm.angleOf(v0 / o.rpmMax, 'rpm') - 0.35, a1 = Gm.angleOf(v1 / o.rpmMax, 'rpm') + 0.35, pts = [];
         for (let a = a0; a >= a1; a -= 0.25) pts.push(Gm.at(a, Gm.rc(a, side) - Gm.RIM / 2 - 0.3, side));
-        S.polyline(pts, 4.6, col);
+        out.push({ pts, col });
     }
+    return out;
 }
+function rpmZone(S, o) { zoneSegs(o).forEach((z) => S.polyline(z.pts, 4.6, z.col)); }
+/** alle Punkte des Bereichs (Zeichenkoordinaten, für das Rechteck der Bildebene) */
+function rpmZonePts(o) { return [].concat.apply([], zoneSegs(o).map((z) => z.pts)); }
 
 /* ---------- Symbole ---------- */
 /* ---------- alles Statische ---------- */
@@ -127,19 +185,22 @@ function draw(cv, opts) {
         gauge(S, 'R', o);
         if (o.part !== 'base') S.text('1/min x1000', P.unitR.right, P.unitR.base, P.unitR.size, GREY, { font: 'label', align: 'right' });
     }
+    // Emblem (Bildschirmkoordinaten, 1:1): nur wenn gewünscht, in der oberen Ebene
+    if (o.emblem && o.part !== 'base' && o.side === 'both') Emblem.draw(scaled(cv, o.k, o.ox, o.oy), o);
 }
 
 /**
  * Deckfläche einer Seite (Zeichenkoordinaten): das Instrument innen bis zur Mitte. Dort ist die App im Kombi schwarz
  * und deckend (BMWs eigene Skala und Zeiger darunter verschwinden), überall sonst durchsichtig: Tank, Öl, Reichweite,
- * Uhrzeit, Temperatur und alles andere zeigt BMW selbst. In der Maske bleibt zusätzlich ein Fenster frei
- * (geometry.HOLES): dort scheinen BMWs Digitaltempo mit km/h und der Gang durch.
+ * Uhrzeit, Temperatur und alles andere zeigt BMW selbst. In der Maske ist zusätzlich die Zifferblattfläche innen
+ * durchsichtig (bis auf einen Rand von FACE_INSET px an Ziffern und Zeigerspitzen): dort scheint BMWs Mitte des
+ * Instruments durch, mit Digitaltempo, km/h und Gang.
  */
+const FACE_INSET = 14;
 function coverPolys(side) {
     const T = side === 'R' ? (p) => Gm.mirror(p) : (p) => p;
-    const gauge = Gm.outlineM(side).map(T);
-    gauge.push(T([928, 100]), T([928, 602]));
-    return [gauge];
+    // nur der Ring: die Kontur, vom Skalenende oben gerade zurück zur Stufe unten (dahinter ist bei BMW nur Schwarz)
+    return [Gm.outlineM(side).map(T)];
 }
 
 /** Graustufen-Maske einer Seite für das Kombi (r8, Größe des Bildschirmrechtecks screenRect): die Deckfläche als
@@ -152,12 +213,16 @@ function mask(side, opts) {
     const so = Object.assign({}, o, { k: 1, ox: -R.x, oy: -R.y });
     const S = sideS(cv, side, so);
     coverPolys(side).forEach((poly) => S.fill(poly, [2, 2, 2, 255]));
-    const h = Gm.HOLES[side];
-    S.fill([[h.x, h.y], [h.x + h.w, h.y], [h.x + h.w, h.y + h.h], [h.x, h.y + h.h]], [0, 0, 0, 255]);   // BMWs Tempo / Gang
+    // die Zifferblattfläche innen durchsichtig (BMWs Digitaltempo, Gang usw. scheinen durch), ihr Rand bleibt FACE_INSET px
+    // deckend: dort liegen Ziffern und Zeigerspitzen, BMWs gleiche darunter sollen nicht durchscheinen
+    const face = Gm.facePoly(side);
+    S.fill(face, [0, 0, 0, 255]);
+    // Rand nur, wo die Fläche an Ziffern und Zeiger grenzt (nicht an ihren geraden Enden zur Mitte hin)
+    S.polyline([Gm.S([860, 562], side)].concat(face.slice(1, -1)), 2 * FACE_INSET, [2, 2, 2, 255]);
     draw(cv, Object.assign({}, so, { colour: false, side: side }));
     const px = Buffer.alloc(R.w * R.h);
     for (let i = 0; i < px.length; i++) px[i] = cv.d[i * 4];
     return { w: R.w, h: R.h, pixels: px };
 }
 
-module.exports = { draw, mask, scaled, sideS, rpmZone, coverPolys, WHITE, GREY, RED, YELLOW, BLUE };
+module.exports = { draw, mask, scaled, sideS, rpmZone, rpmZonePts, coverPolys, FACE_INSET, WHITE, GREY, RED, YELLOW, BLUE };

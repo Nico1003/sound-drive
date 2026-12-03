@@ -7,8 +7,8 @@
  * selbst wieder an), nur Tacho und Drehzahlmesser, genau über BMWs eigenen Bögen (geometry.place):
  *   - je Seite drei Graustufen-Texturen (r8, fields.js: statische Zeichnung, Band, Glühen), einmal hochgeladen;
  *   - zwei Effektebenen (shader.js): links Tempo, rechts Drehzahl, mit Band, Zeiger und Glühen;
- *   - eine kleine Bildebene: der rote Drehzahlbereich;
- *   - Cut-outs über den freien Zonen (links, rechts: Kontrollleuchten; Mitte): dort zeichnet keine Ebene des
+ *   - kleine Bildebenen: der rote Drehzahlbereich und das Emblem (emblem.png, oben in der Mitte);
+ *   - Cut-outs über den freien Zonen (links, rechts: Kontrollleuchten; Mitte, mit Emblem erst darunter): dort zeichnet keine Ebene des
  *     Renderers, auch keine einer anderen App.
  * Alles andere ist durchsichtig: Digitaltempo, Gang, Tank, Öl, Reichweite, Uhrzeit usw. zeigt BMW selbst.
  * Je Meldung des Autos geht nur eine Animation je Zeiger hinaus (von der jetzigen Stelle zum neuen Wert über die
@@ -28,6 +28,7 @@ const Gm = require('./geometry');
 const F = require('./fields');
 const Sh = require('./shader');
 const Glow = require('./glow');
+const Emblem = require('./emblem');
 
 const CLIENT = process.env.MK_CR_CLIENT || '/var/opt/cluster-render/current/cluster_render_client.js';
 const SOCK = process.env.MK_CR_SOCK || '/dev/shm/cluster-render/render.sock';
@@ -66,7 +67,7 @@ class Tween {
 }
 
 class Kombi {
-    /** o: log, app (Name für den Renderer), opts() -> { rpmMax, redline, bg, smooth, fit: { scale, x, y } } */
+    /** o: log, app (Name für den Renderer), opts() -> { rpmMax, redline, bg, smooth, emblem, fit: { scale, x, y } } */
     constructor(o) {
         this.log = o.log; this.app = o.app || 'm_cluster'; this.opts = o.opts;
         this.load = o.loadClient || loadClient;
@@ -167,6 +168,13 @@ class Kombi {
         const zf = F.rpmZone(o), zb = zf.box;
         const zr = cr.image({ target: TARGET, klass: 'content', z: 3, x: zb.x, y: zb.y, w: zb.w, h: zb.h, iw: zb.w, ih: zb.h, fps: 1, visible: vis, contend: true });
         if (zr && cr.pixels(zr, null, zf.pixels)) refs.img.zone = zr;
+        // Emblem (emblem.png) oben in der Mitte, über der freien Mitte (Emblem.zones)
+        const em = o.emblem ? Emblem.load() : null;
+        if (em) {
+            const eb = Emblem.box(o);
+            const er = cr.image({ target: TARGET, klass: 'content', z: 3, x: eb.x, y: eb.y, w: eb.w, h: eb.h, iw: em.w, ih: em.h, fps: 1, visible: vis, contend: true });
+            if (er && cr.pixels(er, null, em.pixels)) refs.img.emblem = er;
+        } else if (o.emblem) this.log.warn('kombi: emblem.png fehlt oder ist nicht lesbar');
         this.refs = refs;
         this.visible = vis;
         this.built = this._key(o);
@@ -174,13 +182,13 @@ class Kombi {
         this.log.info('kombi: Ebenen angelegt (' + (Date.now() - t0) + ' ms)');
     }
 
-    /** was ein neues Anlegen braucht: Skala und Einpassung */
-    _key(o) { return JSON.stringify([o.rpmMax, o.redline, o.fit || null]); }
+    /** was ein neues Anlegen braucht: Skala, Einpassung, Emblem */
+    _key(o) { return JSON.stringify([o.rpmMax, o.redline, o.fit || null, !!o.emblem]); }
 
-    /** Cut-outs über den freien Zonen (fest: Kontrollleuchten links und rechts, die Mitte) */
+    /** Cut-outs über den freien Zonen (Kontrollleuchten links und rechts, die Mitte; mit Emblem erst darunter) */
     _zones() {
         if (!this.cr) return;
-        Gm.freeZones().forEach((z) => this.cr.cutout(TARGET, { x: z.x, y: z.y, w: z.w, h: z.h }, z.id));
+        Emblem.zones(this.opts()).forEach((z) => this.cr.cutout(TARGET, { x: z.x, y: z.y, w: z.w, h: z.h }, z.id));
     }
 
     /** Einstellungen geändert: Skala oder Einpassung -> alles neu, sonst nur Uniforms */
@@ -239,7 +247,7 @@ class Kombi {
             const o = this.opts(), now = this.clock();
             // je Zeiger: geändert -> Animation von der jetzigen Stelle zum neuen Wert, so lang wie der Abstand der
             // Meldungen (geglättet), damit sie bis zur nächsten Meldung durchläuft
-            const nd = (side, f) => { const v = Sh.needle(side, f); return v.u_nd.concat(v.u_na); };
+            const nd = (side, f) => { const v = Sh.needle(side, f, o.rpmMax); return v.u_nd.concat(v.u_na); };
             const needles = { L: nd('L', (st.speed || 0) / Gm.SPEED_MAX), R: nd('R', (st.rpm || 0) / 1000 / o.rpmMax) };
             ['L', 'R'].forEach((k) => {
                 const nv = needles[k];

@@ -25,6 +25,7 @@ Module._resolveFilename = function (req, parent) {
 const { Canvas } = require(path.join(ROOT, 'kit', 'runtime', 'canvas'));
 const Gm = require(path.join(APP, 'geometry'));
 const View = require(path.join(APP, 'view'));
+const Emblem = require(path.join(APP, 'emblem'));
 
 const i = process.argv.indexOf('--port');
 const PORT = i >= 0 ? Number(process.argv[i + 1]) : 8792;
@@ -35,7 +36,9 @@ function frame(q) {
     const scale = Math.max(0.3, Math.min(1, num(q, 'scale', 1)));
     const st = { speed: num(q, 'speed', 0), rpm: num(q, 'rpm', 800) };
     const fit = { scale: num(q, 'fitScale', 116), x: num(q, 'fitX', 0), y: num(q, 'fitY', 0) };
-    const o = { k: scale, rpmMax: num(q, 'rpmMax', 8), redline: num(q, 'redline', 7), fit, zones: q.get('zones') === '1' ? Gm.freeZones() : null };
+    const rpmMax = num(q, 'rpmMax', 8);
+    const o = { k: scale, rpmMax, redline: Math.min(num(q, 'redline', 7), rpmMax - 0.25), fit, emblem: q.get('emblem') !== '0', zones: null };
+    if (q.get('zones') === '1') o.zones = Emblem.zones(o);
     const cv = new Canvas(Math.round(Gm.W * scale), Math.round(Gm.H * scale));
     const t0 = Date.now();
     View.drawFrame(cv, st, o);
@@ -67,16 +70,16 @@ const C = [
  ['speed','Tempo (km/h)',0,330,1,0], ['rpm','Drehzahl (U/min)',0,8000,10,800],
  ['fitScale','Größe (%)',105,125,0.5,116], ['fitX','Lage seitlich (px, + außen)',-20,20,1,0], ['fitY','Lage senkrecht (px, + unten)',-20,20,1,0],
 ];
-const S = { rpmMax:8, redline:7, zones:0, scale:0.5 };
+const S = { rpmMax:8, redline:7, zones:0, scale:0.5, emblem:1 };
 const ctl = document.getElementById('ctl');
 C.forEach(([k,l,mn,mx,st,v]) => { S[k]=v; const L=document.createElement('label'); L.innerHTML=l+' <b id="v_'+k+'">'+v+'</b><input type=range min='+mn+' max='+mx+' step='+st+' value='+v+' id="r_'+k+'">'; ctl.appendChild(L);
  L.querySelector('input').oninput=(e)=>{ stop(); S[k]=+e.target.value; document.getElementById('v_'+k).textContent=S[k]; }; });
 const sel=(k,l,opts)=>{ const L=document.createElement('label'); L.innerHTML=l+'<select id="s_'+k+'">'+opts.map(o=>'<option'+(String(o)===String(S[k])?' selected':'')+'>'+o+'</option>').join('')+'</select>'; ctl.appendChild(L); L.querySelector('select').onchange=(e)=>{ S[k]=isNaN(+e.target.value)?e.target.value:+e.target.value; }; };
-sel('rpmMax','Skala bis',[6,7,8]); sel('redline','Rot ab',[4.5,5,5.5,6,6.5,7,7.5]);
+sel('rpmMax','Skala bis',[5,6,7,8]); sel('redline','Rot ab',[4,4.5,5,5.5,6,6.5,7,7.5]); sel('emblem','Emblem',[1,0]);
 sel('zones','Freie Zonen zeigen',[0,1]); sel('scale','Größe',[0.5,0.75,1]);
 let busy=false, last='', anim=null, frames=0, t0=performance.now();
 const img=document.getElementById('view'), info=document.getElementById('info');
-function q(){ const o={}; ['speed','rpm','fitScale','fitX','fitY','rpmMax','redline','zones','scale'].forEach(k=>o[k]=S[k]); return new URLSearchParams(o).toString(); }
+function q(){ const o={}; ['speed','rpm','fitScale','fitX','fitY','rpmMax','redline','zones','scale','emblem'].forEach(k=>o[k]=S[k]); return new URLSearchParams(o).toString(); }
 async function tick(){ if(anim) anim(); const s=q(); if(!busy && s!==last){ busy=true; last=s; const r=await fetch('/frame.png?'+s); const ms=r.headers.get('X-Draw-Ms'); const b=await r.blob(); const u=URL.createObjectURL(b); img.onload=()=>URL.revokeObjectURL(u); img.src=u; frames++; busy=false;
   const dt=(performance.now()-t0)/1000; if(dt>1){ info.textContent=(frames/dt).toFixed(1)+' Bilder/s, Zeichnen '+ms+' ms'; frames=0; t0=performance.now(); } }
  setTimeout(tick, 15); }

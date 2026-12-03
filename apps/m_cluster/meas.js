@@ -7,6 +7,12 @@
  * Koordinaten: "Zeichenkoordinaten" des Fotos, links direkt, rechts "gespiegelt" (x_m = 2 * 1020 - x), damit beide
  * Seiten mit demselben Mittelpunkt C = (650, 370) gerechnet werden. Ins Kombi kommen sie über geometry.place: BMWs
  * Bögen sind dort 16 % größer und spiegelgleich zur Displaymitte (vermessen im Auto).
+ *
+ * Teilstriche (KNOTS) und Lage der Skalenziffern (LABELS) stammen aus einem Foto des originalen G42-Kombis mit M-Skala
+ * (gleiches Kombi wie im 220d): das Foto über eine Homographie auf unsere Kontur gelegt (Rest im Mittel 1,1 px über
+ * gut 100 Punkte des Rings), dann die großen Striche an ihrer Kerbe und die Ziffern als Helligkeitsfelder vermessen.
+ * Die Kontur selbst passte dort ohne Änderung; die Striche weichen bis 3°, die Ziffern bis 12 px ab (im G42 etwas
+ * tiefer und mit den Strichen weiter zu den Enden der Skala).
  */
 
 // Außenlinie der Kontur (Mitte der Linie), Abstand von C je Grad ab 58° (mathematisch, 0 = rechts, 90 = oben)
@@ -43,26 +49,28 @@ const RIM_GAP = 5.5;                       // Abstand Außen- zu Innenlinie
 // Stufe zur Mitte (links; rechts gespiegelt): von der Unterkante schräg hoch auf STEP_Y, dann bis STEP_END
 const STEP = { x0: 803, x1: 832, y: 602, end: 890 };
 
-// Lage der großen Teilstriche (Kerbe an der Innenlinie), Winkel um C: Tempo 0..330 je 30, Drehzahl 0..8
+// Lage der großen Teilstriche (Kerbe an der Innenlinie), Winkel um C: Tempo 0..330 je 30, Drehzahl 0..8 (G42)
 const KNOTS = {
-    speed: [242, 226, 209.5, 193.5, 178.5, 165.5, 150.5, 133.5, 115.5, 94, 74, 58.2],
-    rpm: [241, 220.2, 197, 179, 160.5, 138, 111.5, 82, 58.2],
+    speed: [243.2, 227, 210.7, 193.8, 178.8, 165.6, 150.8, 133.8, 114.8, 93.7, 73.2, 58.2],
+    rpm: [243.2, 222.4, 200.2, 179.4, 161.2, 138.4, 110.6, 80.9, 58.2],
 };
 // Teilstriche und Zeiger zeigen alle auf diesen Punkt (gespiegelte Koordinaten), nicht auf C
 const PIVOT = [974, 370];
 
-// Mitten der Skalenziffern (Bildschirm) und ihre Höhe
+// Mitten der Skalenziffern (Zeichenkoordinaten, rechts ungespiegelt) und ihre Höhe (G42; die Drehzahl-0 zeigt das
+// Foto nicht, BMW schreibt bei stehendem Motor "OFF" dorthin: um dieselbe Strecke versetzt wie die Tempo-0)
 const LABELS = {
-    speed: { h: 20, at: { 0: [575.5, 566], 30: [489.5, 566], 60: [436, 506], 90: [392.5, 432], 120: [367, 359], 150: [407.5, 292],
-        180: [466.5, 242.5], 210: [520, 201.5], 240: [586.5, 180], 270: [661, 166.5], 300: [733, 161.5], 330: [805, 156] } },
-    rpm: { h: 29, at: { 0: [1476.5, 569], 1: [1574.5, 552.5], 2: [1636, 459.5], 3: [1669.5, 363], 4: [1622, 282], 5: [1541, 220.5],
-        6: [1445, 183], 7: [1342, 167.5], 8: [1235, 159] } },
+    speed: { h: 21, at: { 0: [584.9, 568.5], 30: [497.3, 568.3], 60: [442.1, 509.4], 90: [397.1, 435.4], 120: [369.4, 362.9],
+        150: [409.5, 295.5], 180: [469.2, 244.4], 210: [523.5, 203.4], 240: [591.7, 182.5], 270: [667.3, 169.3], 300: [741.8, 163.9],
+        330: [815.2, 159.5] } },
+    rpm: { h: 30, at: { 0: [1467.1, 571.5], 1: [1564.2, 556.9], 2: [1629.3, 464.5], 3: [1666.9, 366.9], 4: [1620.3, 285.8],
+        5: [1538.1, 223], 6: [1439.2, 185], 7: [1333.2, 169.5], 8: [1222.8, 161.6] } },
 };
 
 // Feste Elemente (Bildschirm)
 const POS = {
-    unitL: { x: 591, base: 607, size: 26 },                 // "km/h" grau im Tacho
-    unitR: { right: 1484, base: 608, size: 26 },            // "1/min x1000" grau
+    unitL: { x: 601, base: 611, size: 26 },                 // "km/h" grau im Tacho (G42)
+    unitR: { right: 1469, base: 614, size: 28 },            // "1/min x1000" grau (G42)
 };
 
 module.exports = { RC_TOP, RC_ROWS, BOTTOM, RIM_GAP, STEP, KNOTS, PIVOT, LABELS, POS };
