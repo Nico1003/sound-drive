@@ -828,19 +828,20 @@ check('Bildschirm: 1600 x 520 wie Sound Drive, Status und Einstellungen, Chips u
         assert(R.words().length > 300);
     });
 });
-check('App-Symbol: 140 x 140, durchsichtiger Grund, Bogen, rote Nadel, M-Streifen', () => {
+check('App-Symbol: 140 x 140, durchsichtiger Grund, drei Farbstreifen (Hellblau, Dunkelblau, Rot)', () => {
     const Png = require(path.join(APP, 'png'));
     const e = Png.decode(fs.readFileSync(path.join(APP, 'icon.png')));
     assert.deepStrictEqual([e.w, e.h], [140, 140]);
     const px = (x, y) => Array.prototype.slice.call(e.pixels, (y * e.w + x) * 4, (y * e.w + x) * 4 + 4);
-    [[0, 0], [139, 0], [0, 139], [139, 139], [70, 135]].forEach((p) => assert.strictEqual(px(p[0], p[1])[3], 0, 'Ecke nicht durchsichtig'));
-    let white = 0, red = 0, blue = 0;
+    [[0, 0], [139, 0], [0, 139], [139, 139], [70, 135], [70, 5]].forEach((p) => assert.strictEqual(px(p[0], p[1])[3], 0, 'Rand nicht durchsichtig'));
+    let light = 0, dark = 0, red = 0, other = 0;
     for (let i = 0; i < e.w * e.h; i++) {
         const r = e.pixels[i * 4], g = e.pixels[i * 4 + 1], b = e.pixels[i * 4 + 2], a = e.pixels[i * 4 + 3];
-        if (a < 200) continue;
-        if (r > 230 && g > 230 && b > 230) white++; else if (r > 190 && g < 80 && b < 80) red++; else if (b > 180 && r < 120) blue++;
+        if (a < 250) continue;
+        if (b > 190 && r > 70 && r < 170) light++; else if (b > 60 && b < 170 && r < 50) dark++; else if (r > 180 && g < 90 && b < 90) red++; else other++;
     }
-    assert(white > 800 && red > 300 && blue > 60, 'Symbol: weiß ' + white + ', rot ' + red + ', blau ' + blue);
+    assert(light > 1200 && dark > 1200 && red > 1200, 'Streifen: hellblau ' + light + ', dunkelblau ' + dark + ', rot ' + red);
+    assert(other < 100, 'andere Farben im Symbol: ' + other);
 });
 check('app.json: Version, Einstellungen, Signale, Hinweis auf das Tool', () => {
     const j = JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8'));

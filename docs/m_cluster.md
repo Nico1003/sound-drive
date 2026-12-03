@@ -110,9 +110,9 @@ Das Kombi ist hier nicht noch einmal abgebildet, die Seite zeigt nur Status und 
 - Die Einstellungen sind in Gruppen geordnet: Fahrmodi auswählen, Drehzahlskala, Einpassung auf BMWs Bögen,
   Erweitert.
 
-Das App-Symbol (`apps/m_cluster/icon.png`, 140 × 140) ist eine eigene Zeichnung im Stil der anderen App-Symbole:
-weißer sechseckiger Drehzahlbogen mit rotem Ende, Teilstriche, rote Nadel mit Nabe, darunter drei Streifen in
-Hellblau, Blau und Rot. Es entsteht mit `node kit/tools/m_cluster_icon.js`.
+Das App-Symbol (`apps/m_cluster/icon.png`, 140 × 140, durchsichtiger Grund) ist eine eigene Zeichnung: nur drei
+schräge Farbstreifen nebeneinander in Hellblau, Dunkelblau und Rot, je nach unten etwas dunkler (seit 1.4.5; vorher
+ein Drehzahlbogen mit Nadel und kleinen Streifen darunter). Es entsteht mit `node kit/tools/m_cluster_icon.js`.
 
 ## Layout nach dem G42-Kombi mit M-Skala (Stand 3.12.2026)
 
@@ -160,7 +160,9 @@ Die Skala richtet sich nach dem Motor:
 - links den sechseckig angeschnittenen Tachobogen 0–330 km/h, rechts den Drehzahlbogen 0–5 … 0–8 (×1000 U/min, je
   nach Motor) mit gelb/rotem Bereich oben, beide mit weißer Doppelkontur, Schattenband, Kerben und grauen Linien zu
   den Ziffern
-- rote Zeiger als gleichmäßig rote, weich leuchtende Linie von der Außenkontur bis an den inneren Rand des Bands; von
+- rote Zeiger als gleichmäßig rote, weich leuchtende Linie von der Außenkontur bis an den inneren Rand des Bands, quer
+  über das Band (radial zur Mitte des Bogens, seit 1.4.5; vorher zeigte er wie die Teilstriche auf BMWs Zielpunkt und
+  lag unten am Skalenanfang flach und schräg im Band, bei stehendem Auto sah das unnatürlich aus); von
   dort läuft eine feine rote Linie am Rand zurück und verblasst, dazwischen schimmert das Band rot (wie in BMWs M-Kombi
   in Fahrt). Das graue Band von 0 bis zum Zeiger beginnt gleich an der Innenlinie, ist etwa halb so hell wie die
   Ziffern und wird nach innen fast gleichmäßig dunkler; es endet genau an der Linie des Zeigers. Die Zeigerspitze
@@ -194,9 +196,8 @@ Die Skala richtet sich nach dem Motor:
   Modell-Logo zeigen: waagrecht mittig, senkrecht auf der Höhe der obersten Drehzahlziffer (der sichtbare Teil
   des Bildes wird gemittelt, nicht der durchsichtige Rand; mit dem jetzigen Bild y 65–135). Es folgt der senkrechten
   Feinjustage und lässt sich ausschalten. Das Bild ist austauschbar (PNG, 8 Bit RGBA oder RGB, ohne Interlace,
-  durchsichtiger Hintergrund, höchstens 232 × 120 px). Seit 1.4.4 sind es nur drei schräge Farbstreifen
-  nebeneinander (hellblau, dunkelblau, rot; 112 × 70 px wie zuvor, damit die freie Mitte darunter gleich bleibt). Eine
-  andere Vorlage (kursives „N“ in Rot/Bernstein) erzeugt `node kit/tools/m_cluster_emblem.js`
+  durchsichtiger Hintergrund, höchstens 232 × 120 px); eine Vorlage (kursives „N“ in Rot/Bernstein) erzeugt
+  `node kit/tools/m_cluster_emblem.js`
 - auf dem Bildschirm des Head Units Status und Einstellungen (siehe
   [Der Bildschirm im Head Unit](#der-bildschirm-im-head-unit))
 
@@ -365,8 +366,9 @@ WebGL im Browser. **Nicht** geprüft, weil es nur im Auto geht:
   der 0 gut lesbar ist;
 - was das graue Symbol rechts neben „330“ ist, das jetzt abgedeckt wird (im Foto im Stand zu sehen);
 - ob BMWs Nadel innen nicht doch ein Stück aus dem Ring herausragt (Zeigerlänge aus dem Nachtfoto);
-- ob die gerade abgeschnittene Zeigerspitze im Auto so aussieht wie in der Vorschau, vor allem bei ausgeschaltetem
-  Motor (Tempo und Drehzahl 0; der Drehzahlzeiger ist dort jetzt kürzer);
+- ob der Zeiger quer über das Band (radial) mit der gerade abgeschnittenen Spitze im Auto so aussieht wie in der
+  Vorschau, vor allem bei ausgeschaltetem Motor (Tempo und Drehzahl 0) und oben am Skalenende, wo er jetzt deutlich
+  anders steht als die Teilstriche;
 - wie der G42 Sport Individual meldet (Comfort und Sport sind aus den Logs bekannt) und ob es am Namen erkannt wird;
   sonst den Chip einmal lang drücken. Bis das klappt, zeigt der Standard „Nur in Sport Individual“ die M-Anzeige
   nicht (dann „Immer“ wählen);

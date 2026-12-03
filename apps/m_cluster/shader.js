@@ -67,8 +67,8 @@ function fragment(side, o) {
     L.push(right ? '    vec2 nv = vec2(' + n(2 * Gm.AXIS) + ' - u_nd.x, u_nd.y) - C;' : '    vec2 nv = u_nd.xy - C;');
     L.push('    float u_na = degrees(atan(-nv.y, nv.x)); if (u_na < 0.0) u_na += 360.0;');
     L.push('    float span = max(0.001, ' + n(A0) + ' - u_na);');
-    // das Band endet genau am Zeiger: nahe am Zeiger zählt die Seite seiner Linie (er läuft nicht radial um C, sondern zum
-    // Zielpunkt hin), weiter weg der Winkel; gerechnet links (rechts gespiegelt), dort liegt 0 auf der Seite cross > 0
+    // das Band endet genau am Zeiger: nahe am Zeiger zählt die Seite seiner Linie (er liegt radial zu C, kann aber durch
+    // die Einpassung um Bruchteile eines Grads abweichen), weiter weg der Winkel; gerechnet links (rechts gespiegelt), dort liegt 0 auf der Seite cross > 0
     L.push('    vec2 fm = nv + C; vec2 um = vec2(' + (right ? '-' : '') + 'cos(radians(u_nd.z)), sin(radians(u_nd.z)));');
     L.push('    float sd = um.x * (dv.y + C.y - fm.y) - um.y * (dv.x + C.x - fm.x);');
     // (nur bis zur Spitze: dahinter verlängert würde die Linie im Leerlauf den Bandrand abschneiden)

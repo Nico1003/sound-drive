@@ -4,7 +4,7 @@
  * Kits) und die PC-Vorschau (Software-Wiedergabe in ein PNG). Im Kombi zeichnet sie der Shader nach denselben Formeln.
  *
  * Nach dem Referenzfoto:
- *   - Zeiger: rote, sich verjüngende Leiste von der Innenlinie zum Zielpunkt hin, mit Lichthof und Glühfleck am Fuß;
+ *   - Zeiger: rote Leiste quer über das Band (radial zur Mitte C), mit Lichthof, die Spitze gerade abgeschnitten;
  *   - zwischen Skalenanfang und Zeiger ein glänzend graues Band innen an der Kontur;
  *   - das rote Punktraster-Glühen liegt in der (sonst unsichtbaren) Zifferblattfläche, am Rand am hellsten, mit einer
  *     hell leuchtenden roten Kante, seitlich um den Zeiger herum auslaufend.
@@ -18,8 +18,9 @@ const Art = require('./art');
 const Glow = require('./glow');
 
 const add = (p, u, d) => [p[0] + u[0] * d, p[1] + u[1] * d];
-// vom Fuß an der Außenkontur zum Zielpunkt hin (Foto in Fahrt vom 3.12.2026: der Zeiger läuft über den Ring bis kurz
-// vor die Ziffern; die Ziffern und die durchsichtige Fläche kürzen ihn, needleLen)
+// vom Fuß an der Außenkontur radial zur Mitte C, quer über das Band bis an seinen inneren Rand (needleGeom); höchstens so
+// lang, die Ziffern und die durchsichtige Fläche kürzen ihn (needleLen). Bis 1.4.4 zeigte er wie die Teilstriche auf den
+// Zielpunkt (meas.PIVOT): unten am Skalenanfang lag er dann flach und schräg im Band, das wirkte unnatürlich
 const NEEDLE_LEN = { L: 110, R: 116 };
 
 /* ---------- graues Band von 0 bis zum Zeiger ----------
@@ -110,12 +111,12 @@ function needleFoot(side, aN) {
     const cover = polys(side).cover, r0 = Gm.rc(aN, side) - Gm.RIM;
     for (let d = -NEEDLE_OUT; d < NEEDLE_IN; d += 1) {
         // der Fuß und der Anfang des Zeigers liegen in der Deckfläche (am Skalenende läuft der Zeiger sonst außen am Rand)
-        const p = Gm.at(aN, r0 - d, side), u = Gm.toPivot(p, side);
+        const p = Gm.at(aN, r0 - d, side), u = toCenter(p, side);
         if (insidePoly(Gm.at(aN, r0 - d - 2, side), cover) && insidePoly([p[0] + u[0] * 3, p[1] + u[1] * 3], cover) && insidePoly([p[0] + u[0] * 14, p[1] + u[1] * 14], cover)) return p;
     }
     return Gm.at(aN, r0 - NEEDLE_IN, side);
 }
-/** Zeigerlänge: höchstens NEEDLE_LEN, aber vor der nächsten Skalenziffer auf dem Weg zum Zielpunkt zu Ende
+/** Zeigerlänge: höchstens NEEDLE_LEN, aber vor der nächsten Skalenziffer auf seinem Weg zu Ende
  * (Ziffern der eingestellten Skala: maxK = Drehzahlskala bis x1000) */
 function needleLen(side, p0, u, maxK) {
     const lab = Gm.labels(side === 'R' ? 'rpm' : 'speed', maxK || 8);
@@ -178,9 +179,14 @@ function rayHit(p, u, poly, minT) {
     }
     return best;
 }                         // der Fuß liegt 8 px innerhalb der Innenlinie (auf Höhe der Bandkante)
-/** Zeiger zum Winkel aN: Fuß p0, Richtung u (zum Zielpunkt), Länge len (Bildschirm-px) */
+/** Einheitsvektor vom Punkt p zur Mitte C (rechts gespiegelt): radial, quer über das Band (es ist um C gerechnet) */
+function toCenter(p, side) {
+    const c = Gm.S(Gm.C, side), dx = c[0] - p[0], dy = c[1] - p[1], l = Math.hypot(dx, dy) || 1;
+    return [dx / l, dy / l];
+}
+/** Zeiger zum Winkel aN: Fuß p0, Richtung u (radial zu C), Länge len (Bildschirm-px) */
 function needleGeom(side, aN, maxK) {
-    const p0 = needleFoot(side, aN), u = Gm.toPivot(p0, side);
+    const p0 = needleFoot(side, aN), u = toCenter(p0, side);
     // bis an den inneren Rand des Bands (dort beginnt die rote Linie zurück, wie im Foto), nicht weiter
     let toEdge = 20;
     for (let t = 20; t < 140; t += 1) {
