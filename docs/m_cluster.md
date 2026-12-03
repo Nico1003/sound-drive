@@ -159,7 +159,10 @@ Die Skala richtet sich nach dem Motor:
 - links den sechseckig angeschnittenen Tachobogen 0–330 km/h, rechts den Drehzahlbogen 0–5 … 0–8 (×1000 U/min, je
   nach Motor) mit gelb/rotem Bereich oben, beide mit weißer Doppelkontur, Schattenband, Kerben und grauen Linien zu
   den Ziffern
-- rote Zeiger mit hellem Kern und Lichthof, ein glänzend graues Band von 0 bis zum Zeiger; im Stand ein rotes
+- kräftig rote Zeiger mit hellem Kern und Lichthof, die an der Außenkontur beginnen und über den Ring bis kurz vor die
+  Ziffern reichen; ein graues Band von 0 bis zum Zeiger, das hinter dem Zeiger rot schimmert (seit 1.4.1 wie in BMWs
+  M-Kombi in Fahrt: gleich an der Innenlinie, etwa halb so hell wie die Ziffern, nach innen fast gleichmäßig dunkler
+  bis unter die Ziffern); im Stand ein rotes
   Punktraster-Glühen um die Zeiger (ab etwa 2 km/h blendet es aus)
 - **Schaltblitz** (`shift.js`): ab 1000 U/min vor dem roten Bereich färbt sich das Drehzahlband zunehmend rot, ab
   250 U/min davor (Schaltpunkt) blinkt es mit 4 Hz. Beim Diesel mit Rot ab 5000 also ab 4000 rot, ab 4750 blinkend.

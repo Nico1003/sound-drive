@@ -18,13 +18,40 @@ const Art = require('./art');
 const Glow = require('./glow');
 
 const add = (p, u, d) => [p[0] + u[0] * d, p[1] + u[1] * d];
-// gemessen: Tacho 70 px, Drehzahl etwa 100 px (von der Innenlinie zum Zielpunkt hin)
-const NEEDLE_LEN = { L: 70, R: 100 };
+// vom Fuß an der Außenkontur zum Zielpunkt hin (Foto in Fahrt vom 3.12.2026: der Zeiger läuft über den Ring bis kurz
+// vor die Ziffern; die Ziffern und die durchsichtige Fläche kürzen ihn, needleLen)
+const NEEDLE_LEN = { L: 110, R: 116 };
 
 /* ---------- graues Band von 0 bis zum Zeiger ----------
- * gemessen: schwarzer Spalt von 12 px innen an der Innenlinie, dann eine hell leuchtende Kante (2 px), darüber ein
- * Grauverlauf von etwa 155 auf fast 0 über 18 px. */
-const BAND = { gap: 12, peak: 135, depth: 19 };
+ * gemessen im Foto in Fahrt (3.12.2026): das Band beginnt gleich an der Innenlinie (kein Spalt, keine eigene Kante; die
+ * Striche liegen darauf), etwa halb so hell wie die Ziffern, und wird nach innen fast gleichmäßig dunkler, bis es am
+ * inneren Rand der Ziffern schwarz ist. Die Tiefe folgt dem Ring: 72 % des Abstands von der Innenlinie zur
+ * durchsichtigen Fläche (das ist etwa der innere Rand der Ziffern, die Fläche selbst erreicht das Band nie). */
+const BAND = { gap: 1, peak: 140, dMin: 36, dMax: 88, k: 0.72 };
+/** zum Zeiger hin etwas heller (der Shader rechnet genauso): am Anfang 90 %, am Zeiger 100 % */
+const bandRamp = (t) => 0.9 + 0.1 * t * Math.sqrt(t);
+/** Helligkeit (Anteil von peak) im Abstand x = 0..1 der Tiefe hinter der Kante */
+function bandProf(x) {
+    if (x >= 1) return 0;
+    if (x <= 0.15) return 1;
+    return Math.pow(1 - (x - 0.15) / 0.85, 1.1);                                      // dann fast gerade nach innen dunkler
+}
+/** Tiefe des Bands (px hinter der Kante) je Winkel: einmal je Seite als Tabelle je Grad */
+const DEPTH = {};
+function bandDepth(side, a) {
+    if (!DEPTH[side]) {
+        const face = Gm.facePoly(side), T = [];
+        for (let d = 0; d <= 360; d++) {
+            const p = Gm.at(d, Gm.rc(d, side) - Gm.RIM, side), q = Gm.at(d, Gm.rc(d, side) - Gm.RIM - 1, side);
+            const u = [q[0] - p[0], q[1] - p[1]], l = Math.hypot(u[0], u[1]) || 1, hit = rayHit(p, [u[0] / l, u[1] / l], face);
+            const fd = hit < Infinity ? hit : BAND.dMax / BAND.k;
+            T.push(Math.max(BAND.dMin, Math.min(BAND.dMax, BAND.k * fd - BAND.gap)));
+        }
+        DEPTH[side] = T;
+    }
+    const i = Math.max(0, Math.min(359, Math.floor(a))), f = a - i;
+    return DEPTH[side][i] * (1 - f) + DEPTH[side][i + 1] * f;
+}
 function band(S, side, aN, scale, flat, shift) {
     // Schaltblitz (shift.js): das Band rot wie im Shader (Rot 1.0 / 0.2 / 0.13, die Kante heller)
     const sh = Math.max(0, Math.min(1, shift || 0));
@@ -34,27 +61,59 @@ function band(S, side, aN, scale, flat, shift) {
     const at = (a, d) => Gm.at(a, Gm.rc(a, side) - d, side);
     const line = (d) => { const P = [], st = flat ? 0.5 : 1.5; for (let a = a0; a >= aN - 1e-9; a -= st) P.push(at(a, d)); P.push(at(aN, d)); return P; };
     const e = Gm.RIM + BAND.gap;
-    // zum Zeiger hin heller (gemessen: am Anfang ~105, am Zeiger ~185 direkt an der Kante)
-    // flat (Textur fürs Kombi, einmal): fein; live (Bildschirm, je Bild): gröber, sieht verkleinert gleich aus und
-    // spart etwa zwei Drittel der Zeichenbefehle
-    const span = a0 - aN, step = flat ? Math.max(0.5, span / 40) : Math.max(1, span / 18), dk = flat ? 2 : 3;
-    for (let a = a0; a > aN + 1e-9; a -= step) {
-        const b = Math.max(aN, a - step), t = (a0 - (a + b) / 2) / Math.max(1e-6, span), fade = Math.min(1, (a0 - b) / 2.5);
-        // flat: gleichmäßig hell (der Shader des Kombis rechnet Anstieg und Anfang selbst)
-        const peak = flat ? 185 : (100 + 85 * Math.pow(t, 1.5)) * fade;
-        for (let k = 0; k < BAND.depth; k += dk) {
-            const v = Math.round(peak * (1 - k / BAND.depth) + 8 * (flat ? 1 : fade));
-            S.fill([at(a, e + 1 + k), at(b, e + 1 + k), at(b, e + 1.6 + dk + k), at(a, e + 1.6 + dk + k)], tint(v));
+    // flat (Textur fürs Kombi, einmal): fein und gleich hell (der Shader rechnet Anstieg und Anfang selbst);
+    // live (PC-Vorschau): Kacheln, mit dem Anstieg wie im Shader
+    if (flat) {
+        // Textur: gleich hell entlang des Bogens, also Linienzüge gleicher Helligkeit in Bruchteilen der Tiefe (ohne
+        // Nähte quer zum Bogen, die als feine Streifen sichtbar wären)
+        const N = 40;
+        for (let i = 0; i < N; i++) {
+            const x = (i + 0.5) / N, v = Math.round(BAND.peak * bandProf(x));
+            if (v < 2) continue;
+            const P = [];
+            for (let a = a0; a >= aN - 1e-9; a -= 0.5) P.push(at(a, e + 1 + x * bandDepth(side, a)));
+            S.polyline(P, BAND.dMax / N + 1.2, tint(v));
         }
     }
-    const G = line(e - 1.5), H2 = line(Gm.RIM + 1.5);
-    S.fill(G.concat(H2.reverse()), [12, 12, 12, 255]);                         // dunkler Spalt
-    S.polyline(line(e), 3, tint(252));
+    const span = a0 - aN, step = Math.max(1, span / 24), dk = 3;
+    for (let a = a0; !flat && a > aN + 1e-9; a -= step) {
+        const b = Math.max(aN, a - step), t = (a0 - (a + b) / 2) / Math.max(1e-6, span), fade = Math.min(1, (a0 - b) / 2.5);
+        const peak = BAND.peak * bandRamp(t) * fade;
+        const dA = bandDepth(side, a), dB = bandDepth(side, b), dm = Math.max(dA, dB);
+        for (let k = 0; k < dm; k += dk) {
+            const v = Math.round(peak * bandProf((k + dk / 2) / dm));
+            if (v < 2) continue;
+            // hinter dem Zeiger rot schimmernd, über 7 Grad auslaufend (wie im Shader)
+            const tr = Math.pow(Math.max(0, 1 - ((a + b) / 2 - aN) / 7), 2) * 0.6, c = tint(v), m = Math.min(1, 0.4 + 1.6 * v / 255);
+            const col = tr > 0 ? [Math.round(c[0] + (255 * m - c[0]) * tr), Math.round(c[1] + (41 * m - c[1]) * tr), Math.round(c[2] + (31 * m - c[2]) * tr), 255] : c;
+            S.fill([at(a, e + 1 + k * dA / dm), at(b, e + 1 + k * dB / dm), at(b, e + 1.6 + (dk + k) * dB / dm), at(a, e + 1.6 + (dk + k) * dA / dm)], col);
+        }
+    }
 }
 
 /* ---------- Zeiger ----------
- * gemessen: am Fuß 8 px breit mit fast weißem Kern, rot-lachsfarben (245, 90, 85), zur Spitze 2 px. */
-const NEEDLE_IN = 8;
+ * am Fuß 8 px breit mit fast weißem Kern, kräftig rot (Foto in Fahrt: 255, 56, 50), zur Spitze 3,6 px. */
+// Fuß so weit außen wie möglich: auf der Außenkontur (über den Ring hinweg), aber immer 2 px in der Deckfläche (unten
+// an der geraden Kante endet sie über BMWs Linie); radial verschoben, damit er im Winkel des Zeigers bleibt (das Band
+// rechnet seinen Winkel aus dem Fuß)
+const NEEDLE_OUT = Gm.RIM, NEEDLE_IN = 8;
+function insidePoly(p, poly) {
+    let c = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const a = poly[i], b = poly[j];
+        if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c;
+    }
+    return c;
+}
+function needleFoot(side, aN) {
+    const cover = polys(side).cover, r0 = Gm.rc(aN, side) - Gm.RIM;
+    for (let d = -NEEDLE_OUT; d < NEEDLE_IN; d += 1) {
+        // der Fuß und der Anfang des Zeigers liegen in der Deckfläche (am Skalenende läuft der Zeiger sonst außen am Rand)
+        const p = Gm.at(aN, r0 - d, side), u = Gm.toPivot(p, side);
+        if (insidePoly(Gm.at(aN, r0 - d - 2, side), cover) && insidePoly([p[0] + u[0] * 3, p[1] + u[1] * 3], cover) && insidePoly([p[0] + u[0] * 14, p[1] + u[1] * 14], cover)) return p;
+    }
+    return Gm.at(aN, r0 - NEEDLE_IN, side);
+}
 /** Zeigerlänge: höchstens NEEDLE_LEN, aber vor der nächsten Skalenziffer auf dem Weg zum Zielpunkt zu Ende
  * (Ziffern der eingestellten Skala: maxK = Drehzahlskala bis x1000) */
 function needleLen(side, p0, u, maxK) {
@@ -68,31 +127,46 @@ function needleLen(side, p0, u, maxK) {
         if (t > 0 && perp < half + 5) L = Math.min(L, Math.max(28, t - half * 0.7 - 6));
     });
     // und nie über den deckenden Rand hinaus in die durchsichtige Fläche (dort läge BMWs Zeiger darunter)
-    const hit = rayHit(p0, u, polys(side).face);
-    if (hit < Infinity) L = Math.min(L, Math.max(20, hit + Art.FACE_INSET - 4));
+    const hit = rayHit(p0, u, polys(side).face, 1);
+    // (in den deckenden Rand von FACE_INSET px darf er hinein, nur nicht an den geraden Enden der Fläche oben: dort hat
+    // sie keinen Rand)
+    if (hit < Infinity) L = Math.min(L, Math.max(20, hit + (faceRim(side, add(p0, u, hit)) ? Art.FACE_INSET - 4 : -2)));
     // ganz am Skalenende auch nicht über die Deckfläche hinaus (dahinter, zur Mitte hin, ist sie durchsichtig)
-    const out = rayHit(p0, u, polys(side).cover);
+    const out = rayHit(p0, u, polys(side).cover, 1);
     if (out < Infinity) L = Math.min(L, Math.max(12, out - 3));
     return L;
+}
+/** liegt der Punkt (auf der Kante der Zifferblattfläche) an ihrem deckenden Rand? (art.mask: Rand nur entlang der Ziffern
+ * und Zeiger, nicht an den geraden Enden zur Mitte hin) */
+function faceRim(side, p) {
+    const face = polys(side).face, rim = [Gm.S([860, 562], side)].concat(face.slice(1, -1));
+    let m = Infinity;
+    for (let i = 0; i + 1 < rim.length; i++) {
+        const a = rim[i], b = rim[i + 1], vx = b[0] - a[0], vy = b[1] - a[1], l2 = vx * vx + vy * vy || 1;
+        const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / l2));
+        m = Math.min(m, Math.hypot(p[0] - a[0] - vx * t, p[1] - a[1] - vy * t));
+    }
+    return m < 1.5;
 }
 /** Zifferblattfläche und Deckfläche je Seite (einmal gerechnet: die Zeigerlänge wird je Meldung des Autos gebraucht) */
 const POLYS = {};
 function polys(side) { return POLYS[side] || (POLYS[side] = { face: Gm.facePoly(side), cover: Art.coverPolys(side)[0] }); }
 /** Abstand von p längs u bis zur ersten Kante des Vielecks (Infinity: keine) */
-function rayHit(p, u, poly) {
+function rayHit(p, u, poly, minT) {
+    const m = minT || 0;
     let best = Infinity;
     for (let i = 0; i < poly.length; i++) {
         const a = poly[i], b = poly[(i + 1) % poly.length], ex = b[0] - a[0], ey = b[1] - a[1];
         const den = u[0] * ey - u[1] * ex;
         if (Math.abs(den) < 1e-9) continue;
         const wx = a[0] - p[0], wy = a[1] - p[1], t = (wx * ey - wy * ex) / den, s = (wx * u[1] - wy * u[0]) / den;
-        if (t > 0 && s >= 0 && s <= 1) best = Math.min(best, t);
+        if (t > m && s >= 0 && s <= 1) best = Math.min(best, t);
     }
     return best;
 }                         // der Fuß liegt 8 px innerhalb der Innenlinie (auf Höhe der Bandkante)
 /** Zeiger zum Winkel aN: Fuß p0, Richtung u (zum Zielpunkt), Länge len (Bildschirm-px) */
 function needleGeom(side, aN, maxK) {
-    const p0 = Gm.at(aN, Gm.rc(aN, side) - Gm.RIM - NEEDLE_IN, side), u = Gm.toPivot(p0, side);
+    const p0 = needleFoot(side, aN), u = Gm.toPivot(p0, side);
     return { p0, u, len: needleLen(side, p0, u, maxK) };
 }
 function needle(S, side, aN, maxK) {
@@ -101,7 +175,7 @@ function needle(S, side, aN, maxK) {
     S.line(add(p0, u, -6), add(p0, u, 6), 30, [255, 25, 15, 38]);           // Glühfleck am Fuß
     S.line(add(p0, u, -3), add(p0, u, 4), 16, [255, 30, 20, 60]);
     S.line(p0, tip, 10, [255, 40, 30, 35]);                                   // Lichthof
-    S.fill([add(p0, n, 4), add(tip, n, 1), add(tip, n, -1), add(p0, n, -4)], [245, 90, 85, 255]);
+    S.fill([add(p0, n, 4), add(tip, n, 1.8), add(tip, n, -1.8), add(p0, n, -4)], [255, 56, 50, 255]);
     S.fill([add(add(p0, u, 1), n, 2), add(add(p0, u, 22), n, 0.8), add(add(p0, u, 22), n, -0.8), add(add(p0, u, 1), n, -2)], [255, 238, 240, 255]);
 }
 
