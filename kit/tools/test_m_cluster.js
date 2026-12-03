@@ -270,7 +270,7 @@ check('Drehzahlskalen 5, 6, 7, 8: Ziffern, Zeigerspitzen und roter Bereich passe
 (SHADER_READY ? check : pending)('Shader: GLSL ES 1.00, Uniforms, keine JS-Reste, Klammern stimmen', () => {
     ['L', 'R'].forEach((s) => {
         const fs2 = Sh.fragment(s, { rpmMax: 8, redline: 7 });
-        ['u_mask', 'u_band', 'u_glow', 'u_nd', 'u_still', 'u_bg', 'gl_FragColor', 'v_uv'].forEach((u) => assert(fs2.indexOf(u) >= 0, s + ' ohne ' + u));
+        ['u_mask', 'u_band', 'u_nd', 'u_still', 'u_bg', 'gl_FragColor', 'v_uv'].forEach((u) => assert(fs2.indexOf(u) >= 0, s + ' ohne ' + u));
         assert(!/undefined|NaN|Infinity|\$\{/.test(fs2), s + ': JS-Rest im Shader');
         assert(!/#version/.test(fs2), 'GLSL ES 1.00 ohne #version');
         let depth = 0; for (const ch of fs2) { if (ch === '{' || ch === '(') depth++; if (ch === '}' || ch === ')') depth--; assert(depth >= 0, 'Klammer'); }
@@ -303,9 +303,9 @@ const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, 
     cr.hello(HELLO);
     const by = (op) => cr.msgs.filter((m) => m.op === op);
     const assets = by('asset');
-    assert.strictEqual(assets.length, 6, 'Texturen: ' + assets.length);
+    assert.strictEqual(assets.length, 4, 'Texturen: ' + assets.length);
     assets.forEach((a) => { assert.strictEqual(a.o.format, 'r8'); assert.strictEqual(a.o.target, 'panel'); });
-    assert.strictEqual(by('pixels').length, 8, 'Pixel: ' + by('pixels').length);
+    assert.strictEqual(by('pixels').length, 6, 'Pixel: ' + by('pixels').length);
     assert.strictEqual(by('image').length, 2, 'Bildebenen (Drehzahlbereich, Emblem)');
     const em = by('image')[1].o, ee = require(path.join(APP, 'emblem')).load();
     assert.deepStrictEqual([em.w, em.h, em.iw, em.ih], [ee.w, ee.h, ee.w, ee.h], 'Emblem 1:1');
@@ -317,9 +317,9 @@ const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, 
     ['L', 'R'].forEach((sd, i) => {
         const R = Gm.screenRect(sd, {}).scr;
         assert.deepStrictEqual([fx[i].o.x, fx[i].o.y, fx[i].o.w, fx[i].o.h], [R.x, R.y, R.w, R.h], sd + ': Lage');
-        assets.slice(i * 3, i * 3 + 3).forEach((a) => { assert.strictEqual(a.o.w, R.w); assert.strictEqual(a.o.h, R.h); });
+        assets.slice(i * 2, i * 2 + 2).forEach((a) => { assert.strictEqual(a.o.w, R.w); assert.strictEqual(a.o.h, R.h); });
     });
-    assert.strictEqual(by('bind').length, 6);
+    assert.strictEqual(by('bind').length, 4);
     // Digitaltempo, km/h und Gang zeigt BMW: keine Schriften, keine Textebenen
     assert.strictEqual(by('font').length, 0);
     assert.strictEqual(by('text').length, 0);
@@ -381,7 +381,7 @@ const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, 
     assert.strictEqual(cr.msgs.filter((m) => m.op === 'effect').length, 0, 'wegen Hintergrund neu angelegt');
     // neue Skala: alles neu, alte Ebenen weg, neue sichtbar
     cr.msgs.length = 0; o.rpmMax = 7; o.redline = 6; k.reconfigure();
-    assert(cr.msgs.filter((m) => m.op === 'drop').length >= 9, 'alte Ebenen nicht entfernt');
+    assert(cr.msgs.filter((m) => m.op === 'drop').length >= 7, 'alte Ebenen nicht entfernt');
     cr.msgs.filter((m) => m.op === 'effect' || m.op === 'image').forEach((m) => assert.strictEqual(m.o.visible, true, 'neu angelegt, aber verborgen'));
     // Feinjustage: alles neu und 4 px weiter außen
     cr.msgs.length = 0; o.fit = { scale: 116, x: 4, y: 0 }; k.reconfigure();

@@ -7,8 +7,6 @@
  *   mask(side, o)        r8: statische Zeichnung, Deckfläche als Wert 2 (art.mask)
  *   band(side, o)        r8: das graue Band in voller Länge, gleichmäßig hell (der Shader gibt es bis zum Zeiger frei
  *                        und rechnet den Anstieg zum Zeiger hin selbst)
- *   glow(side, o)        r8: das Punktraster-Glühen in Ruhestellung (Tacho bei 0, Drehzahl bei 800/min); der Shader
- *                        blendet es nur im Stand ein
  *   rpmZone(o)           rgba: roter Bereich der Drehzahl, { w, h, pixels, box } (box = Bildschirm)
  * Die r8-Bilder haben die Größe von geometry.screenRect(side).scr.
  */
@@ -26,12 +24,9 @@ function r8(side, o, draw) {
     return { w: R.w, h: R.h, pixels: px };
 }
 const scaleOf = (side) => (side === 'R' ? 'rpm' : 'speed');
-/** Ruhestellung der Zeiger (dort liegt das Glühen) */
-function restAngle(side, o) { return side === 'R' ? Gm.angleOf(0.8 / ((o && o.rpmMax) || 8), 'rpm') : Gm.angleOf(0, 'speed'); }
 
 function mask(side, o) { return Art.mask(side, o); }
 function band(side, o) { return r8(side, o, (S) => View.band(S, side, Gm.A1, scaleOf(side), true)); }
-function glow(side, o) { return r8(side, o, (S) => View.glow(S, side, restAngle(side, o), 1, (o && o.rpmMax) || 8)); }
 
 /** kleines farbiges Bild: box in Zeichenkoordinaten, gezeichnet eingepasst; box der Rückgabe = Bildschirm */
 function rgba(side, box, o, draw) {
@@ -49,4 +44,4 @@ function zoneBox(o) {
 }
 function rpmZone(o) { return rgba('R', zoneBox(o), o, (S) => Art.rpmZone(S, Object.assign({ rpmMax: 8, redline: 7 }, o))); }
 
-module.exports = { mask, band, glow, rpmZone, restAngle, zoneBox };
+module.exports = { mask, band, rpmZone, zoneBox };

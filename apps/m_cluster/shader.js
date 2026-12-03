@@ -2,25 +2,25 @@
 /**
  * M Kombi – der Fragment-Shader einer Kombi-Seite (GLSL ES 1.00, Effektebene des Cluster-Renderers).
  *
- * Alles Aufwendige ist vorberechnet (fields.js) und kommt als drei Graustufen-Texturen derselben Größe (eingepasst,
+ * Alles Aufwendige ist vorberechnet (fields.js) und kommt als zwei Graustufen-Texturen derselben Größe (eingepasst,
  * Bildschirmauflösung; der Shader rechnet in Zeichenkoordinaten, alles skaliert so mit):
  *   u_mask  statische Zeichnung; Wert ab 1 = Deckfläche (schwarz, deckend), sonst durchsichtig
- *   u_band  das graue Band in voller Länge (gleichmäßig hell)
- *   u_glow  das Punktraster-Glühen in Ruhestellung
- * Je Bildpunkt rechnet der Shader nur:
- *   - das Band bis zum Zeiger freigeben (Winkel um C größer als der des Zeigers), zum Zeiger hin heller, am Anfang
- *     weich einblendend – wie view.js;
- *   - den Zeiger: sich verjüngende Leiste vom Fuß p0 in Richtung u, mit hellem Kern am Fuß, Lichthof, Glühfleck;
- *   - das Glühen, nur im Stand (u_still).
+ *   u_band  das graue Band in voller Länge (gleichmäßig hell, nach innen dunkler)
+ * Je Bildpunkt rechnet der Shader nur (nach den Fotos von BMWs M-Kombi):
+ *   - das Band bis zum Zeiger freigeben (nahe am Zeiger an seiner Linie, sonst am Winkel um C), zum Zeiger hin heller,
+ *     am Anfang weich einblendend – wie view.js;
+ *   - hinter dem Zeiger roten Schimmer im Band und die rote Linie am inneren Bandrand zurück (im Stand auch nach vorn);
+ *   - den Zeiger: gleichmäßig rote, weich leuchtende Linie vom Fuß p0 in Richtung u bis an den Bandrand;
+ *   - den roten Schimmer um die Zeigerspitze (im Stand größer, u_still).
  * Flüssig: u_nd animiert der Renderer des Kombis selbst zwischen den Meldungen des Autos (motion.js), als EINE Animation je
  * Zeiger: das Band rechnet seinen Winkel aus dem Fuß des Zeigers (u_nd.xy liegt im Winkel des Zeigers um C), so laufen
  * Zeiger und Band nie auseinander.
  * Sparsam (GPU des Head Units, 60 Bilder/s über 2 x 760 x 705 px): Winkel und Verlauf des Bands nur, wo das Band liegt
- * (u_band > 0), der Zeiger mit Lichthof und Glühfleck nur im Kreis um seinen Fuß (Länge + 40 px; außerhalb sind beide
- * unter 1/255). Per WebGL gegen die Fassung ohne Abkürzungen geprüft: höchstens 1/255 Unterschied, etwa 25 % schneller.
+ * (u_band > 0), der Zeiger mit Lichthof und Schimmer nur im Kreis um seinen Fuß (Länge + 60 px; außerhalb sind beide
+ * unter 1/255).
  *
  *   u_nd    vec4  Zeiger: Fuß x, y (Zeichenkoordinaten), Richtung (Grad, Bildschirm, 0 = rechts, im Uhrzeigersinn), Länge
- *   u_still float 0..1 Glühen (nur im Stand)
+ *   u_still float 0..1 im Stand (größerer Schimmer an der Spitze, rote Linie auch nach vorn)
  *   u_bg    float 1: ganzes Rechteck schwarz (Testbild / Einstellung)
  *   u_fade  float 0..1 Deckkraft der ganzen Ebene (Ein- und Ausblenden beim Wechsel des Fahrmodus)
  *   u_shift float 0..1 Schaltblitz: das Band wird rot (shift.js; nur die Drehzahl nutzt es)
@@ -51,7 +51,7 @@ function fragment(side, o) {
     const A0 = Gm.angleOf(0, scaleOf(side));
     const L = [];
     L.push('#ifdef GL_FRAGMENT_PRECISION_HIGH', 'precision highp float;', '#else', 'precision mediump float;', '#endif');
-    L.push('varying vec2 v_uv;', 'uniform sampler2D u_mask;', 'uniform sampler2D u_band;', 'uniform sampler2D u_glow;',
+    L.push('varying vec2 v_uv;', 'uniform sampler2D u_mask;', 'uniform sampler2D u_band;',
         'uniform vec4 u_nd;', 'uniform float u_still;', 'uniform float u_bg;',
         'uniform float u_fade;', 'uniform float u_shift;');
     L.push('const vec2 C = ' + v2(Gm.C[0], Gm.C[1]) + ';');
@@ -59,7 +59,6 @@ function fragment(side, o) {
     L.push('  vec2 p = ' + v2(R.x, R.y) + ' + v_uv * ' + v2(R.w, R.h) + ';');
     L.push('  float art = texture2D(u_mask, v_uv).r;');
     L.push('  float bnd = texture2D(u_band, v_uv).r;');
-    L.push('  float glw = texture2D(u_glow, v_uv).r * u_still;');
     // Band: Winkel um C (rechts gespiegelt), nur wo das Band liegt
     L.push('  float bv = 0.0, trail = 0.0, edge = 0.0;');
     L.push('  if (bnd > 0.0) {');
@@ -72,19 +71,28 @@ function fragment(side, o) {
     // Zielpunkt hin), weiter weg der Winkel; gerechnet links (rechts gespiegelt), dort liegt 0 auf der Seite cross > 0
     L.push('    vec2 fm = nv + C; vec2 um = vec2(' + (right ? '-' : '') + 'cos(radians(u_nd.z)), sin(radians(u_nd.z)));');
     L.push('    float sd = um.x * (dv.y + C.y - fm.y) - um.y * (dv.x + C.x - fm.x);');
-    L.push('    float on = (abs(a - u_na) < 12.0 ? smoothstep(-0.8, 0.8, sd) : step(u_na, a)) * step(a, ' + n(A0 + 0.3) + ');');
+    // (nur bis zur Spitze: dahinter verlängert würde die Linie im Leerlauf den Bandrand abschneiden)
+    L.push('    float al = um.x * (dv.x + C.x - fm.x) + um.y * (dv.y + C.y - fm.y);');
+    L.push('    float on = (abs(a - u_na) < 12.0 && al < u_nd.w ? smoothstep(-0.8, 0.8, sd) : step(u_na, a)) * step(a, ' + n(A0 + 0.3) + ');');
     L.push('    float t = clamp((' + n(A0) + ' - a) / span, 0.0, 1.0);');
     L.push('    float fade = clamp((' + n(A0) + ' - a) / 2.5, 0.0, 1.0);');
     // die Fläche wird zum Zeiger hin etwas heller (wie view.js bandRamp: 90 % bis 100 %)
     L.push('    float ramp = 0.9 + 0.1 * t * sqrt(t);');
     L.push('    bv = bnd * ramp * fade * on;');
     // hinter dem Zeiger (wie im Foto): das Band schimmert rot, über 10 Grad weich auslaufend, und an seinem inneren Rand
-    // läuft vom Zeiger eine feine rote Linie zurück, die über etwa 12 Grad verblasst. Wo der innere Rand ist, sagt das Band
+    // läuft von der Zeigerspitze eine feine rote Linie zurück, die über etwa 15 Grad verblasst. Wo der innere Rand ist, sagt das Band
     // selbst: es wird nach innen gleichmäßig dunkler (view.js bandProf), die Linie liegt bei 1 bis 8 % seiner Helligkeit.
     L.push('    float da = max(0.0, a - u_na);');
     L.push('    trail = clamp(1.0 - da / 10.0, 0.0, 1.0); trail = trail * trail * on;');
     L.push('    float bp = bnd * ' + n(255 / View.BAND.peak) + ';');
-    L.push('    edge = (smoothstep(0.003, 0.02, bp) - smoothstep(0.05, 0.11, bp)) * exp(-da / 5.0) * on * fade;');
+    // im Stand und ohne Platz dahinter (ganz am Skalenanfang) läuft die Linie von der Spitze nach vorn, zu höheren
+    // Werten (Foto bei 0 km/h; im Leerlauf läuft sie zurück zur 0)
+    // die Linie beginnt an der Zeigerspitze (bei flach liegenden Zeigern wie im Leerlauf liegt sie ein paar Grad hinter
+    // dem Fuß; bei 0 km/h sogar vor dem Skalenanfang, dann gilt der) und folgt von dort dem Winkel
+    L.push('    vec2 tv = fm + um * u_nd.w - C; float u_ta = degrees(atan(-tv.y, tv.x)); if (u_ta < 0.0) u_ta += 360.0; u_ta = min(u_ta, ' + n(A0) + ');');
+    L.push('    float onE = step(u_ta, a) * step(a, ' + n(A0 + 0.3) + '), daE = max(0.0, a - u_ta);');
+    L.push('    float dh = max(0.0, u_ta - a), fwd = u_still * clamp(1.0 - (' + n(A0) + ' - u_na) / 14.0, 0.0, 1.0);');
+    L.push('    edge = (smoothstep(0.003, 0.02, bp) - smoothstep(0.05, 0.11, bp)) * (exp(-daE / 7.0) * onE * fade + exp(-dh / 8.0) * (1.0 - onE) * fwd);');
     L.push('  }');
     L.push('  vec3 col = vec3(art);');
     L.push('  col = max(col, vec3(bv));');
@@ -93,10 +101,9 @@ function fragment(side, o) {
     L.push('  col = mix(col, vec3(1.0, 0.2, 0.24), clamp(edge, 0.0, 1.0) * 0.95 * under);');
     // Schaltblitz: das Band rot (die helle Kante bleibt heller)
     L.push('  col = mix(col, vec3(1.0, 0.2, 0.13) * (0.6 + 0.4 * bv), step(0.01, bv) * clamp(u_shift, 0.0, 1.0));');
-    L.push('  col = mix(col, vec3(1.0, 0.16, 0.14), glw * (1.0 - smoothstep(0.45, 0.8, art)));');
     // Zeiger, nur im Kreis um den Fuß (Länge + 40 px)
     L.push('  float body = 0.0, halo = 0.0, blob = 0.0;');
-    L.push('  vec2 d = p - u_nd.xy; float rr = u_nd.w + 40.0;');
+    L.push('  vec2 d = p - u_nd.xy; float rr = u_nd.w + 60.0;');
     L.push('  if (dot(d, d) < rr * rr) {');
     L.push('    vec2 u = vec2(cos(radians(u_nd.z)), sin(radians(u_nd.z)));');
     L.push('    float al = dot(d, u); float pp = abs(d.x * u.y - d.y * u.x);');
@@ -106,13 +113,16 @@ function fragment(side, o) {
     L.push('    body = ends * (1.0 - smoothstep(w - 1.1, w + 1.1, pp));');
     L.push('    float core = ends * (1.0 - smoothstep(0.2, 1.3, pp)) * 0.55;');
     L.push('    halo = ends * exp(-pp / 5.0) * 0.38;');
-    L.push('    blob = exp(-length(d) / 7.0) * 0.22;');
+    // Schimmer um die Spitze (dort treffen Zeiger und rote Linie zusammen), im Stand größer
+    L.push('    float rs = 15.0 + 5.0 * u_still; vec2 dt = d - u * u_nd.w;');
+    // weich (Gauß, ohne sichtbaren Rand), nur in der deckenden Fläche (Ring und Rand der Mitte), nicht über der Zeichnung
+    L.push('    blob = exp(-dot(dt, dt) / (rs * rs)) * (0.35 + 0.12 * u_still) * step(1.5 / 255.0, art) * (1.0 - step(0.5, art));');
     L.push('    col = mix(col, vec3(1.0, 0.1, 0.14), max(halo, blob) * (1.0 - body));');
     L.push('    col = mix(col, vec3(1.0, 0.2, 0.24), body);');
     L.push('    col = mix(col, vec3(1.0, 0.62, 0.62), core);');
     L.push('  }');
     // deckend: Deckfläche, Zeichnung, Band, Glühen, Zeiger
-    L.push('  float alpha = max(max(step(0.5 / 255.0, art), u_bg), max(max(max(step(0.01, bv), edge), glw), max(body, max(halo, blob) * 0.8)));');
+    L.push('  float alpha = max(max(step(0.5 / 255.0, art), u_bg), max(max(step(0.01, bv), edge), max(body, max(halo, blob) * 0.8)));');
     L.push('  gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0) * clamp(u_fade, 0.0, 1.0));');
     L.push('}');
     return L.join('\n');
@@ -144,8 +154,8 @@ function webglPage(sides, u) {
         '  [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach((k) => gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST)); [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach((k) => gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE)); }\n' +
         'SIDES.forEach((S) => {\n' +
         '  const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, S.fs)); gl.linkProgram(p); gl.useProgram(p);\n' +
-        '  tex(0, S, S.mask); tex(1, S, S.band); tex(2, S, S.glow);\n' +
-        '  gl.uniform1i(gl.getUniformLocation(p, "u_mask"), 0); gl.uniform1i(gl.getUniformLocation(p, "u_band"), 1); gl.uniform1i(gl.getUniformLocation(p, "u_glow"), 2);\n' +
+        '  tex(0, S, S.mask); tex(1, S, S.band);\n' +
+        '  gl.uniform1i(gl.getUniformLocation(p, "u_mask"), 0); gl.uniform1i(gl.getUniformLocation(p, "u_band"), 1);\n' +
         '  const loc = gl.getAttribLocation(p, "a_position"); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);\n' +
         '  gl.uniform4f(gl.getUniformLocation(p, "u_rect"), S.rect.x, S.rect.y, S.rect.w, S.rect.h);\n' +
         '  const uu = U[S.side]; Object.keys(uu).forEach((k) => { const l = gl.getUniformLocation(p, k), v = uu[k]; if (!l) return; [null, gl.uniform1fv, gl.uniform2fv, gl.uniform3fv, gl.uniform4fv][v.length].call(gl, l, v); });\n' +

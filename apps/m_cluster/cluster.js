@@ -168,14 +168,14 @@ class Kombi {
             refs.assets.push(a);
             return a;
         };
-        // je Seite: drei Texturen und eine Effektebene, eingepasst auf BMWs Bögen (screenRect)
+        // je Seite: zwei Texturen und eine Effektebene, eingepasst auf BMWs Bögen (screenRect)
         ['L', 'R'].forEach((s) => {
             const R = Gm.screenRect(s, o).scr;
-            const am = asset(F.mask(s, o)), ab = asset(F.band(s, o)), ag = asset(F.glow(s, o));
-            if (!am || !ab || !ag) { this.log.warn('kombi: Texturen ' + s + ' nicht angelegt'); return; }
+            const am = asset(F.mask(s, o)), ab = asset(F.band(s, o));
+            if (!am || !ab) { this.log.warn('kombi: Texturen ' + s + ' nicht angelegt'); return; }
             const fx = cr.effect({ target: TARGET, klass: 'content', z: 0, x: R.x, y: R.y, w: R.w, h: R.h, fs: Sh.fragment(s, o), visible: vis, contend: true });
             if (!fx) { this.log.warn('kombi: Effektebene ' + s + ' nicht angelegt'); return; }
-            cr.bind(fx, 'u_mask', am); cr.bind(fx, 'u_band', ab); cr.bind(fx, 'u_glow', ag);
+            cr.bind(fx, 'u_mask', am); cr.bind(fx, 'u_band', ab);
             refs.fx[s] = fx;
         });
         const u = Sh.uniformsFor({ speed: 0, rpm: 0 }, o);

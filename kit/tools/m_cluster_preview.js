@@ -53,7 +53,7 @@ if (has('webgl')) {
     const sides = ['L', 'R'].map((s) => {
         const m = F.mask(s, opts), R = Gm.screenRect(s, opts).scr;
         return { side: s, rect: R, w: m.w, h: m.h, mask: m.pixels.toString('base64'), band: F.band(s, opts).pixels.toString('base64'),
-            glow: F.glow(s, opts).pixels.toString('base64'), fs: Sh.fragment(s, opts) };
+            fs: Sh.fragment(s, opts) };
     });
     const u = Sh.uniformsFor(st, opts);
     fs.writeFileSync(out, Sh.webglPage(sides, u));

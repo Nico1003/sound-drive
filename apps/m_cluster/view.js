@@ -141,13 +141,15 @@ function needleLen(side, p0, u, maxK) {
     // sie keinen Rand)
     if (hit < Infinity) L = Math.min(L, Math.max(20, hit + (faceRim(side, add(p0, u, hit)) ? Art.FACE_INSET - 4 : -2)));
     // ganz am Skalenende auch nicht über die Deckfläche hinaus (dahinter, zur Mitte hin, ist sie durchsichtig)
-    const out = rayHit(p0, u, polys(side).cover, 1);
-    if (out < Infinity) L = Math.min(L, Math.max(12, out - 3));
+    // (außer er tritt dort in den deckenden Rand der Zifferblattfläche über, wie unten bei 0 km/h)
+    const out = rayHit(p0, u, polys(side).cover, 3.5);              // der Fuß darf knapp auf dem Rand liegen (needleFoot)
+    if (out < Infinity && faceRimDist(side, add(p0, u, out)) > Art.FACE_INSET - 3) L = Math.min(L, Math.max(12, out - 3));
     return L;
 }
 /** liegt der Punkt (auf der Kante der Zifferblattfläche) an ihrem deckenden Rand? (art.mask: Rand nur entlang der Ziffern
  * und Zeiger, nicht an den geraden Enden zur Mitte hin) */
-function faceRim(side, p) {
+function faceRim(side, p) { return faceRimDist(side, p) < 1.5; }
+function faceRimDist(side, p) {
     const face = polys(side).face, rim = [Gm.S([860, 562], side)].concat(face.slice(1, -1));
     let m = Infinity;
     for (let i = 0; i + 1 < rim.length; i++) {
@@ -155,7 +157,7 @@ function faceRim(side, p) {
         const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / l2));
         m = Math.min(m, Math.hypot(p[0] - a[0] - vx * t, p[1] - a[1] - vy * t));
     }
-    return m < 1.5;
+    return m;
 }
 /** Zifferblattfläche und Deckfläche je Seite (einmal gerechnet: die Zeigerlänge wird je Meldung des Autos gebraucht) */
 const POLYS = {};
@@ -185,14 +187,16 @@ function needleGeom(side, aN, maxK) {
     }
     return { p0, u, len: Math.min(needleLen(side, p0, u, maxK), Math.max(20, toEdge)) };
 }
-function needle(S, side, aN, maxK) {
+function needle(S, side, aN, maxK, still) {
     const ng = needleGeom(side, aN, maxK), p0 = ng.p0, u = ng.u;
-    const tip = add(p0, u, ng.len);
+    const tip = add(p0, u, ng.len), k = still || 0;
+    // roter Schimmer um die Spitze (im Stand größer)
+    for (let i = 4; i >= 1; i--) S.line(tip, add(tip, u, 0.1), (11 + 5 * k) * i * 0.9, [255, 26, 36, Math.round((20 + 8 * k) / i)]);
     // rote Linie zurück am inneren Rand des Bands, verblassend (wie im Shader)
-    const a0 = Gm.angleOf(0, side === 'R' ? 'rpm' : 'speed');
-    for (let a = aN; a < Math.min(a0, aN + 16); a += 1.5) {
+    const a0 = Gm.angleOf(0, side === 'R' ? 'rpm' : 'speed'), aT = Math.min(a0, Gm.polar(side === 'R' ? Gm.mx(tip[0]) : tip[0], tip[1])[0]);
+    for (let a = aT; a < Math.min(a0, aT + 22); a += 1.5) {
         const r = (b) => Gm.at(b, Gm.rc(b, side) - Gm.RIM - BAND.gap - 1 - 0.9 * bandDepth(side, b), side);
-        S.line(r(a), r(Math.min(a0, a + 1.5)), 2.2, [255, 51, 61, Math.round(240 * Math.exp(-(a - aN + 0.75) / 5))]);
+        S.line(r(a), r(Math.min(a0, a + 1.5)), 2.2, [255, 51, 61, Math.round(240 * Math.exp(-(a - aT + 0.75) / 7))]);
     }
     S.line(p0, tip, 12, [255, 26, 36, 40]);                                   // Lichthof
     S.line(p0, tip, 6, [255, 40, 50, 90]);
@@ -200,69 +204,15 @@ function needle(S, side, aN, maxK) {
     S.line(p0, tip, 1.4, [255, 158, 158, 150]);                               // heller Strich in der Mitte
 }
 
-/* ---------- Punktraster-Glühen in der Zifferblattfläche ---------- */
-const CELLS = {};
-function cells(side) {
-    if (CELLS[side]) return CELLS[side];
-    const face = Gm.facePoly(side), R = side === 'R' ? Gm.RECT_R : Gm.RECT_L, D = Glow.DOT, out = [];
-    const inPoly = (x, y) => {
-        let c = false;
-        for (let i = 0, j = face.length - 1; i < face.length; j = i++) {
-            const pi = face[i], pj = face[j];
-            if ((pi[1] > y) !== (pj[1] > y) && x < (pj[0] - pi[0]) * (y - pi[1]) / (pj[1] - pi[1]) + pi[0]) c = !c;
-        }
-        return c;
-    };
-    const dist = (x, y) => {
-        let m = Infinity;
-        for (let i = 0; i < face.length; i++) {
-            const a = face[i], b = face[(i + 1) % face.length], vx = b[0] - a[0], vy = b[1] - a[1], l2 = vx * vx + vy * vy;
-            const t = Math.max(0, Math.min(1, ((x - a[0]) * vx + (y - a[1]) * vy) / l2));
-            m = Math.min(m, Math.hypot(x - a[0] - vx * t, y - a[1] - vy * t));
-        }
-        return m;
-    };
-    for (let y = Math.floor(R.y / D) * D + D / 2; y < R.y + R.h; y += D) {
-        for (let x = Math.floor(R.x / D) * D + D / 2; x < R.x + R.w; x += D) {
-            if (!inPoly(x, y)) continue;
-            const d = dist(x, y);
-            if (d > Glow.K.DEPTH) continue;
-            out.push({ x, y, d, a: Gm.polar(side === 'R' ? Gm.mx(x) : x, y)[0] });
-        }
-    }
-    return (CELLS[side] = out);
-}
-const EDGES = {};
-function edgePts(side) {
-    if (EDGES[side]) return EDGES[side];
-    const face = Gm.facePoly(side), out = [];
-    for (let i = 0; i < face.length - 1; i++) {                      // ohne die Schlusskante
-        const a = face[i], b = face[i + 1], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 4));
-        for (let k = 0; k < n; k++) { const p = [a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]; out.push({ p, a: Gm.polar(side === 'R' ? Gm.mx(p[0]) : p[0], p[1])[0] }); }
-    }
-    return (EDGES[side] = out);
-}
-/** Zeigerspitze (auf dem Rand der Fläche) */
-function tipOf(side, aN, maxK) {
-    const g = needleGeom(side, aN, maxK);
-    return add(g.p0, g.u, g.len);
-}
-function glow(S, side, aN, k, maxK) {
+/* ---------- im Stand: rote Linie am Bandrand auch nach vorn ----------
+ * Foto bei 0 km/h: von der Zeigerspitze läuft die rote Linie am inneren Bandrand zu höheren Werten und verblasst (wie im Shader, über etwa 20 Grad). k: Stärke (Glow.standstill). */
+function glow(S, side, aN, k) {
+    // nur ohne Platz dahinter (ganz am Skalenanfang), sonst läuft die Linie zurück
+    k = (k || 0) * Math.max(0, Math.min(1, 1 - (Gm.angleOf(0, side === 'R' ? 'rpm' : 'speed') - aN) / 14));
     if (!(k > 0.01)) return;
-    const D = Glow.DOT, tip = tipOf(side, aN, maxK);
-    cells(side).forEach((c) => {
-        const g = k * Glow.intensity(c.d, Math.hypot(c.x - tip[0], c.y - tip[1]), c.a < aN);
-        if (g < 0.03) return;
-        const s = D * 0.62;
-        S.rect(c.x - s / 2, c.y - s / 2, s, s, [255, 34, 34, Math.round(255 * Math.min(1, g))]);
-        if (g > 0.2) S.rect(c.x - D / 2, c.y - D / 2, D, D, [200, 8, 14, Math.round(255 * (g - 0.2) * 0.55)]);
-    });
-    const pts = edgePts(side);
-    for (let i = 0; i + 1 < pts.length; i++) {
-        const e = k * Math.min(Glow.edge(Math.hypot(pts[i].p[0] - tip[0], pts[i].p[1] - tip[1]), pts[i].a < aN), Glow.edge(Math.hypot(pts[i + 1].p[0] - tip[0], pts[i + 1].p[1] - tip[1]), pts[i + 1].a < aN));
-        if (e < 0.04) continue;
-        S.line(pts[i].p, pts[i + 1].p, 9, [255, 30, 30, Math.round(255 * e * 0.22)]);
-        S.line(pts[i].p, pts[i + 1].p, 3, [255, 60, 50, Math.round(255 * e * 0.95)]);
+    const r = (b) => Gm.at(b, Gm.rc(b, side) - Gm.RIM - BAND.gap - 1 - 0.9 * bandDepth(side, b), side);
+    for (let a = aN; a > Math.max(Gm.A1, aN - 24); a -= 1.5) {
+        S.line(r(a), r(Math.max(Gm.A1, a - 1.5)), 2.2, [255, 51, 61, Math.round(240 * k * Math.exp(-(aN - a + 0.75) / 8))]);
     }
 }
 
@@ -270,14 +220,14 @@ function drawDynamic(cv, st, opts) {
     const o = Object.assign({ k: 1, ox: 0, oy: 0, rpmMax: 8, redline: 7 }, opts || {});
     const SL = Art.sideS(cv, 'L', o), SR = Art.sideS(cv, 'R', o);
     const aS = Gm.angleOf((st.speed || 0) / Gm.SPEED_MAX, 'speed'), aR = Gm.angleOf((st.rpm || 0) / 1000 / o.rpmMax, 'rpm');
+    const still = Glow.standstill(st.speed || 0);
     if (o.stage !== 'front') {
-        // das Glühen nur im Stand: ab etwa 2 km/h blendet es aus, ab 10 km/h ist es weg (beide Instrumente)
-        const still = Glow.standstill(st.speed || 0);
-        glow(SL, 'L', aS, still); glow(SR, 'R', aR, still, o.rpmMax);
+        // im Stand (ab etwa 2 km/h blendet es aus, ab 10 km/h ist es weg; beide Instrumente)
+        glow(SL, 'L', aS, still); glow(SR, 'R', aR, still);
         band(SL, 'L', aS, 'speed'); band(SR, 'R', aR, 'rpm', false, o.shift);
     }
     if (o.stage === 'glow') return;
-    needle(SL, 'L', aS); needle(SR, 'R', aR, o.rpmMax);
+    needle(SL, 'L', aS, 8, still); needle(SR, 'R', aR, o.rpmMax, still);
 }
 
 function drawFrame(cv, st, opts) {

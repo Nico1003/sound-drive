@@ -162,8 +162,10 @@ Die Skala richtet sich nach dem Motor:
 - rote Zeiger als gleichmäßig rote, weich leuchtende Linie von der Außenkontur bis an den inneren Rand des Bands; von
   dort läuft eine feine rote Linie am Rand zurück und verblasst, dazwischen schimmert das Band rot (wie in BMWs M-Kombi
   in Fahrt). Das graue Band von 0 bis zum Zeiger beginnt gleich an der Innenlinie, ist etwa halb so hell wie die
-  Ziffern und wird nach innen fast gleichmäßig dunkler; es endet genau an der Linie des Zeigers; im Stand ein rotes
-  Punktraster-Glühen um die Zeiger (ab etwa 2 km/h blendet es aus)
+  Ziffern und wird nach innen fast gleichmäßig dunkler; es endet genau an der Linie des Zeigers. Um die Zeigerspitze
+  ein weicher roter Schimmer, im Stand etwas größer. Steht der Zeiger ganz am Anfang (0 km/h), läuft die rote Linie
+  von der Spitze nach vorn zu höheren Werten (wie in den Fotos bei 0 km/h; im Leerlauf läuft sie zurück zur 0). Das
+  rote Punktraster-Glühen im Stand (bis 1.4.2) gibt es nicht mehr: im M-Kombi ist es nicht zu sehen
 - **Schaltblitz** (`shift.js`): ab 1000 U/min vor dem roten Bereich färbt sich das Drehzahlband zunehmend rot, ab
   250 U/min davor (Schaltpunkt) blinkt es mit 4 Hz. Beim Diesel mit Rot ab 5000 also ab 4000 rot, ab 4750 blinkend.
   Nur das Band innen im Drehzahlmesser, wo die App ohnehin zeichnet; Kontrollleuchten und Mitte bleiben frei.
@@ -194,8 +196,7 @@ Ziffer 0 und die Drehzahl-Zeigerspitze knapp hineinragen): dort sollen BMWs glei
 doppelt zu sehen sein. **Unten zeichnet die App seit 1.4.0 keinen Strich mehr:** die gerade Unterkante und die Stufe
 zur Mitte zeigt nur BMW. Kontur und Deckfläche der App enden 8 px darüber, dort laufen BMWs eigene Linien an
 derselben Stelle weiter. Die Fläche innen und die Bereiche hinter dem Skalenende zur Mitte hin sind durchsichtig.
-Das rote Glühen im Stand zeichnet die App weiter selbst (falls BMW darunter auch eines zeigt, liegen beide an
-derselben Stelle).
+Zeiger, rote Linie und Schimmer zeichnet die App nur in der deckenden Fläche (Ring und Rand der Mitte).
 
 ## Kann eine App das Kombi überhaupt bespielen? (geklärt vor dem Bau)
 
@@ -250,8 +251,9 @@ ganze Fläche der App 10 s lang schwarz, so dass man im Stand sieht, was sie abd
 - Wie oft das Auto neue Werte meldet, schreibt die App jede Minute ins Protokoll („kombi: neue Werte Drehzahl …/s
   (Abstand … ms, längster … ms)“). Das nächste QR-Log zeigt so, wie oft der G42 wirklich meldet.
 - Einmal beim Anlegen vorberechnet (`fields.js`), eingepasst und in Bildschirmauflösung: je Seite statische Zeichnung,
-  Band in voller Länge und Glühen in Ruhestellung als Graustufen-Texturen (je 760 × 705 Byte). Der Shader
-  (`shader.js`) gibt je Bildpunkt nur das Band bis zum Zeiger frei, zeichnet den Zeiger und blendet das Glühen ein.
+  Band in voller Länge als Graustufen-Texturen (je 760 × 705 Byte; seit 1.4.3 zwei statt drei je Seite). Der
+  Shader (`shader.js`) gibt je Bildpunkt nur das Band bis zum Zeiger frei, zeichnet Zeiger, rote Linie am Bandrand
+  (ihre Lage liest er aus dem Verlauf des Bands) und Schimmer.
 - Der rote Drehzahlbereich und das Emblem sind kleine Bildebenen (einmal hochgeladen); Texte schickt die App keine.
 - Fallback „Zeigerbewegung: Direkt“: setzt die Zeiger je Meldung ohne Animation.
 
@@ -354,7 +356,7 @@ Meldung vollständig zu sehen ist, während die M-Anzeige stehen bleibt.
 | `apps/m_cluster/fields.js` | vorberechnete Texturen und kleine Bilder fürs Kombi |
 | `apps/m_cluster/shader.js` | Fragment-Shader je Seite, Uniforms, WebGL-Prüfseite |
 | `apps/m_cluster/mfont.js` | eigene eckige Ziffernschrift der Skalen |
-| `apps/m_cluster/glow.js` | Formel des Punktraster-Glühens (gleich für Vorschau und Shader) |
+| `apps/m_cluster/glow.js` | wie stark die Zeichen des Stillstands sind (gleich für Vorschau und Shader) |
 | `apps/m_cluster/emblem.js`, `png.js`, `emblem.png` | Emblem: Lage oben mittig, freie Zonen mit Emblem, PNG-Leser (Node 8, nur zlib); Vorlage für `emblem.png` erzeugt `node kit/tools/m_cluster_emblem.js` |
 | `apps/m_cluster/cluster.js` | Anbindung an den Cluster-Renderer: Ebenen, Animationen, Texte, Cut-outs, Status |
 | `apps/m_cluster/modes.js` | Fahrmodus erkennen (Name oder Zahl, `SIGNAL_…` = kein Wert), Auswahl der Fahrmodi, Anlernen je Modus (`drivemodes.json`) |
