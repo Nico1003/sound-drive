@@ -3,14 +3,16 @@
  * M Kombi – Fahrmodus (Fahrerlebnisschalter) und in welchen Modi die M-Anzeige ins Kombi kommt.
  *
  * Signal: FES.statusFESVehicleDynamicSwitchHMI.actualValueModeDrivingExperience. Je nach Head Unit kommt es als Name
- * (z. B. "SPORT_INDIVIDUAL") oder als Zahl. Die Zahlen sind nirgends veröffentlicht: grob bekannt (wie in den anderen
- * Apps des Projekts) sind 1-3, 15, 16, 23, 28 Sport, 4-6, 10, 17-22 Comfort/Adaptiv/Hybrid, 7-9 Eco Pro. Welche Zahl
- * Sport Individual ist, lernt die App im Auto: im Modus Sport Individual "Fahrmodus anlernen" drücken, der Wert wird
- * in data/drivemodes.json gemerkt (nochmal drücken vergisst ihn).
+ * oder als Zahl. Im G42 (iDrive 7, Logs von Sound Drive) kommen Namen: "COMFORT", "SPORT_DYNAMIC" (Sport), beim Start
+ * kurz "SIGNAL_UNBEFUELLT" (kein Wert, wie "SIGNAL_UNGUELTIG"). Wie Sport Individual heißt, steht in keinem Log; erkannt
+ * wird jeder Name mit SPORT und INDIV. Zahlen sind nirgends veröffentlicht: grob bekannt (wie in den anderen Apps des
+ * Projekts) sind 1-3, 15, 16, 23, 28 Sport, 4-6, 10, 17-22 Comfort/Adaptiv/Hybrid, 7-9 Eco Pro.
+ * Anlernen: im jeweiligen Modus den Chip auf dem Bildschirm lang drücken (oder "Fahrmodus anlernen" für Sport
+ * Individual); der Wert vom Auto wird in data/drivemodes.json als dieser Modus gemerkt, nochmal vergisst ihn.
  *
  *   modeOf(raw, learned)   -> 'comfort' | 'eco' | 'sport' | 'sportInd' | 'sportPlus' | null
  *   wanted(settings)       -> { all: true } | { none: true } | { modes: [..] }  (Einstellung "mode" + Häkchen)
- *   new DriveMode({ dataDir, log }): set(raw) -> geändert?, mode, raw, learn() -> Meldung, learnedAs(raw)
+ *   new DriveMode({ dataDir, log }): set(raw) -> geändert?, mode, raw, learn(mode) -> Meldung, learnedAs(raw)
  *
  * Node 8: nur fs/path.
  */
@@ -23,7 +25,8 @@ const SHORT = { comfort: 'Comfort', eco: 'Eco Pro', sport: 'Sport', sportInd: 'S
 // Häkchen der "Eigenen Auswahl" (app.json, nur bei mode = custom angeboten)
 const KEYS = { comfort: 'modeComfort', eco: 'modeEco', sport: 'modeSport', sportInd: 'modeSportInd', sportPlus: 'modeSportPlus' };
 
-const blank = (raw) => raw === undefined || raw === null || String(raw).trim() === '';
+// kein Wert: leer oder ein Platzhalter des Autos ("SIGNAL_UNBEFUELLT", "SIGNAL_UNGUELTIG")
+const blank = (raw) => raw === undefined || raw === null || typeof raw === 'object' || /^\s*(SIGNAL_\w*)?\s*$/i.test(String(raw));
 const isNum = (raw) => typeof raw === 'number' || /^\s*\d+\s*$/.test(String(raw));
 
 function modeOf(raw, learned) {
@@ -97,21 +100,26 @@ class DriveMode {
         return true;
     }
     learnedAs(raw) { return raw !== null && Object.prototype.hasOwnProperty.call(this.learned, String(raw)) ? this.learned[String(raw)] : null; }
-    /** Den jetzigen Wert als Sport Individual merken, oder (schon gemerkt) wieder vergessen. Gibt eine Meldung zurück. */
-    learn() {
-        const raw = this.raw;
+    /**
+     * Den jetzigen Wert als Fahrmodus "to" merken (Standard Sport Individual), oder (schon so gemerkt) wieder
+     * vergessen. Gibt eine Meldung zurück: { ok, changed, text }.
+     */
+    learn(to) {
+        const raw = this.raw, k = MODES.indexOf(to) >= 0 ? to : 'sportInd';
         if (raw === null) return { ok: false, text: 'Noch kein Fahrmodus vom Auto gemeldet' };
-        if (this.learnedAs(raw) === 'sportInd') {
+        if (this.learnedAs(raw) === k) {
             delete this.learned[raw];
             this._save();
             this.mode = modeOf(raw, this.learned);
             return { ok: true, changed: true, text: 'Wert ' + raw + ' vergessen: jetzt ' + (this.mode ? NAMES[this.mode] : 'unbekannt') };
         }
-        if (!isNum(raw) && modeOf(raw, null) === 'sportInd') return { ok: true, text: 'Sport Individual wird schon am Namen erkannt' };
-        this.learned[raw] = 'sportInd';
+        if (!this.learnedAs(raw) && modeOf(raw, null) === k) {
+            return { ok: true, text: isNum(raw) ? 'Wert ' + raw + ' ist schon ' + NAMES[k] : NAMES[k] + ' wird schon am Namen erkannt' };
+        }
+        this.learned[raw] = k;
         this._save();
-        this.mode = 'sportInd';
-        return { ok: true, changed: true, text: 'Wert ' + raw + ' als Sport Individual gemerkt' };
+        this.mode = k;
+        return { ok: true, changed: true, text: 'Wert ' + raw + ' als ' + NAMES[k] + ' gemerkt' };
     }
     _save() {
         if (!this.file) return;

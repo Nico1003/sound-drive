@@ -7,8 +7,12 @@
  * (Digitaltempo, Gang, Tank, Öl, Reichweite, Uhrzeit zeigt BMW).
  *
  * Wann: nur in den eingestellten Fahrmodi (modes.js), Standard nur in Sport Individual; wahlweise in allen
- * Sport-Modi, in einer eigenen Auswahl (Häkchen oder Chips auf dem Bildschirm), immer oder nie. Meldet das Auto den
- * Fahrmodus als Zahl, lernt "Fahrmodus anlernen" im Modus Sport Individual, welche Zahl das ist.
+ * Sport-Modi, in einer eigenen Auswahl (Häkchen oder Chips auf dem Bildschirm), immer oder nie. Ein neuer Fahrmodus
+ * gilt erst nach DWELL_MS (beim Durchschalten springt das Kombi nicht hin und her), dann blendet die M-Anzeige weich
+ * über. Erkennt die App einen Modus nicht (oder falsch), lernt sie ihn: Chip des Modus lang drücken.
+ * Schaltblitz (shift.js): das Drehzahlband wird vor dem roten Bereich rot und blinkt am Schaltpunkt.
+ * Startanimation (intro.js) beim Erscheinen: im Stand Zeigerausschlag und M-Logo, sonst nur das Logo (nie falsche
+ * Werte während der Fahrt).
  *
  * Wo es gezeichnet wird:
  *   - im Kombi über den Cluster-Renderer aus dem Store (cluster.js), flüssig: die Zeiger animiert der Renderer des
@@ -21,7 +25,8 @@
  *     und Cut-outs des Cluster-Renderers halten auch andere Apps fern. Einzige Ausnahme: das Emblem oben in der
  *     Mitte (abschaltbar); die freie Mitte beginnt dann direkt darunter. Außerhalb der Instrumente ist die Fläche
  *     durchsichtig (Einstellung "Hintergrund").
- *   - Neue Check-Control-Meldung: die App tritt für eine Weile ganz zurück (Einstellung, Standard 30 s), BMWs
+ *   - Neue Check-Control-Meldung: sie erscheint in der freien Mitte, die M-Anzeige bleibt (Standard). Wahlweise
+ *     (Einstellung "ccHold" 10-120 s) tritt die App für eine Weile ganz zurück, BMWs
  *     eigene Anzeige kommt zurück. Während einer Warnung sperrt das Kombi die Fläche ohnehin selbst.
  *   - Nur echte Daten im Kombi, nie Demo-Daten. Laufender Motor ohne neue Drehzahl für 2,5 s (Daten bleiben aus):
  *     zurücktreten, damit nie ein eingefrorener Wert stehen bleibt. Auto aus: zurücktreten.
@@ -35,11 +40,14 @@ const { makeLayer, dropLayer } = require('./kit/record');
 const { Kombi } = require('./cluster');
 const Modes = require('./modes');
 const Ui = require('./ui');
+const Intro = require('./intro');
+const Gm = require('./geometry');
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const FES = 'de.bmw.infotainment.drivingexcitement.FES';
 const CCM = 'de.bmw.infotainment.checkcontrol.CheckControlMaster';
 const STALE_MS = 2500;
+const DWELL_MS = 1200;                  // so lange muss ein neuer Fahrmodus anliegen, bis er gilt
 
 /** Sport-Modus aus dem Fahrerlebnisschalter (Zahl oder Name): irgendein Sport-Modus (modes.js) */
 function sportOf(raw) {
@@ -82,17 +90,20 @@ function makeCore(host) {
             bg: settings.get('background') === 'black',
             smooth: settings.get('smooth') || 'anim',
             emblem: settings.get('emblem') !== 'off',
+            shift: settings.get('shift') || 'flash',
             // Feinjustage der Einpassung auf BMWs Bögen (Standard: vermessen)
             fit: { scale: Number(settings.get('fitScale')) || 116, x: Number(settings.get('fitX')) || 0, y: Number(settings.get('fitY')) || 0 },
         };
     };
     const drive = new Modes.DriveMode({ dataDir: host.dataDir, log });
+    // der Fahrmodus, nach dem entschieden wird: folgt drive.mode erst, wenn der DWELL_MS anliegt (der erste sofort)
+    const eff = { mode: null, seen: false, at: 0 };
     const cc = { known: null, active: new Set(), holdUntil: 0, last: '' };
     let rpmAt = 0;
     const now = () => Date.now();
 
     const car = new Car(host, ['speed', 'rpm', 'condition'], {
-        [FES]: { statusFESVehicleDynamicSwitchHMI: (v) => { if (drive.set(v && typeof v === 'object' ? v.actualValueModeDrivingExperience : v)) { log.info('Fahrmodus: ' + (drive.mode ? Modes.NAMES[drive.mode] : 'unbekannt')); decide(); } } },
+        [FES]: { statusFESVehicleDynamicSwitchHMI: (v) => { if (drive.set(v && typeof v === 'object' ? v.actualValueModeDrivingExperience : v)) { eff.at = now(); log.info('Fahrmodus: ' + (drive.mode ? Modes.NAMES[drive.mode] : 'unbekannt')); decide(); } } },
         [CCM]: { basicList: (v) => checkControl(v) },
         [Engine.SIGNAL[0]]: engine.handlers(),
     });
@@ -129,7 +140,7 @@ function makeCore(host) {
         changed();
     });
 
-    /* Check-Control: jede neue aktive Meldung lässt die App zurücktreten */
+    /* Check-Control: jede neue aktive Meldung lässt die App zurücktreten, wenn so eingestellt (Standard: nicht) */
     function checkControl(v) {
         const seen = new Set();
         const walk = (o) => {
@@ -145,7 +156,10 @@ function makeCore(host) {
         cc.active = seen; cc.known = true;
         // beim ersten Lesen nur zurücktreten, wenn schon Meldungen anstehen (der Fahrer soll sie sehen)
         if (fresh > 0) {
-            const s = Math.max(5, Number(settings.get('ccHold')) || 30);
+            // Standard "Nie": die Meldung erscheint in der freien Mitte (Cut-out), die M-Anzeige bleibt
+            const hold = Number(settings.get('ccHold')) || 0;
+            if (hold <= 0) { log.info('Check-Control: ' + fresh + ' neue Meldung(en), sichtbar in der freien Mitte; M-Anzeige bleibt'); return; }
+            const s = Math.max(5, hold);
             cc.holdUntil = now() + s * 1000;
             log.info('Check-Control: ' + fresh + ' neue Meldung(en)' + (first ? ' beim Start' : '') + ', Kombi für ' + s + ' s an BMW');
             decide();
@@ -160,12 +174,23 @@ function makeCore(host) {
 
     /* Ob das Kombi die M-Anzeige zeigt, und warum nicht */
     const state = { show: false, why: 'Start', kind: '', test: 0 };
+    /** Welche Startanimation beim Erscheinen: 'full' nur im Stand mit echten Daten, sonst 'logo'; null = keine */
+    function introKind() {
+        const set = settings.get('intro') || 'full', d = car.data();
+        if (set === 'off') return null;
+        return set === 'full' && !d.demo && (d.speed || 0) < 3 ? 'full' : 'logo';
+    }
     function decide() {
-        const t = now(), d = car.data(), w = Modes.wanted(settings);
-        let why = '';
-        if (w.none || (w.modes && !w.modes.length)) why = 'aus (Einstellung)';
-        else if (w.modes && w.modes.indexOf(drive.mode) < 0) why = Modes.wantedText(w) + (drive.mode ? ' (jetzt ' + Modes.NAMES[drive.mode] + ')' : drive.raw !== null ? ' (Fahrmodus ' + drive.raw + ' unbekannt)' : ' (Fahrmodus noch nicht gemeldet)');
-        else if (d.demo || settings.get('demo') === 'on' || !car.carPresent()) why = 'keine Daten vom Auto';
+        const t = now(), d = car.data(), w = Modes.wanted(settings), was = state.show;
+        if (drive.mode !== eff.mode && (!eff.seen || t - eff.at >= DWELL_MS)) { eff.mode = drive.mode; eff.seen = drive.raw !== null; }
+        const m = eff.mode;
+        // soft: der Grund ist Fahrmodus oder Einstellung (weich ausblenden), sonst Sicherheit (sofort)
+        let why = '', soft = false;
+        if (w.none || (w.modes && !w.modes.length)) { why = 'aus (Einstellung)'; soft = true; }
+        else if (w.modes && w.modes.indexOf(m) < 0) {
+            why = Modes.wantedText(w) + (m ? ' (jetzt ' + Modes.NAMES[m] + ')' : drive.raw !== null ? ' (Fahrmodus ' + drive.raw + ' unbekannt)' : ' (Fahrmodus noch nicht gemeldet)');
+            soft = true;
+        } else if (d.demo || settings.get('demo') === 'on' || !car.carPresent()) why = 'keine Daten vom Auto';
         else if (typeof d.condition === 'number' && d.condition <= 3) why = 'Auto aus';
         else if (cc.holdUntil > t) why = 'Check-Control: noch ' + Math.ceil((cc.holdUntil - t) / 1000) + ' s BMW-Anzeige';
         else if (typeof d.rpm === 'number' && d.rpm > 400 && rpmAt && t - rpmAt > STALE_MS) why = 'Drehzahl kommt nicht mehr';
@@ -174,7 +199,8 @@ function makeCore(host) {
             if (show !== state.show) log.info('Kombi ' + (show ? 'zeigt die M-Anzeige' : 'an BMW: ' + why));
             state.show = show; state.why = why;
         }
-        kombi.show(show);
+        // einblenden immer weich; ausblenden nur beim Fahrmodus/Einstellung, aus Sicherheitsgründen sofort
+        kombi.show(show, show || soft, show && !was ? introKind() : null);
     }
 
     const kombi = new Kombi({ log, app: 'm_cluster', opts });
@@ -208,11 +234,30 @@ function makeCore(host) {
         settings.set('mode', same(['sportInd']) ? 'sportInd' : same(['sport', 'sportInd', 'sportPlus']) ? 'sport' : cur.length ? 'custom' : 'off');
         return cur.indexOf(k) >= 0;
     }
-    /** jetzigen Fahrmodus als Sport Individual anlernen (oder wieder vergessen) */
-    function learn() {
-        const r = drive.learn();
+    /**
+     * Startanimation von Hand (Knopf): im Kombi, wenn es die M-Anzeige zeigt (Art wie beim Erscheinen), und immer in
+     * der Vorschau auf dem Bildschirm. Gibt eine Meldung zurück.
+     */
+    let introAt = 0;
+    function playIntro() {
+        introAt = now();
+        if (!state.show) return 'Startanimation in der Vorschau (Kombi zeigt gerade BMW)';
+        const k = introKind() || 'full';
+        if (!kombi.playIntro(k)) return 'Startanimation in der Vorschau (Kombi noch nicht verbunden)';
+        return k === 'full' ? 'Startanimation im Kombi' : 'Startanimation im Kombi (nur Logo: das Auto fährt)';
+    }
+    /** für die Vorschau: { kind, t } der laufenden Startanimation oder null */
+    function introNow() {
+        const k = kombi.introState();
+        if (k) return k;
+        const t = now() - introAt;
+        return introAt && t < Intro.T.total ? { kind: 'full', t } : null;
+    }
+    /** jetzigen Wert vom Auto als Fahrmodus k anlernen (Standard Sport Individual) oder wieder vergessen; gilt sofort */
+    function learn(k) {
+        const r = drive.learn(k);
         log.info('Fahrmodus anlernen: ' + r.text);
-        if (r.changed) decide();
+        if (r.changed) { eff.mode = drive.mode; eff.seen = true; decide(); }
         return r;
     }
     settings.onChange((k) => {
@@ -223,7 +268,7 @@ function makeCore(host) {
     setInterval(() => { try { decide(); if (state.show) kombi.update(snapshot(), 'slow'); } catch (e) { log.warn('Takt: ' + (e && e.stack || e)); } }, 250);
     decide();
     log.info('M Kombi ' + VERSION + ' läuft');
-    return { car, kombi, state, opts, snapshot, test, decide, engine, engineInfo, scaleSub, drive, toggle, learn, chooseMode, wanted: () => Modes.wanted(settings) };
+    return { car, kombi, state, opts, snapshot, test, decide, engine, engineInfo, scaleSub, drive, toggle, learn, chooseMode, playIntro, introNow, wanted: () => Modes.wanted(settings) };
 }
 
 /* ---------------- Bildschirm im Head Unit: Kopfzeile, Vorschau des Kombis, Karten (ui.js) ---------------- */
@@ -245,28 +290,48 @@ mgu.run({
         };
         const say = (text) => { toast = { text, until: Date.now() + 4000 }; };
         async function render() {
-            const st = core.snapshot(), o = core.opts();
+            let st = core.snapshot();
+            const o = core.opts(), it = core.introNow();
+            // Startanimation auch in der Vorschau: Zeigerausschlag wie im Kombi
+            if (it && it.kind === 'full') {
+                const fS = Intro.sweep(it.t, st.speed / Gm.SPEED_MAX), fR = Intro.sweep(it.t, st.rpm / 1000 / o.rpmMax);
+                if (fS !== null) st = Object.assign({}, st, { speed: fS * Gm.SPEED_MAX, rpm: fR * o.rpmMax * 1000 });
+            }
             const cv = ctx.canvas(Ui.W, Ui.H);
             const r = Ui.draw(cv, {
                 st, o, layers: staticLayers(), show: core.state.show, why: core.state.why, ks: core.kombi.status(), demo: st.demo,
                 drive: core.drive, wanted: core.wanted(), scale: { sub: core.scaleSub() }, version: VERSION,
+                press: press && !press.held ? { mode: press.k, k: Math.min(1, (Date.now() - press.at) / LONG_MS) } : null,
                 toast: toast && Date.now() < toast.until ? toast.text : null,
             });
             chips = r.chips;
             await ui.image('MAIN_GFX', cv);
         }
-        // Chips der Fahrmodi antippen (wo das Kit den Bildschirm zeichnet und Berührungen bekommt)
-        if (ui.onTap) {
-            ui.onTap((x, y) => {
+        // Chips der Fahrmodi (wo das Kit den Bildschirm zeichnet und Berührungen bekommt): antippen wählt den Modus
+        // an oder ab, lang drücken (LONG_MS) lernt den jetzigen Wert vom Auto als diesen Modus
+        const choose = (k) => { const on = core.chooseMode(k); say(Modes.NAMES[k] + (on ? ': M-Anzeige an' : ': M-Anzeige aus')); };
+        const LONG_MS = 700;
+        let press = null;
+        const endPress = () => { if (press) clearTimeout(press.timer); press = null; };
+        if (!ui.onTouch && ui.onTap) ui.onTap((x, y) => { const k = Ui.hit(chips, x, y); if (k) choose(k); });
+        if (ui.onTouch) ui.onTouch((phase, x, y) => {
+            if (phase === 1) {
+                endPress();
                 const k = Ui.hit(chips, x, y);
-                if (!k) return;
-                const on = core.chooseMode(k);
-                say(Modes.NAMES[k] + (on ? ': M-Anzeige an' : ': M-Anzeige aus'));
-            });
-        }
+                if (!k) return false;
+                const p = press = { k, x, y, held: false, at: Date.now() };
+                p.timer = setTimeout(() => { if (press === p) { p.held = true; say(core.learn(k).text); } }, LONG_MS);
+                return true;
+            }
+            if (!press) return false;
+            if (phase === 2 && (Math.abs(x - press.x) > 30 || Math.abs(y - press.y) > 30)) endPress();
+            else if (phase === 3) { const p = press; endPress(); if (!p.held) choose(p.k); }
+            return true;
+        });
         ui.onClick('BTN_TOGGLE', () => { core.toggle(); say(settings.get('mode') === 'off' ? 'M-Anzeige im Kombi aus' : 'M-Anzeige im Kombi an: ' + Modes.wantedText(core.wanted())); });
         ui.onClick('BTN_TEST', () => { core.test(); say('Testbild: 10 s schwarz im Kombi'); });
         ui.onClick('BTN_LEARN', () => { say(core.learn().text); });
+        ui.onClick('BTN_INTRO', () => { say(core.playIntro()); });
         if (ctx.settingsRow) {
             ctx.settingsRow({
                 label: 'Fahrmodus anlernen (Sport Individual)',

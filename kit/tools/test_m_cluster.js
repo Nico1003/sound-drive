@@ -399,6 +399,140 @@ const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, 
     assert.strictEqual(cr2.msgs.filter((m) => m.op === 'effect').length, 0);
     assert.strictEqual(k2.status().kind, 'error');
 });
+(SHADER_READY ? check : pending)('Kombi: überblendet beim Fahrmodus (u_fade), sofort ohne; Schaltblitz am Drehzahlband', () => {
+    const clk = { t: 7e6 }, q = [];
+    const timer = {
+        set: (fn, ms) => { const t = { fn, at: clk.t + ms }; q.push(t); return t; },
+        clear: (t) => { const i = q.indexOf(t); if (i >= 0) q.splice(i, 1); },
+        every: (fn, ms) => { const t = { fn, every: ms }; q.push(t); return t; },
+        stop: (t) => { const i = q.indexOf(t); if (i >= 0) q.splice(i, 1); },
+    };
+    const run = (ms) => { clk.t += ms; q.filter((t) => !t.every && t.at <= clk.t).forEach((t) => { q.splice(q.indexOf(t), 1); t.fn(); }); };
+    const o = { rpmMax: 8, redline: 7, bg: false, smooth: 'anim', emblem: true, shift: 'flash', fit: { scale: 116, x: 0, y: 0 } };
+    const log = { info() {}, warn() {}, error() {}, debug() {} };
+    const k = new Cl.Kombi({ log, app: 'm_cluster_test', opts: () => o, clock: () => clk.t, timer });
+    k.show(true);
+    const cr = ClientMod.ClusterRender.last;
+    cr.hello(HELLO);
+    const fx = cr.msgs.filter((m) => m.op === 'effect').map((m) => m.ref), img = cr.msgs.filter((m) => m.op === 'image').map((m) => m.ref);
+    assert(cr.msgs.some((m) => m.op === 'uniform' && m.name === 'u_fade' && m.v[0] === 1), 'u_fade nicht auf 1 angelegt');
+    const sets = () => cr.msgs.filter((m) => m.op === 'set');
+    // aus, weich: erst blendet u_fade aus, die Bildebenen in der Mitte, die Effektebenen am Ende
+    cr.msgs.length = 0;
+    k.show(false, true);
+    assert.strictEqual(sets().length, 0, 'sofort verborgen statt überblendet');
+    const an = cr.msgs.filter((m) => m.op === 'animate' && m.o.name === 'u_fade');
+    assert.strictEqual(an.length, 2); assert.strictEqual(an[0].o.keys[1][1], 0);
+    run(220); assert.deepStrictEqual(sets().map((m) => m.ref).sort(), img.slice().sort(), 'Bildebenen nicht in der Mitte verborgen');
+    run(300); assert(fx.every((r) => sets().some((m) => m.ref === r && m.o.visible === false)), 'Effektebenen am Ende nicht verborgen');
+    assert.strictEqual(k.status().kind, 'off');
+    // an, weich: u_fade auf 0, Effektebenen sichtbar, dann auf 1
+    cr.msgs.length = 0;
+    k.show(true, true);
+    assert(cr.msgs.some((m) => m.op === 'uniform' && m.name === 'u_fade' && m.v[0] === 0));
+    assert(fx.every((r) => sets().some((m) => m.ref === r && m.o.visible === true)));
+    assert(cr.msgs.some((m) => m.op === 'animate' && m.o.name === 'u_fade' && m.o.keys[1][1] === 1));
+    run(500); assert(img.every((r) => sets().some((m) => m.ref === r && m.o.visible === true)), 'Bildebenen nicht wieder da');
+    // weich aus, dann (Sicherheit) sofort: alles auf einmal verborgen, keine Zeitgeber mehr
+    k.show(false, true); cr.msgs.length = 0; k.show(true, false); k.show(false, false);
+    assert.strictEqual(sets().filter((m) => m.o.visible === false).length, fx.length + img.length, 'nicht sofort alles verborgen');
+    assert.strictEqual(q.length, 0, 'Zeitgeber übrig');
+    // Schaltblitz: unter redline - 1000 nichts, darüber steigend, am Schaltpunkt blinkt es (eigener Takt), danach aus
+    k.show(true, false);
+    const shiftV = () => { const u = cr.msgs.filter((m) => m.op === 'uniform' && m.name === 'u_shift'); return u.length ? u[u.length - 1] : null; };
+    cr.msgs.length = 0; clk.t += 100; k.update({ speed: 80, rpm: 5900 }, 'live'); assert.strictEqual(shiftV(), null, 'Schaltblitz zu früh');
+    clk.t += 100; k.update({ speed: 80, rpm: 6500 }, 'live');
+    assert(shiftV() && shiftV().ref === fx[1] && Math.abs(shiftV().v[0] - 2 / 3) < 0.01, 'Rot steigt nicht an: ' + JSON.stringify(shiftV()));
+    clk.t = Math.ceil(clk.t / 250) * 250; k.update({ speed: 80, rpm: 6900 }, 'live');
+    assert.strictEqual(shiftV().v[0], 1); assert.strictEqual(q.filter((t) => t.every).length, 1, 'kein Takt fürs Blinken');
+    clk.t += 125; q[0].fn(); assert.strictEqual(shiftV().v[0], require(path.join(APP, 'shift')).DIM, 'blinkt nicht');
+    clk.t += 100; k.update({ speed: 80, rpm: 3000 }, 'live');
+    assert.strictEqual(shiftV().v[0], 0); assert.strictEqual(q.length, 0, 'Takt läuft weiter');
+    o.shift = 'off'; cr.msgs.length = 0; clk.t += 100; k.update({ speed: 80, rpm: 6900 }, 'live'); assert.strictEqual(shiftV(), null, 'Schaltblitz trotz Aus');
+    o.shift = 'glow'; clk.t += 100; k.update({ speed: 80, rpm: 6950 }, 'live'); assert.strictEqual(shiftV().v[0], 1); assert.strictEqual(q.length, 0, '"ohne Blinken" blinkt');
+    k.close(); assert.strictEqual(q.length, 0);
+});
+(SHADER_READY ? check : pending)('Startanimation: Logo-Bilder im Emblem-Rechteck, Zeigerausschlag nur im Stand, Abbruch beim Losfahren', () => {
+    const I = require(path.join(APP, 'intro')), E = require(path.join(APP, 'emblem'));
+    const clk = { t: 9e6 }, q = [];
+    const timer = {
+        set: (fn, ms) => { const t = { fn, at: clk.t + ms }; q.push(t); return t; },
+        clear: (t) => { const i = q.indexOf(t); if (i >= 0) q.splice(i, 1); },
+        every: (fn, ms) => { const t = { fn, every: ms }; q.push(t); return t; },
+        stop: (t) => { const i = q.indexOf(t); if (i >= 0) q.splice(i, 1); },
+    };
+    // alle Zeitgeber bis t abarbeiten (Takte je every)
+    const run = (ms, step) => { const end = clk.t + ms; while (clk.t < end) { clk.t += step || 50; q.slice().forEach((t) => { if (t.every) t.fn(); else if (t.at <= clk.t) { q.splice(q.indexOf(t), 1); t.fn(); } }); } };
+    const o = { rpmMax: 6, redline: 5, bg: false, smooth: 'anim', emblem: true, shift: 'flash', fit: { scale: 116, x: 0, y: 0 } };
+    const log = { info() {}, warn() {}, error() {}, debug() {} };
+    const k = new Cl.Kombi({ log, app: 'm_cluster_test', opts: () => o, clock: () => clk.t, timer });
+    k.show(true, true, 'full');                      // vor der Verbindung: wartet bis zum Anlegen
+    const cr = ClientMod.ClusterRender.last;
+    cr.hello(HELLO);
+    const em = cr.msgs.filter((m) => m.op === 'image')[1], e = E.load(), fxR = cr.msgs.filter((m) => m.op === 'effect')[1].ref;
+    assert(k.introState() && k.introState().kind === 'full', 'Startanimation nach dem Anlegen nicht gestartet');
+    // Meldungen des Autos im Stand warten; die Zeiger laufen zum Ende (Drehzahl-Winkel kleiner als bei 0)
+    k.update({ speed: 0, rpm: 800 }, 'live');
+    run(I.T.up);
+    const angR = () => { const a = cr.msgs.filter((m) => m.op === 'animate' && m.ref === fxR && m.o.name === 'u_na'); return a[a.length - 1].o.keys[1][1]; };
+    assert(Math.abs(angR() - Gm.angleOf(1, 'rpm')) < 3, 'Zeiger nicht am Ende: ' + angR());
+    assert(cr.msgs.some((m) => m.op === 'uniform' && m.name === 'u_shift' && m.v[0] === 1), 'Band oben nicht rot');
+    // Logo: Bilder in Emblemgröße, am Ende genau das Emblem, Bildrate zurück
+    const px = cr.msgs.filter((m) => m.op === 'pixels' && m.ref === em.ref);
+    assert(px.length >= 10, 'zu wenige Logo-Bilder: ' + px.length);
+    px.forEach((m) => assert.strictEqual(m.n, e.w * e.h * 4));
+    run(I.T.total);
+    assert.strictEqual(k.introState(), null, 'Startanimation endet nicht');
+    assert.strictEqual(q.length, 0, 'Zeitgeber übrig');
+    assert(Math.abs(angR() - Gm.angleOf(800 / 6000, 'rpm')) < 2, 'nicht zurück auf dem echten Wert: ' + angR());
+    const lastPx = cr.layers.get(em.ref).px; assert(lastPx.equals(e.pixels), 'Emblem nach der Animation nicht wie vorher');
+    assert(cr.msgs.filter((m) => m.op === 'set' && m.ref === em.ref).some((m) => m.o.fps === 1));
+    // losfahren bricht ab: sofort echte Werte, Emblem ruhig
+    k.playIntro('full'); run(200);
+    cr.msgs.length = 0; clk.t += 50; k.update({ speed: 20, rpm: 1500 }, 'live');
+    assert.strictEqual(k.introState(), null, 'beim Losfahren nicht abgebrochen'); assert.strictEqual(q.length, 0);
+    assert(Math.abs(cr.msgs.filter((m) => m.op === 'animate' && m.ref === fxR && m.o.name === 'u_na')[0].o.keys[1][1] - Gm.angleOf(1500 / 6000, 'rpm')) < 2);
+    assert(cr.layers.get(em.ref).px.equals(e.pixels));
+    // nur Logo: keine Zeigeranimationen von ihr, Meldungen laufen weiter
+    k.playIntro('logo'); cr.msgs.length = 0; run(300);
+    assert.strictEqual(cr.msgs.filter((m) => m.op === 'animate').length, 0, 'Logo-Animation bewegt die Zeiger');
+    clk.t += 50; k.update({ speed: 30, rpm: 2500 }, 'live');
+    assert(cr.msgs.some((m) => m.op === 'animate' && m.ref === fxR), 'Meldungen warten bei der Logo-Animation');
+    // verborgen beendet sie
+    k.show(false, false); assert.strictEqual(k.introState(), null); assert.strictEqual(q.length, 0);
+    // die Bilder: erstes unsichtbar, Lichtreflex heller als das Emblem, alle ohne Pixel außerhalb des Rechtecks (gleiche Größe)
+    const fr = I.logoFrames(e), sum = (b) => { let n = 0; for (let i = 0; i < b.length; i += 4) n += b[i] * b[i + 3]; return n; };
+    assert.strictEqual(sum(fr[0]), 0, 'erstes Bild nicht leer');
+    assert(fr.some((b) => sum(b) > sum(e.pixels) * 1.05), 'kein Lichtreflex');
+    assert.strictEqual(fr[fr.length - 1], e.pixels);
+    assert.strictEqual(I.sweep(0, 0.2), 0); assert.strictEqual(I.sweep(I.T.up + 10, 0.2), 1); assert.strictEqual(I.sweep(I.T.sweep, 0.2), null);
+    assert(Math.abs(I.sweep(I.T.sweep - 1, 0.2) - 0.2) < 0.01);
+});
+check('Flüssig: Zeigerverlauf einer Fahrt bei 60 Bildern/s (Renderer-Modell, m_cluster_perf.js)', () => {
+    const Perf = require(path.join(ROOT, 'kit', 'tools', 'm_cluster_perf.js'));
+    const sc20 = { seconds: 46, period: { rpm: 50, speed: 50 }, jitter: 8, bunch: 0.05 };
+    const sc10 = { seconds: 46, period: { rpm: 100, speed: 100 }, jitter: 10, bunch: 0 };
+    const a = Perf.run(sc20, 12345, { smooth: 'anim' }), d = Perf.run(sc20, 12345, { smooth: 'direct' }), t = Perf.run(sc10, 777, { smooth: 'anim' });
+    ['R', 'L'].forEach((s) => {
+        assert(a[s].stallPct < 5, s + ': Zeiger stockt in ' + a[s].stallPct + ' % der Bilder');
+        assert(a[s].jumpPct < 2, s + ': Sprünge in ' + a[s].jumpPct + ' % der Bilder');
+        assert(a[s].lagMs <= 100, s + ': Verzug ' + a[s].lagMs + ' ms');
+        assert(a[s].seamDeg < 0.5, s + ': Ansatz ' + a[s].seamDeg + '°');
+        assert(t[s].stallPct < 5 && t[s].lagMs <= 160, s + ' bei 10 Hz: ' + JSON.stringify(t[s]));
+    });
+    assert(d.R.stallPct > 30, 'Vergleich "direkt" stockt nicht? ' + d.R.stallPct);
+    assert(a.cmdsPerS < 120, 'zu viele Befehle an den Renderer: ' + a.cmdsPerS + '/s');
+});
+check('Schaltblitz: Stufen je Drehzahl und Einstellung', () => {
+    const S = require(path.join(APP, 'shift'));
+    assert.strictEqual(S.level(3900, 5, 'flash', 0), 0);
+    assert.strictEqual(S.level(4000, 5, 'flash', 0), 0);
+    assert(Math.abs(S.level(4375, 5, 'flash', 0) - 0.5) < 1e-9);
+    assert.strictEqual(S.level(4800, 5, 'flash', 0), 1); assert.strictEqual(S.level(4800, 5, 'flash', 125), S.DIM);
+    assert.strictEqual(S.level(5200, 5, 'glow', 125), 1);
+    assert.strictEqual(S.level(5200, 5, 'off', 0), 0);
+    assert.strictEqual(S.blinking(4800, 5, 'flash'), true); assert.strictEqual(S.blinking(4700, 5, 'flash'), false); assert.strictEqual(S.blinking(4800, 5, 'glow'), false);
+});
 
 /* ---------- Kern: Sicherheitsregeln ---------- */
 check('Kern: nur echte Daten, Check-Control, Modus, eingefrorene Drehzahl, Auto aus', () => {
@@ -424,7 +558,12 @@ check('Kern: nur echte Daten, Check-Control, Modus, eingefrorene Drehzahl, Auto 
         const rpm = (r) => CDS.statusEngineSpeed2({ actualValueRPMEngineCrankshaft: r * 4 });
         rpm(850); V2.statusCarSpeed2({ speedVehicleCentreOfGravity: 0 });
         assert.strictEqual(shown(), true, 'mit Daten nicht gezeigt: ' + core.state.why);
-        // neue Check-Control-Meldung -> zurücktreten, nach der Haltezeit wieder
+        // Standard "Nie" (ccHold 0): die Meldung erscheint in der freien Mitte, die M-Anzeige bleibt
+        host.settings.set('ccHold', 0);
+        handlers['de.bmw.infotainment.checkcontrol.CheckControlMaster'].basicList({ list: [{ ccmId: 55, activeState: 'AKTIV' }] });
+        assert.strictEqual(shown(), true, 'bei "Nie" trotzdem zurückgetreten: ' + core.state.why);
+        host.settings.set('ccHold', 30);
+        // eingestellt (30 s): neue Check-Control-Meldung -> zurücktreten, nach der Haltezeit wieder
         handlers['de.bmw.infotainment.checkcontrol.CheckControlMaster'].basicList({ list: [{ ccmId: 77, activeState: 'AKTIV' }] });
         assert.strictEqual(shown(), false, 'bei Check-Control gezeigt');
         assert(/Check-Control/.test(core.state.why));
@@ -442,16 +581,36 @@ check('Kern: nur echte Daten, Check-Control, Modus, eingefrorene Drehzahl, Auto 
         assert.strictEqual(shown(), false, 'eingefrorene Drehzahl gezeigt');
         rpm(900); assert.strictEqual(shown(), true);
         // Fahrmodi: aus, alle Sport-Modi, nur Sport Individual (Standard), eigene Auswahl, Anlernen, an/aus
-        const FES = handlers['de.bmw.infotainment.drivingexcitement.FES'].statusFESVehicleDynamicSwitchHMI;
+        const FES0 = handlers['de.bmw.infotainment.drivingexcitement.FES'].statusFESVehicleDynamicSwitchHMI;
+        // ein neuer Fahrmodus gilt erst nach 1,2 s (Drehzahl kommt weiter, sonst greift "eingefroren")
+        const FES = (v) => { FES0(v); now += 1300; rpm(900); };
         host.settings.set('mode', 'off'); assert.strictEqual(shown(), false);
         host.settings.set('mode', 'sport'); assert.strictEqual(shown(), false);
         assert(/noch nicht gemeldet/.test(core.state.why), core.state.why);
-        FES({ actualValueModeDrivingExperience: 'SPORT' });
-        assert.strictEqual(shown(), true, 'im Sport-Modus nicht gezeigt');
+        FES0({ actualValueModeDrivingExperience: 'SIGNAL_UNBEFUELLT' });
+        assert(/noch nicht gemeldet/.test(core.state.why), 'Platzhalter als Fahrmodus genommen: ' + core.state.why);
+        FES0({ actualValueModeDrivingExperience: 'SPORT_DYNAMIC' });
+        assert.strictEqual(shown(), true, 'erster Fahrmodus (Sport) nicht sofort gezeigt');
         host.settings.set('mode', 'sportInd'); assert.strictEqual(shown(), false, 'Sport statt Sport Individual gezeigt');
         assert(/nur in Sport Individual \(jetzt Sport\)/.test(core.state.why), core.state.why);
+        // Durchschalten: kurz Sport Individual, dann gleich weiter -> das Kombi bleibt ruhig
+        FES0({ actualValueModeDrivingExperience: 'SPORT_INDIVIDUAL' }); now += 600; rpm(900);
+        assert.strictEqual(shown(), false, 'vor Ablauf der Wartezeit gezeigt');
+        FES0({ actualValueModeDrivingExperience: 'SPORT_DYNAMIC' }); now += 800; rpm(900);
+        assert.strictEqual(shown(), false, 'beim Durchschalten gezeigt');
         FES({ actualValueModeDrivingExperience: 'SPORT_INDIVIDUAL' });
         assert.strictEqual(shown(), true, 'in Sport Individual nicht gezeigt');
+        // weich: Wechsel des Fahrmodus blendet über, Check-Control sofort
+        const calls = [], show0 = core.kombi.show.bind(core.kombi);
+        core.kombi.show = (on, fade) => { calls.push([on, !!fade]); show0(on, fade); };
+        FES({ actualValueModeDrivingExperience: 'COMFORT' }); shown();
+        assert.deepStrictEqual(calls[calls.length - 1], [false, true], 'Fahrmodus nicht überblendet');
+        FES({ actualValueModeDrivingExperience: 'SPORT_INDIVIDUAL' }); shown();
+        assert.deepStrictEqual(calls[calls.length - 1], [true, true]);
+        handlers['de.bmw.infotainment.checkcontrol.CheckControlMaster'].basicList({ list: [{ ccmId: 99, activeState: 'AKTIV' }] });
+        assert.deepStrictEqual(calls[calls.length - 1], [false, false], 'Check-Control nicht sofort');
+        core.kombi.show = show0;
+        now += 31000; rpm(900); assert.strictEqual(shown(), true, 'nach Check-Control nicht zurück');
         FES({ actualValueModeDrivingExperience: 'COMFORT' }); assert.strictEqual(shown(), false);
         // als Zahl: erst unbekannt welcher Sport-Modus, nach dem Anlernen Sport Individual; nochmal vergisst
         FES({ actualValueModeDrivingExperience: 2 }); assert.strictEqual(shown(), false);
@@ -466,6 +625,16 @@ check('Kern: nur echte Daten, Check-Control, Modus, eingefrorene Drehzahl, Auto 
         assert.strictEqual(core.chooseMode('comfort'), false); assert.strictEqual(host.settings.get('mode'), 'sportInd');
         core.chooseMode('sportInd'); assert.strictEqual(host.settings.get('mode'), 'off', 'nichts gewählt ist aus');
         ['sport', 'sportInd', 'sportPlus'].forEach((k) => core.chooseMode(k)); assert.strictEqual(host.settings.get('mode'), 'sport');
+        // Startanimation beim Erscheinen: im Stand mit Zeigerausschlag, in Fahrt nur Logo, abschaltbar
+        const kinds = [], show1 = core.kombi.show.bind(core.kombi);
+        core.kombi.show = (on, fade, intro) => { if (intro) kinds.push(intro); show1(on, fade, intro); };
+        host.settings.set('mode', 'off'); shown(); host.settings.set('mode', 'on'); shown();
+        V2.statusCarSpeed2({ speedVehicleCentreOfGravity: 60 / 0.015625 }); rpm(1500);
+        host.settings.set('mode', 'off'); shown(); host.settings.set('mode', 'on'); shown();
+        host.settings.set('intro', 'off'); host.settings.set('mode', 'off'); shown(); host.settings.set('mode', 'on'); shown();
+        assert.deepStrictEqual(kinds, ['full', 'logo'], 'Startanimationen: ' + JSON.stringify(kinds));
+        core.kombi.show = show1; host.settings.set('intro', 'full'); host.settings.set('mode', 'sport');
+        V2.statusCarSpeed2({ speedVehicleCentreOfGravity: 0 }); rpm(900);
         // Kombi an/aus merkt sich die Auswahl
         core.toggle(); assert.strictEqual(host.settings.get('mode'), 'off'); core.toggle(); assert.strictEqual(host.settings.get('mode'), 'sport');
         host.settings.set('mode', 'on'); assert.strictEqual(shown(), true, 'Immer: in Comfort nicht gezeigt');
@@ -552,6 +721,18 @@ check('Fahrmodi: Namen und Zahlen erkannt, Auswahl, Anlernen gemerkt', () => {
     assert(a.learn().changed); assert.strictEqual(a.mode, 'sportInd');
     const b = new M.DriveMode({ dataDir: TMP }); b.set('3'); assert.strictEqual(b.mode, 'sportInd', 'Anlernen nicht gemerkt');
     const c = new M.DriveMode({}); c.set('SPORT_INDIVIDUAL'); assert(/schon am Namen/.test(c.learn().text));
+    // G42: Namen aus den Logs, Platzhalter sind kein Wert
+    assert.strictEqual(M.modeOf('SPORT_DYNAMIC'), 'sport'); assert.strictEqual(M.modeOf('COMFORT'), 'comfort');
+    ['SIGNAL_UNBEFUELLT', 'SIGNAL_UNGUELTIG', '', '  '].forEach((v) => assert.strictEqual(M.modeOf(v), null, v));
+    const g = new M.DriveMode({}); assert.strictEqual(g.set('SIGNAL_UNBEFUELLT'), false); assert.strictEqual(g.raw, null, 'Platzhalter gemerkt');
+    assert.strictEqual(g.learn('sport').ok, false, 'Platzhalter angelernt');
+    // jeden Modus anlernen: Wert als Eco Pro, umlernen, vergessen; schon am Namen erkannt
+    g.set('SPORT_DYNAMIC'); assert(/schon am Namen/.test(g.learn('sport').text));
+    assert(/als Sport Individual gemerkt/.test(g.learn('sportInd').text)); assert.strictEqual(g.mode, 'sportInd');
+    assert(/als Sport Plus gemerkt/.test(g.learn('sportPlus').text)); assert.strictEqual(g.mode, 'sportPlus');
+    assert(/vergessen: jetzt Sport$/.test(g.learn('sportPlus').text)); assert.strictEqual(g.mode, 'sport');
+    g.set(99); assert.strictEqual(g.mode, null); assert(/als Eco Pro gemerkt/.test(g.learn('eco').text)); assert.strictEqual(g.mode, 'eco');
+    g.set(2); assert(/ist schon Sport/.test(g.learn('sport').text));
 });
 check('Bildschirm: Kopfzeile, Vorschau, Karten, Chips antippbar (Canvas und Recorder)', () => {
     const Ui = require(path.join(APP, 'ui')), M = require(path.join(APP, 'modes'));
@@ -559,7 +740,7 @@ check('Bildschirm: Kopfzeile, Vorschau, Karten, Chips antippbar (Canvas und Reco
     const dm = new M.DriveMode({}); dm.set('SPORT');
     const o = { rpmMax: 6, redline: 5, fit: { scale: 116, x: 0, y: 0 }, emblem: true };
     const model = (extra) => Object.assign({ st: { speed: 74, rpm: 2100 }, o, show: false, why: 'nur in Sport Individual (jetzt Sport)', ks: { kind: 'off', text: 'Kombi: BMW-Anzeige' },
-        drive: dm, wanted: { modes: ['sportInd'] }, scale: { sub: 'rot ab 5000 · Diesel erkannt' }, version: '1.2.0', toast: 'Hallo' }, extra || {});
+        drive: dm, wanted: { modes: ['sportInd'] }, scale: { sub: 'rot ab 5000 · Diesel erkannt' }, version: '1.3.0', toast: 'Hallo' }, extra || {});
     const cv = new Canvas(Ui.W, Ui.H);
     const r = Ui.draw(cv, model());
     assert.strictEqual(r.chips.length, 5);
@@ -573,6 +754,16 @@ check('Bildschirm: Kopfzeile, Vorschau, Karten, Chips antippbar (Canvas und Reco
     assert(lit(80, 15, 200, 45) > 50, 'Name in der Kopfzeile fehlt');
     assert(lit(40, 500, 1560, 590) > 500, 'Karten fehlen');
     assert(lit(150, 70, 1450, 490) > 2000, 'Vorschau fehlt');
+    // Schaltblitz in der Vorschau: bei hoher Drehzahl rote Bandpunkte rechts, bei niedriger keine
+    const reds = (c) => { let n = 0; for (let y = 70; y < 490; y++) for (let x = 800; x < 1500; x++) { const i = (y * Ui.W + x) * 4; if (c.d[i] > 200 && c.d[i + 1] < 90 && c.d[i + 2] < 90) n++; } return n; };
+    const cvH = new Canvas(Ui.W, Ui.H); Ui.draw(cvH, model({ st: { speed: 74, rpm: 4900 }, now: 0, toast: null }));
+    const cvL = new Canvas(Ui.W, Ui.H); Ui.draw(cvL, model({ st: { speed: 74, rpm: 4900 }, now: 0, toast: null, o: Object.assign({}, o, { shift: 'off' }) }));
+    assert(reds(cvH) > reds(cvL) + 200, 'Schaltblitz in der Vorschau fehlt: ' + reds(cvH) + ' / ' + reds(cvL));
+    // lang drücken: Fortschrittsbalken im Chip; Fahrmodus unbekannt: Hinweis
+    const cvP = new Canvas(Ui.W, Ui.H), rP = Ui.draw(cvP, model({ press: { mode: 'eco', k: 1 }, toast: null }));
+    const eco = rP.chips.filter((c) => c.mode === 'eco')[0], by = eco.y + 6 + 32 - 4;
+    let bar = 0; for (let x = Math.round(eco.x + 6); x < eco.x + eco.w - 6; x++) { const i = (by * Ui.W + x) * 4; if (cvP.d[i + 2] > 150) bar++; }
+    assert(bar > eco.w * 0.7, 'Fortschrittsbalken fehlt: ' + bar);
     // derselbe Bildschirm über den Recorder (GPU-Weg) mit statischen Ebenen, alle Zustände
     [{ show: true, ks: { kind: 'on', text: 'Kombi: M-Anzeige aktiv' } }, { ks: { kind: 'error', text: 'Fehler' } }, { wanted: { none: true }, drive: new M.DriveMode({}), toast: null },
         { wanted: { all: true }, demo: true }].forEach((x) => {
@@ -602,7 +793,10 @@ check('app.json: Version, Einstellungen, Signale, Hinweis auf das Tool', () => {
     assert(/Cluster-Renderer/.test(j.description), 'Beschreibung nennt das nötige Tool nicht');
     assert.deepStrictEqual(j.mguHmi, ['ID7']);
     const keys = j.settings.map((s) => s.key);
-    ['mode', 'modeComfort', 'modeEco', 'modeSport', 'modeSportInd', 'modeSportPlus', 'engine', 'rpmMax', 'redline', 'ccHold', 'background', 'emblem', 'fitScale', 'fitX', 'fitY', 'smooth', 'demo'].forEach((k) => assert(keys.indexOf(k) >= 0, 'Einstellung ' + k));
+    ['mode', 'modeComfort', 'modeEco', 'modeSport', 'modeSportInd', 'modeSportPlus', 'engine', 'rpmMax', 'redline', 'ccHold', 'background', 'emblem', 'shift', 'intro', 'fitScale', 'fitX', 'fitY', 'smooth', 'demo'].forEach((k) => assert(keys.indexOf(k) >= 0, 'Einstellung ' + k));
+    // Check-Control: Standard "Nie" (Meldungen in der freien Mitte), einmal auch für gespeicherte 30 s
+    const cch = j.settings.filter((x) => x.key === 'ccHold')[0];
+    assert.strictEqual(cch.default, 0); assert(cch.reset >= 1); assert(cch.steps.indexOf(0) >= 0 && cch.labels['0'], 'ccHold: "Nie" fehlt');
     // Standard: nur in Sport Individual, einmal auch für Autos mit der alten Einstellung ("reset")
     const mode = j.settings.filter((x) => x.key === 'mode')[0];
     assert.strictEqual(mode.default, 'sportInd'); assert(mode.reset >= 1, 'neuer Standard erreicht gespeicherte Einstellungen nicht');

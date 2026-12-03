@@ -73,6 +73,12 @@ let client = null, rx = '';
 const send = (m) => client.write(JSON.stringify(m) + '\n');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const last = () => statuses[statuses.length - 1] || {};
+// warten, bis cond() gilt (höchstens ms): der Python-Player startet je nach Rechner in 1-3 s
+async function waitFor(cond, ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (cond()) return true; await sleep(50); }
+  return cond();
+}
 
 async function connect() {
   for (let i = 0; i < 50; i++) {
@@ -108,7 +114,7 @@ async function connect() {
   client.write('das ist kein JSON\n{"op":\n');           // kaputte Nachrichten
   send({ op: 'config', cfg: { profile: 'turbo5', volume: 0.6, enabled: true, device: 'smartx:Media_Overlay_Converter_Source_CF_24_MONO' } });
   const feed = setInterval(() => send({ op: 'params', rpm: 2200, load: 0.4, speed: 70, overrun: false }), 40);
-  await sleep(1500);
+  await waitFor(() => last().playing && last().profile === 'turbo5' && last().outRate === 24000 && last().rt === 'ja', 8000);
   ok(last().playing && last().profile === 'turbo5', 'spielt nach Einstellungen und Fahrzeugdaten (' + last().device + ', playing ' + last().playing + ', Profil ' + last().profile + ')');
   ok(last().outRate === 24000 && last().rt === 'ja', 'Overlay-Format 24 kHz, Player mit Echtzeit');
   clearInterval(feed);

@@ -10,7 +10,7 @@
  *     hell leuchtenden roten Kante, seitlich um den Zeiger herum auslaufend.
  * Gezeichnet in Zeichenkoordinaten; je Seite auf BMWs Bögen eingepasst (art.sideS / geometry.place).
  *
- *   drawDynamic(cv, st, opts)   st: { speed, rpm } (Digitaltempo und Gang zeigt BMW selbst)
+ *   drawDynamic(cv, st, opts)   st: { speed, rpm } (Digitaltempo und Gang zeigt BMW selbst); opts.shift 0..1 Schaltblitz
  *   drawFrame(cv, st, opts)     Hintergrund, Ebenen und bewegte Teile; opts.layers { base, top } (sonst direkt gezeichnet)
  */
 const Gm = require('./geometry');
@@ -25,26 +25,31 @@ const NEEDLE_LEN = { L: 70, R: 100 };
  * gemessen: schwarzer Spalt von 12 px innen an der Innenlinie, dann eine hell leuchtende Kante (2 px), darüber ein
  * Grauverlauf von etwa 155 auf fast 0 über 18 px. */
 const BAND = { gap: 12, peak: 135, depth: 19 };
-function band(S, side, aN, scale, flat) {
+function band(S, side, aN, scale, flat, shift) {
+    // Schaltblitz (shift.js): das Band rot wie im Shader (Rot 1.0 / 0.2 / 0.13, die Kante heller)
+    const sh = Math.max(0, Math.min(1, shift || 0));
+    const tint = (v) => (sh > 0 ? [Math.round(v + (255 * (0.6 + 0.4 * v / 255) - v) * sh), Math.round(v + (51 * (0.6 + 0.4 * v / 255) - v) * sh), Math.round(v + (33 * (0.6 + 0.4 * v / 255) - v) * sh), 255] : [v, v, v, 255]);
     const a0 = Gm.angleOf(0, scale);
     if (a0 - aN < 0.3) return;
     const at = (a, d) => Gm.at(a, Gm.rc(a, side) - d, side);
-    const line = (d) => { const P = []; for (let a = a0; a >= aN - 1e-9; a -= 0.5) P.push(at(a, d)); P.push(at(aN, d)); return P; };
+    const line = (d) => { const P = [], st = flat ? 0.5 : 1.5; for (let a = a0; a >= aN - 1e-9; a -= st) P.push(at(a, d)); P.push(at(aN, d)); return P; };
     const e = Gm.RIM + BAND.gap;
     // zum Zeiger hin heller (gemessen: am Anfang ~105, am Zeiger ~185 direkt an der Kante)
-    const span = a0 - aN, step = Math.max(0.5, span / 40);
+    // flat (Textur fürs Kombi, einmal): fein; live (Bildschirm, je Bild): gröber, sieht verkleinert gleich aus und
+    // spart etwa zwei Drittel der Zeichenbefehle
+    const span = a0 - aN, step = flat ? Math.max(0.5, span / 40) : Math.max(1, span / 18), dk = flat ? 2 : 3;
     for (let a = a0; a > aN + 1e-9; a -= step) {
         const b = Math.max(aN, a - step), t = (a0 - (a + b) / 2) / Math.max(1e-6, span), fade = Math.min(1, (a0 - b) / 2.5);
         // flat: gleichmäßig hell (der Shader des Kombis rechnet Anstieg und Anfang selbst)
         const peak = flat ? 185 : (100 + 85 * Math.pow(t, 1.5)) * fade;
-        for (let k = 0; k < BAND.depth; k += 2) {
+        for (let k = 0; k < BAND.depth; k += dk) {
             const v = Math.round(peak * (1 - k / BAND.depth) + 8 * (flat ? 1 : fade));
-            S.fill([at(a, e + 1 + k), at(b, e + 1 + k), at(b, e + 3.6 + k), at(a, e + 3.6 + k)], [v, v, v, 255]);
+            S.fill([at(a, e + 1 + k), at(b, e + 1 + k), at(b, e + 1.6 + dk + k), at(a, e + 1.6 + dk + k)], tint(v));
         }
     }
     const G = line(e - 1.5), H2 = line(Gm.RIM + 1.5);
     S.fill(G.concat(H2.reverse()), [12, 12, 12, 255]);                         // dunkler Spalt
-    S.polyline(line(e), 3, [252, 252, 252, 255]);
+    S.polyline(line(e), 3, tint(252));
 }
 
 /* ---------- Zeiger ----------
@@ -174,7 +179,7 @@ function drawDynamic(cv, st, opts) {
         // das Glühen nur im Stand: ab etwa 2 km/h blendet es aus, ab 10 km/h ist es weg (beide Instrumente)
         const still = Glow.standstill(st.speed || 0);
         glow(SL, 'L', aS, still); glow(SR, 'R', aR, still, o.rpmMax);
-        band(SL, 'L', aS, 'speed'); band(SR, 'R', aR, 'rpm');
+        band(SL, 'L', aS, 'speed'); band(SR, 'R', aR, 'rpm', false, o.shift);
     }
     if (o.stage === 'glow') return;
     needle(SL, 'L', aS); needle(SR, 'R', aR, o.rpmMax);

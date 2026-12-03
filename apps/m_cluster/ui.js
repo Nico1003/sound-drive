@@ -5,7 +5,8 @@
  *   Fahrmodus (was das Auto meldet) | M-Anzeige in (die gewählten Fahrmodi als Chips, antippbar) |
  *   Drehzahlskala (bis, rot ab, Motor) | Kombi (zeigt die M-Anzeige oder warum nicht).
  *
- *   draw(cv, m)      zeichnet alles; m = { st, o, layers, show, why, ks, demo, drive, wanted, scale, toast, version }
+ *   draw(cv, m)      zeichnet alles; m = { st, o, layers, show, why, ks, demo, drive, wanted, scale, toast, version,
+ *                    press: { mode, k } (Chip wird lang gedrückt: Fortschritt 0..1), now (ms, für den Schaltblitz) }
  *                    -> { chips: [{ x, y, w, h, mode }] } für hit()
  *   hit(chips, x, y) -> Fahrmodus des angetippten Chips oder null
  *   layers(make, o)  statische Ebenen der Vorschau in der Größe des Bildschirms (make = record.makeLayer)
@@ -16,6 +17,7 @@ const Gm = require('./geometry');
 const Art = require('./art');
 const View = require('./view');
 const Modes = require('./modes');
+const Shift = require('./shift');
 
 const W = 1600, H = 600;
 const K = 0.7;                                      // Kombi 1920 x 720 -> 1344 x 504
@@ -110,6 +112,8 @@ function modeCard(cv, x, w, m) {
         const size = 14, label = fit(cv, Modes.SHORT[k], size, f('bold'), cw - 10);
         cv.text(label, cx + cw / 2, y + 21, size, on ? '#ffffff' : COL.sub, f('bold', { align: 'center' }));
         if (k === cur) cv.roundRect(cx + cw / 2 - 14, y + h + 6, 28, 3, 1.5, on ? '#ffffff' : COL.wait);
+        // lang drücken: ein Balken unten im Chip füllt sich bis zum Anlernen
+        if (m.press && m.press.mode === k) cv.roundRect(cx + 4, y + h - 5, Math.max(3, (cw - 8) * m.press.k), 3, 1.5, on ? '#ffffff' : COL.mLight);
         chips.push({ x: cx, y: y - 6, w: cw, h: h + 14, mode: k });
     });
     return chips;
@@ -124,7 +128,8 @@ function readout(cv, cx, cy, value, unit) {
 function draw(cv, m) {
     const o = m.o || {};
     cv.clear(COL.bg);
-    View.drawFrame(cv, m.st, { k: K, ox: OX, oy: OY, layers: m.layers, rpmMax: o.rpmMax, redline: o.redline, fit: o.fit, emblem: o.emblem });
+    const shift = Shift.level(m.st.rpm || 0, o.redline || 7, o.shift || 'flash', m.now === undefined ? Date.now() : m.now);
+    View.drawFrame(cv, m.st, { k: K, ox: OX, oy: OY, layers: m.layers, rpmMax: o.rpmMax, redline: o.redline, fit: o.fit, emblem: o.emblem, shift: shift });
     readout(cv, OX + 470 * K, OY + 420 * K, String(Math.round(m.st.speed || 0)), 'km/h');
     readout(cv, OX + 1450 * K, OY + 420 * K, String(Math.round((m.st.rpm || 0) / 50) * 50), 'U/min');
     header(cv, m);
@@ -137,7 +142,8 @@ function draw(cv, m) {
     valueCard(cv, xs[0], CARD.w[0], 'FAHRMODUS',
         d.mode ? Modes.NAMES[d.mode] : d.raw !== null && d.raw !== undefined ? 'Unbekannt' : 'Noch nicht gemeldet',
         d.raw === null || d.raw === undefined ? 'Signal vom Fahrerlebnisschalter fehlt noch'
-            : 'Wert vom Auto: ' + d.raw + (d.learnedAs && d.learnedAs(d.raw) ? ' · angelernt' : ''),
+            : !d.mode ? 'Wert ' + d.raw + ' · Chip lang drücken lernt ihn'
+                : 'Wert vom Auto: ' + d.raw + (d.learnedAs && d.learnedAs(d.raw) ? ' · angelernt' : ''),
         d.mode ? (curOk ? COL.on : COL.dim) : null);
     const chips = modeCard(cv, xs[1], CARD.w[1], m);
     const sc = m.scale || {};

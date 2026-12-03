@@ -61,14 +61,25 @@ vorige Auswahl wieder her.
 Den Fahrmodus liest die App aus `FES.statusFESVehicleDynamicSwitchHMI` (`actualValueModeDrivingExperience`,
 `apps/m_cluster/modes.js`):
 
-- Kommt er als **Name**, z. B. `SPORT_INDIVIDUAL`, `SPORT_PLUS` oder `ECO_PRO`, wird er direkt erkannt.
+- Kommt er als **Name**, wird er direkt erkannt: jeder Name mit `SPORT` und `INDIV` als Sport Individual,
+  `SPORT_PLUS` als Sport Plus, sonst `SPORT…` als Sport, `ECO…` als Eco Pro, `COMFORT`/`ADAPTIV`/… als Comfort.
+- **Was der G42 meldet** (aus den QR-Logs von Sound Drive, iDrive 7): Namen, nämlich `COMFORT` und `SPORT_DYNAMIC`
+  (Sport); beim Start kurz `SIGNAL_UNBEFUELLT`. Solche `SIGNAL_…`-Platzhalter gelten als „kein Wert“, nicht als
+  unbekannter Modus. Wie Sport Individual und Eco Pro heißen, steht in keinem der Logs (geloggt wurde nur der erste
+  Wert je Fahrt).
 - Kommt er als **Zahl**, sind nur die Gruppen bekannt: 1–3, 15, 16, 23, 28 Sport; 4–6, 10, 17–22 Comfort; 7–9 Eco
   Pro. Welche Zahl Sport Individual ist, ist nirgends veröffentlicht.
-- **Fahrmodus anlernen:** Im Modus Sport Individual den Knopf „Fahrmodus anlernen (Sport Individual)“ drücken
-  (auch ganz unten in den Einstellungen). Die App merkt sich den jetzigen Wert in `drivemodes.json` im Datenordner.
-  Nochmal drücken vergisst ihn wieder.
+- **Fahrmodus anlernen:** Im jeweiligen Modus den **Chip dieses Modus lang drücken** (0,7 s; ein Balken im Chip
+  füllt sich). Die App merkt sich den jetzigen Wert vom Auto als diesen Modus in `drivemodes.json` im Datenordner,
+  auch wenn sie ihn am Namen anders erkannt hätte. Nochmal lang drücken vergisst ihn wieder. Für Sport Individual
+  geht es auch mit dem Knopf „Fahrmodus anlernen (Sport Individual)“ (und ganz unten in den Einstellungen). Meldet
+  das Auto Sport und Sport Individual mit demselben Wert, kann die App die beiden nicht unterscheiden.
 - Ist der Modus unbekannt oder noch nicht gemeldet, kommt die M-Anzeige nur bei „Immer“. Die Karte **Fahrmodus** auf
   dem Bildschirm zeigt den Wert, den das Auto meldet.
+- **Ruhig beim Durchschalten:** Ein neuer Fahrmodus gilt erst, wenn er 1,2 s anliegt. Wer mit der Taste durch
+  Sport Individual hindurch weiterschaltet, sieht das Kombi nicht kurz umspringen. Dann **blendet** die M-Anzeige
+  weich über (0,4 s; der rote Bereich und das Emblem wechseln in der Mitte davon). Aus Sicherheitsgründen
+  (Daten weg, Auto aus, Check-Control falls eingestellt) tritt sie weiterhin **sofort** zurück.
 
 ## Der Bildschirm im Head Unit
 
@@ -81,12 +92,13 @@ Den Fahrmodus liest die App aus `FES.statusFESVehicleDynamicSwitchHMI` (`actualV
 - **Vorschau:** das Kombi verkleinert, mit denselben Teilen wie im Kombi. Innen stehen Tempo und Drehzahl als Zahl;
   die gibt es nur hier, im Kombi zeigt BMW dort seine eigene Anzeige.
 - **Karten:**
-  - **Fahrmodus:** was das Auto meldet, mit dem Rohwert; „angelernt“, wenn die Zahl angelernt ist.
+  - **Fahrmodus:** was das Auto meldet, mit dem Rohwert; „angelernt“, wenn der Wert angelernt ist; bei einem
+    unbekannten Wert der Hinweis aufs Anlernen.
   - **M-Anzeige im Kombi:** die Fahrmodi als Chips. Blau ist gewählt, der Strich darunter markiert den jetzigen Modus.
-    Antippen schaltet einen Modus um (Touchscreen).
+    Antippen schaltet einen Modus um, lang drücken lernt den jetzigen Wert vom Auto als diesen Modus (Touchscreen).
   - **Drehzahlskala:** bis, rot ab und der Motor.
   - **Kombi:** ob es die M-Anzeige zeigt, und wenn nicht, warum.
-- **Knöpfe:** Kombi an/aus, Testbild 10 s, Fahrmodus anlernen, Einstellungen.
+- **Knöpfe:** Kombi an/aus, Testbild 10 s, Fahrmodus anlernen, Startanimation zeigen, Einstellungen.
 - Die Einstellungen sind in Gruppen geordnet: Fahrmodi auswählen, Drehzahlskala, Einpassung auf BMWs Bögen,
   Erweitert.
 
@@ -142,6 +154,20 @@ Die Skala richtet sich nach dem Motor:
   den Ziffern
 - rote Zeiger mit hellem Kern und Lichthof, ein glänzend graues Band von 0 bis zum Zeiger; im Stand ein rotes
   Punktraster-Glühen um die Zeiger (ab etwa 2 km/h blendet es aus)
+- **Schaltblitz** (`shift.js`): ab 1000 U/min vor dem roten Bereich färbt sich das Drehzahlband zunehmend rot, ab
+  250 U/min davor (Schaltpunkt) blinkt es mit 4 Hz. Beim Diesel mit Rot ab 5000 also ab 4000 rot, ab 4750 blinkend.
+  Nur das Band innen im Drehzahlmesser, wo die App ohnehin zeichnet; Kontrollleuchten und Mitte bleiben frei.
+  Einstellbar: blinkend, nur rot oder aus.
+- **Startanimation** (`intro.js`) beim Erscheinen der M-Anzeige (beim Start und beim Wechsel in einen gewählten
+  Fahrmodus):
+  - **im Stand:** beide Zeiger laufen einmal bis zum Skalenende und zurück auf den echten Wert (1,4 s, wie beim
+    Motorstart der M-Modelle), oben färbt sich das Drehzahlband rot; dazu das Logo;
+  - **M-Logo:** das Emblem oben in der Mitte zoomt von 82 % auf und blendet ein, dann läuft ein schräger Lichtreflex
+    darüber (1,3 s). Es bleibt in seinem Rechteck, die freie Mitte darunter wird nie berührt;
+  - **in Fahrt nur das Logo**, damit nie falsche Werte im Kombi stehen. Fährt das Auto während des Zeigerausschlags
+    los, bricht er sofort ab; tritt die M-Anzeige zurück, endet alles sofort mit ihr.
+  - Einstellbar: Logo und Zeigerausschlag, nur Logo, aus. Der Knopf **Startanimation zeigen** spielt sie von Hand (im
+    Kombi, wenn es die M-Anzeige zeigt, und immer in der Vorschau auf dem Bildschirm).
 - Digitaltempo mit km/h und Gang zeichnet die App **nicht**: die ganze Innenfläche der Instrumente ist
   durchsichtig, dort scheint BMWs eigene Anzeige durch
 - ein **Emblem**: das Bild `apps/m_cluster/emblem.png`, 1:1 **oben in der Mitte**, dort, wo die M-Modelle ihr
@@ -185,8 +211,10 @@ Fest eingebaut, nicht abschaltbar:
    an den Zonen beschnitten), und die Cut-outs halten auch Ebenen anderer Apps fern. **Ausnahme Emblem:** ist es an,
    beginnt die freie Mitte erst 4 px unter dem Emblem (mit dem jetzigen Bild: ab y 139); darüber zeichnet die App in der Mitte nur
    das Emblem. Mit „Emblem: Aus“ ist die Mitte wieder über die ganze Höhe frei.
-3. **Neue Check-Control-Meldung → zurücktreten.** Erscheint in `CheckControlMaster.basicList` eine neue aktive
-   Meldung (auch beim Start), gibt die App das Kombi für 30 s (einstellbar 10–120 s) ganz an BMW zurück.
+3. **Check-Control-Meldungen bleiben sichtbar.** BMW zeigt sie in der Mitte, und die ist frei (Cut-out, dazu
+   durchsichtig): darum bleibt die M-Anzeige standardmäßig stehen („Bei Check-Control zurücktreten: Nie“).
+   Wahlweise (10–120 s) gibt die App bei jeder neuen aktiven Meldung in `CheckControlMaster.basicList` (auch beim
+   Start) das Kombi so lange ganz an BMW zurück. Unabhängig davon sperrt das Kombi bei Warnungen selbst Bereiche.
 4. **Nur echte Daten im Kombi.** Demo-Daten nur auf dem Bildschirm des Head Units. Ohne Daten, bei ausgeschaltetem
    Auto oder wenn bei laufendem Motor 2,5 s keine Drehzahl mehr kommt, tritt die App zurück.
 
@@ -205,6 +233,31 @@ ganze Fläche der App 10 s lang schwarz, so dass man im Stand sieht, was sie abd
 - Der rote Drehzahlbereich und das Emblem sind kleine Bildebenen (einmal hochgeladen); Texte schickt die App keine.
 - Fallback „Zeigerbewegung: Direkt“: setzt die Zeiger je Meldung ohne Animation.
 
+**Gemessen am PC (3.12.2026, `node kit/tools/m_cluster_perf.js`).** Eine nachgestellte Fahrt (Diesel, Anfahren bis zum
+Schaltblitz, Zwischengas, Kickdown, Bremsen) geht wie vom Auto gemeldet in den echten Code; der Zeiger wird so
+nachgerechnet, wie der Renderer ihn abspielt (linear zwischen den Schlüsseln, 60 Bilder/s):
+
+| Meldungen vom Auto | Verzug | Zeiger stockt | Sprünge | „Direkt“ zum Vergleich: stockt |
+|---|---|---|---|---|
+| 20/s, Zeitversatz 8 ms | 65 ms | 0,6 % der Bilder | 0,7 % | 67 % |
+| 20/s, dazu 5 % Pakete | 65 ms | 2,2 % | 0,7 % | 68 % |
+| 20/s, dazu Hänger 150/300 ms | 70 ms | 4,7 % (in den Hängern) | 0,7 % | 68 % |
+| 10/s | 125 ms | 1 % | 0,7 % | 83 % |
+
+- Flüssig heißt hier: der Zeiger gleitet in fast jedem Bild weiter, auch bei unregelmäßigen Meldungen. Der Preis ist
+  ein Verzug von etwa einem Meldeabstand (65 ms bei 20 Meldungen/s). Bleiben Meldungen ganz aus (Hänger), steht der
+  Zeiger so lange und gleitet dann ohne Sprung zum neuen Wert.
+- Ganz schnelle Sprünge (Kickdown, Zwischengas: über 2000 U/min in 0,1 s) liegen kurz bis 12–17° hinter dem echten
+  Wert, weil zwischen zwei Meldungen nichts bekannt ist.
+- Wie oft der G42 Drehzahl und Tempo wirklich meldet, ist nicht gemessen (angenommen 10–20/s).
+- Kosten: je Meldung 12 µs (Node 26) bzw. 20–30 µs (Node 8) im Code der App, 66 Befehle bzw. 7 KB je Sekunde an den
+  Renderer. Der Shader beider Seiten braucht auf einer RTX 3060 Ti 0,033 ms je Bild; seit 1.3.0 rechnet er Band und
+  Zeiger nur dort, wo sie liegen (pixelgleich, etwa 25 % schneller). Auf der viel schwächeren GPU des Head Units
+  geschätzt 2–3 ms je Bild (von 16,7 ms); gemessen ist das nicht.
+- Bildschirm des Head Units (nur solange die App offen ist): 0,5 ms je Bild (Node 26) für die Aufzeichnung, das Band
+  dort seit 1.3.0 in gröberen Stücken (sieht verkleinert gleich aus, 9 000 statt 23 000 Zeichenbefehle je Bild).
+- Die Prüfung „Flüssig“ im Kurztest hält diese Werte fest (stockt unter 5 %, Verzug höchstens 100 ms bei 20/s).
+
 ## Einstellungen
 
 | Einstellung | Standard | |
@@ -214,9 +267,11 @@ ganze Fläche der App 10 s lang schwarz, so dass man im Stand sieht, was sie abd
 | Drehzahlskala → Motor | Automatisch erkennen | oder Diesel / Benziner fest |
 | Drehzahlskala bis | Auto | Auto (nach Motor bzw. rotem Bereich), 5, 6, 7, 8 (×1000 U/min) |
 | Roter Bereich ab | Auto | Auto (Diesel 5000, Benziner 7000), 4 … 7,5; gelb 250 U/min davor |
-| Bei Check-Control zurücktreten für | 30 s | 10–120 s |
+| Bei Check-Control zurücktreten | Nie (Meldungen sind in der Mitte frei) | oder für 10–120 s ganz an BMW |
 | Hintergrund außerhalb der Instrumente | durchsichtig | oder schwarz |
 | Emblem oben in der Mitte | an | oder aus (dann ist die Mitte wieder ganz frei) |
+| Schaltblitz | blinkt am Schaltpunkt | oder nur rot ohne Blinken, oder aus |
+| Startanimation beim Erscheinen | M-Logo und Zeigerausschlag (im Stand) | oder nur M-Logo, oder aus |
 | Größe (Einpassung) | 116 % | 110–122 % |
 | Lage seitlich / senkrecht | 0 / 0 px | ±12 px (seitlich + = nach außen, senkrecht + = nach unten) |
 | Zeigerbewegung | flüssig | oder direkt |
@@ -238,22 +293,30 @@ WebGL im Browser. **Nicht** geprüft, weil es nur im Auto geht:
 - ob der Shader auf der GPU des Kombis kompiliert und schnell genug ist (zwei Effektebenen über je 760 × 705 px);
 - wie flüssig die Animationen wirken;
 - ob BMWs Nadel innen nicht doch ein Stück aus dem Ring herausragt (Zeigerlänge aus dem Nachtfoto);
-- wie der G42 den Fahrmodus meldet (Name oder Zahl) und ob Sport Individual am Namen erkannt wird; sonst einmal
-  anlernen. Bis das klappt, zeigt der Standard „Nur in Sport Individual“ die M-Anzeige nicht (dann „Immer“ wählen);
-- ob die Chips auf dem Touchscreen des Head Units antippbar sind (sonst über die Einstellungen);
+- wie der G42 Sport Individual meldet (Comfort und Sport sind aus den Logs bekannt) und ob es am Namen erkannt wird;
+  sonst den Chip einmal lang drücken. Bis das klappt, zeigt der Standard „Nur in Sport Individual“ die M-Anzeige
+  nicht (dann „Immer“ wählen);
+- ob die Chips auf dem Touchscreen des Head Units antippbar sind und lang drücken ankommt (sonst über die
+  Einstellungen und den Knopf „Fahrmodus anlernen“);
+- ob der Renderer des Kombis `u_fade` so animiert wie die Zeiger (Überblenden) und ob das Blinken des Schaltblitzes
+  (ein Uniform alle 125 ms) gleichmäßig ankommt;
+- die Startanimation: ob der Renderer neue Bilder des Emblems 20× je Sekunde annimmt (dafür setzt die App die
+  Bildrate der Bildebene kurz auf 20, unbekannt ob der Renderer das per `set` kennt) und wie flüssig der
+  Zeigerausschlag läuft (je 50 ms eine Animation);
 - ob `Vehicle2.statusVehiclePartType` im G42 den Diesel als `typeEngine` meldet (bis dahin: „Motor: Diesel“ fest
   einstellen); wie die Diesel-Skala bis 6 im Kombi wirkt;
 - ob das neue Layout (Ziffern, graue Linien, Schattenband nach dem G42-Foto) im Auto genau auf BMWs Skala liegt;
 - wie das Emblem im Kombi wirkt und ob BMW im G42 oben in der Mitte (y 65–135) etwas zeigt, das es verdeckt
-  (Check-Control-Symbole, Fahrerassistenz); bei einer neuen Check-Control-Meldung tritt die App samt Emblem zurück;
-- ob alle Kontrollleuchten außerhalb der Bögen liegen (gesehen nur die Parkbremse rechts) und Check-Control in der
-  Mitte frei bleibt;
+  (Check-Control-Symbole, Fahrerassistenz); falls ja: Emblem aus oder „Bei Check-Control zurücktreten“ einstellen;
+- ob alle Kontrollleuchten außerhalb der Bögen liegen (gesehen nur die Parkbremse rechts) und jede Check-Control-
+  Meldung ganz in der freien Mitte bzw. im durchsichtigen Teil liegt (ragt eine in den Ring, deckt ihn die App dort;
+  dann „Bei Check-Control zurücktreten“ einstellen);
 - ob `CheckControlMaster.basicList` im G42 neue Meldungen so meldet wie in DTC Scanner gesehen;
 - die Prüfung „Drehzahl kommt nicht mehr“ (könnte bei sehr ruhigem Leerlauf fälschlich zurücktreten).
 
 Erster Test im Stand: App öffnen, Statuszeile lesen, schauen, ob die Bögen genau auf BMWs Rahmen liegen (sonst
 Größe / Lage nachstellen), **Testbild 10 s** drücken; dann eine Tür öffnen (Check-Control) und prüfen, dass BMWs
-Meldung zu sehen ist.
+Meldung vollständig zu sehen ist, während die M-Anzeige stehen bleibt.
 
 ## Für Entwickler
 
@@ -269,10 +332,13 @@ Meldung zu sehen ist.
 | `apps/m_cluster/glow.js` | Formel des Punktraster-Glühens (gleich für Vorschau und Shader) |
 | `apps/m_cluster/emblem.js`, `png.js`, `emblem.png` | Emblem: Lage oben mittig, freie Zonen mit Emblem, PNG-Leser (Node 8, nur zlib); Vorlage für `emblem.png` erzeugt `node kit/tools/m_cluster_emblem.js` |
 | `apps/m_cluster/cluster.js` | Anbindung an den Cluster-Renderer: Ebenen, Animationen, Texte, Cut-outs, Status |
-| `apps/m_cluster/modes.js` | Fahrmodus erkennen (Name oder Zahl), Auswahl der Fahrmodi, Anlernen (`drivemodes.json`) |
-| `apps/m_cluster/ui.js` | Bildschirm des Head Units: Kopfzeile, Vorschau, Karten, Chips |
+| `apps/m_cluster/modes.js` | Fahrmodus erkennen (Name oder Zahl, `SIGNAL_…` = kein Wert), Auswahl der Fahrmodi, Anlernen je Modus (`drivemodes.json`) |
+| `apps/m_cluster/intro.js` | Startanimation: Ablauf des Zeigerausschlags, Bilder des Logos (Zoom, Lichtreflex) |
+| `apps/m_cluster/shift.js` | Schaltblitz: Stärke des Rots je Drehzahl, Blinken (gleich für Vorschau und Shader) |
+| `apps/m_cluster/ui.js` | Bildschirm des Head Units: Kopfzeile, Vorschau, Karten, Chips (mit Balken beim lang Drücken) |
 | `apps/m_cluster/main.js` | Signale, Fahrmodi, Motorart → Drehzahlskala (`scaleOf`, `kit/runtime/engine.js`), Sicherheitsregeln, Bildschirm |
 | `kit/tools/test_m_cluster.js` | Kurztest (unter 2 s, auch in `test_quick.js`) |
 | `kit/tools/m_cluster_sim.js` | Test-Simulator am PC: Regler für Tempo, Drehzahl, Größe und Lage, abspielbare Testfahrt (`node kit/tools/m_cluster_sim.js`, dann http://localhost:8792) |
+| `kit/tools/m_cluster_perf.js` | Messung: Zeigerverlauf einer Fahrt bei 60 Bildern/s (Verzug, Stocken, Sprünge) und Kosten je Meldung |
 | `kit/tools/m_cluster_icon.js` | erzeugt das App-Symbol `icon.png` (`--preview x.png`: groß auf dunklem und hellem Grund) |
-| `kit/tools/m_cluster_preview.js` | PC-Vorschau als PNG (`--drive`, `--diesel`, `--cid`, `--zones`, `--noEmblem`, `--rpmMax/--redline`, `--fitScale/--fitX/--fitY`), `--webgl x.html` führt die echten Shader im Browser aus |
+| `kit/tools/m_cluster_preview.js` | PC-Vorschau als PNG (`--drive`, `--diesel`, `--cid`, `--zones`, `--noEmblem`, `--rpmMax/--redline`, `--fitScale/--fitX/--fitY`, `--press eco`), `--webgl x.html [--shift 1]` führt die echten Shader im Browser aus |

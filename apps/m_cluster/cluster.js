@@ -14,8 +14,14 @@
  * Je Meldung des Autos geht nur eine Animation je Zeiger hinaus (von der jetzigen Stelle zum neuen Wert über die
  * Zeit bis zur nächsten Meldung); der Renderer des Kombis spielt sie mit seiner Bildrate ab.
  *
- * Sichtbar oder nicht entscheidet die App (main.js, show()); verborgen gibt der Renderer die Fläche nach kurzer
- * Zeit frei, BMWs eigene Anzeige kommt zurück. Während einer Warnung sperrt das Kombi die Fläche ohnehin selbst.
+ * Sichtbar oder nicht entscheidet die App (main.js, show(on, fade)); verborgen gibt der Renderer die Fläche nach
+ * kurzer Zeit frei, BMWs eigene Anzeige kommt zurück. Während einer Warnung sperrt das Kombi die Fläche ohnehin selbst.
+ * fade (Wechsel des Fahrmodus): die Effektebenen blenden über FADE_MS ein oder aus (u_fade), die kleinen Bildebenen
+ * (roter Bereich, Emblem) wechseln in der Mitte davon. Ohne fade (Sicherheit: Check-Control, Daten weg) sofort.
+ * Schaltblitz (shift.js): u_shift der Drehzahl, im Blinken mit eigenem Takt.
+ * Startanimation (intro.js, show(true, fade, intro)): beim Erscheinen ein eigener Takt (je T.frame ms): neue Bilder des
+ * Emblems und (nur 'full') Zeigeranimationen von der jetzigen Stelle zum Ausschlag; Meldungen des Autos warten so lang.
+ * Fährt das Auto los oder kommt verborgen, endet sie sofort.
  *
  * Der Client ist nicht Teil der App: er wird zur Laufzeit von dort geladen, wohin das Werkzeug ihn installiert, und
  * nur, wenn die Datei root gehört und nur root sie schreiben darf. Für Tests: MK_CR_CLIENT, MK_CR_SOCK.
@@ -29,12 +35,16 @@ const F = require('./fields');
 const Sh = require('./shader');
 const Glow = require('./glow');
 const Emblem = require('./emblem');
+const Shift = require('./shift');
+const Intro = require('./intro');
 
 const CLIENT = process.env.MK_CR_CLIENT || '/var/opt/cluster-render/current/cluster_render_client.js';
 const SOCK = process.env.MK_CR_SOCK || '/dev/shm/cluster-render/render.sock';
 const TESTING = !!(process.env.MK_CR_CLIENT || process.env.MK_CR_SOCK);
 const TARGET = 'panel';
 const RETRY_MS = 30000;
+const FADE_MS = 400;
+const BLINK_MS = 1000 / Shift.HZ / 2;
 
 /** Root gehört die Datei und ihr Ordner, und nur root darf sie schreiben */
 function trusted(file) {
@@ -82,14 +92,20 @@ class Kombi {
         this.built = '';
         this.dt = { L: 80, R: 60 };           // Abstand der Meldungen je Zeiger (ms), geglättet
         this.lastAt = { L: 0, R: 0 };
+        this.timer = o.timer || { set: (fn, ms) => setTimeout(fn, ms), clear: (t) => clearTimeout(t), every: (fn, ms) => setInterval(fn, ms), stop: (t) => clearInterval(t) };
+        this.fadeT = []; this.fxOn = false;
+        this.shift = { v: 0, rpm: 0, blink: null };
+        this.intro = null; this.introNext = null; this.lastSt = { speed: 0, rpm: 0 };
     }
 
-    /** Zeigen (true) oder BMW die Fläche lassen (false) */
-    show(on) {
+    /** Zeigen (true) oder BMW die Fläche lassen (false); fade: weich über- statt sofort umblenden */
+    show(on, fade, intro) {
         on = !!on;
+        if (on && !this.visible && intro) this.introNext = intro;
+        if (!on) this.introNext = null;
         this.wantOn = on;
         if (on && !this.cr) this._connect();
-        if (this.refs) this._visible(on);
+        if (this.refs) this._visible(on, !!fade);
     }
 
     _connect() {
@@ -163,6 +179,9 @@ class Kombi {
         });
         this.tw.L = new Tween(u.L.u_nd.concat(u.L.u_na)); this.tw.R = new Tween(u.R.u_nd.concat(u.R.u_na));
         this.tw.still = new Tween([u.L.u_still[0]]);
+        this.tw.fade = new Tween([1]);
+        this.fxOn = vis;
+        this.shift.v = 0;
         this.anim = {};
         // roter Bereich der Drehzahl als kleine Bildebene
         const zf = F.rpmZone(o), zb = zf.box;
@@ -179,6 +198,7 @@ class Kombi {
         this.visible = vis;
         this.built = this._key(o);
         this._zones();
+        if (vis && this.introNext) this._introStart();
         this.log.info('kombi: Ebenen angelegt (' + (Date.now() - t0) + ' ms)');
     }
 
@@ -205,6 +225,9 @@ class Kombi {
     }
 
     _dropAll() {
+        this._introStop(false);
+        this._stopFade();
+        this._blink(false);
         const r = this.refs;
         if (!r) return;
         const all = [].concat(Object.keys(r.img).map((k) => r.img[k]), Object.keys(r.fx).map((k) => r.fx[k]), r.assets);
@@ -212,13 +235,115 @@ class Kombi {
         this.refs = null;
     }
 
-    _visible(on) {
+    _stopFade() { this.fadeT.forEach((t) => this.timer.clear(t)); this.fadeT = []; }
+    _setFx(on) { const r = this.refs; this.fxOn = on; Object.keys(r.fx).forEach((k) => this.cr.set(r.fx[k], { visible: on })); }
+    _setImg(on) { const r = this.refs; Object.keys(r.img).forEach((k) => this.cr.set(r.img[k], { visible: on })); }
+    /** u_fade beider Seiten: sofort (dur 0) oder animiert */
+    _fade(to, dur) {
+        if (!dur) { this.tw.fade.go(this.clock(), [to], 0); ['L', 'R'].forEach((s) => { if (this.refs.fx[s]) this.cr.uniform(this.refs.fx[s], 'u_fade', [to]); }); return; }
+        this._animate('fade', [to], dur);
+    }
+    _later(ms, fn) {
+        const refs = this.refs;
+        this.fadeT.push(this.timer.set(() => this._safe('blende', () => { if (this.refs === refs && this.cr) fn(); }), ms));
+    }
+
+    _visible(on, fade) {
         if (on === this.visible || !this.refs) return;
         this.visible = on;
-        const r = this.refs;
-        Object.keys(r.fx).forEach((k) => this.cr.set(r.fx[k], { visible: on }));
-        Object.keys(r.img).forEach((k) => this.cr.set(r.img[k], { visible: on }));
-        this.log.info('kombi: ' + (on ? 'gezeigt' : 'verborgen, BMWs Anzeige zurück'));
+        this._stopFade();
+        if (!on) { this._blink(false); this._introStop(true); }
+        if (!fade || this.opts().smooth === 'direct') {
+            this._fade(1, 0);
+            this._setFx(on);
+            this._setImg(on);
+        } else if (on) {
+            if (!this.fxOn) { this._fade(0, 0); this._setFx(true); }
+            this._fade(1, FADE_MS);
+            this._later(FADE_MS / 2, () => this._setImg(true));
+        } else {
+            this._fade(0, FADE_MS);
+            this._later(FADE_MS / 2, () => this._setImg(false));
+            this._later(FADE_MS + 30, () => this._setFx(false));
+        }
+        this.log.info('kombi: ' + (on ? 'gezeigt' : 'verborgen, BMWs Anzeige zurück') + (fade ? ' (überblendet)' : ''));
+        if (on && this.introNext) this._introStart();
+    }
+
+    /** Startanimation: 'full' (Zeigerausschlag und Logo) oder 'logo' */
+    _introStart() {
+        const kind = this.introNext;
+        this.introNext = null;
+        if (!this.refs || !kind) return;
+        const o = this.opts(), em = o.emblem && this.refs.img.emblem ? Emblem.load() : null;
+        if (kind === 'logo' && !em) return;
+        this._introStop(false);
+        this.intro = { kind, t0: this.clock(), frames: em ? Intro.logoFrames(em) : null, frame: -1, timer: null };
+        if (em) this.cr.set(this.refs.img.emblem, { fps: Math.round(1000 / Intro.T.frame) });
+        this.log.info('kombi: Startanimation (' + (kind === 'full' ? 'Zeigerausschlag und Logo' : 'Logo') + ')');
+        this._introTick();
+        this.intro.timer = this.timer.every(() => this._safe('intro', () => this._introTick()), Intro.T.frame);
+    }
+    /** beenden; restore: Emblem wieder als ruhiges Bild (sonst bleibt ein Zwischenbild stehen) */
+    _introStop(restore) {
+        const it = this.intro;
+        if (!it) return;
+        this.intro = null;
+        if (it.timer) this.timer.stop(it.timer);
+        if (this.refs && this.cr && it.frames && this.refs.img.emblem) {
+            if (restore || it.frame !== it.frames.length - 1) this.cr.pixels(this.refs.img.emblem, null, it.frames[it.frames.length - 1]);
+            this.cr.set(this.refs.img.emblem, { fps: 1 });
+        }
+    }
+    _introTick() {
+        const it = this.intro;
+        if (!it || !this.refs) return;
+        const t = this.clock() - it.t0, o = this.opts();
+        if (it.frames) {
+            const n = Math.min(it.frames.length - 1, Math.floor(t / Intro.T.frame));
+            if (n !== it.frame) { it.frame = n; this.cr.pixels(this.refs.img.emblem, null, it.frames[n]); }
+        }
+        if (it.kind === 'full') {
+            const st = this.lastSt, liveR = (st.rpm || 0) / 1000 / o.rpmMax, liveS = (st.speed || 0) / Gm.SPEED_MAX;
+            const fR = Intro.sweep(t, liveR), fS = Intro.sweep(t, liveS);
+            if (fR !== null) {
+                const nd = (side, f) => { const v = Sh.needle(side, f, o.rpmMax); return v.u_nd.concat(v.u_na); };
+                this._animate('L', nd('L', fS), Intro.T.frame + 10);
+                this._animate('R', nd('R', fR), Intro.T.frame + 10);
+                this._shiftSet(Shift.level(fR * o.rpmMax * 1000, o.redline, o.shift === 'off' ? 'off' : 'glow', 0));
+            }
+        }
+        if (t >= Intro.T.total) {
+            this._introStop(false);
+            this.update(this.lastSt, 'slow');     // zurück auf die Meldungen des Autos
+        }
+    }
+    /** Startanimation jetzt (nur wenn sichtbar): 'full' oder 'logo' */
+    playIntro(kind) {
+        if (!this.refs || !this.visible || !kind) return false;
+        this.introNext = kind;
+        this._introStart();
+        return !!this.intro;
+    }
+    /** Für die Vorschau: läuft eine Startanimation? { kind, t } oder null */
+    introState() { return this.intro ? { kind: this.intro.kind, t: this.clock() - this.intro.t0 } : null; }
+
+    /** Schaltblitz: u_shift der Drehzahl setzen (nur bei Änderung) */
+    _shiftSet(v) {
+        const fx = this.refs && this.refs.fx.R;
+        if (!fx || Math.abs(v - this.shift.v) < 0.02) return;
+        this.shift.v = v;
+        this.cr.uniform(fx, 'u_shift', [Math.round(v * 1000) / 1000]);
+    }
+    _shiftNow() {
+        const o = this.opts();
+        this._shiftSet(Shift.level(this.shift.rpm, o.redline, o.shift || 'flash', this.clock()));
+        this._blink(this.visible && Shift.blinking(this.shift.rpm, o.redline, o.shift || 'flash'));
+    }
+    /** eigener Takt nur, solange es blinkt */
+    _blink(on) {
+        if (on && !this.shift.blink) this.shift.blink = this.timer.every(() => this._safe('blink', () => this._shiftNow()), BLINK_MS);
+        else if (!on && this.shift.blink) { this.timer.stop(this.shift.blink); this.shift.blink = null; }
     }
 
     /** Animieren: key 'L' / 'R' (Zeiger: u_nd und u_na aus einem Tween) oder 'still' (u_still beider Seiten) */
@@ -231,7 +356,7 @@ class Kombi {
             if (this.opts().smooth === 'direct') { this.cr.uniform(fx, uniform, b); return; }
             this.anim[id] = this.cr.animate(fx, { property: 'uniform', name: uniform, anim: this.anim[id], keys: [[0].concat(a.map(r3)), [Math.round(dur)].concat(b.map(r3))] });
         };
-        if (key === 'still') { ['L', 'R'].forEach((s) => send(this.refs.fx[s], 'u_still', from, to, 'still' + s)); return; }
+        if (key === 'still' || key === 'fade') { ['L', 'R'].forEach((s) => send(this.refs.fx[s], 'u_' + key, from, to, key + s)); return; }
         const fx = this.refs.fx[key];
         send(fx, 'u_nd', from.slice(0, 4), to.slice(0, 4), key + 'nd');
         send(fx, 'u_na', from.slice(4), to.slice(4), key + 'na');
@@ -243,6 +368,13 @@ class Kombi {
      */
     update(st, kind) {
         if (!this.refs || !this.cr || !this.ready) return;
+        this.lastSt = { speed: st.speed || 0, rpm: st.rpm || 0 };
+        // Startanimation: die Zeiger gehören ihr; fährt das Auto los, endet sie sofort
+        if (this.intro && this.intro.kind === 'full') {
+            if ((st.speed || 0) < 3) return;
+            this.log.info('kombi: Auto fährt, Startanimation abgebrochen');
+            this._introStop(true);
+        }
         this._safe('update', () => {
             const o = this.opts(), now = this.clock();
             // je Zeiger: geändert -> Animation von der jetzigen Stelle zum neuen Wert, so lang wie der Abstand der
@@ -260,6 +392,9 @@ class Kombi {
             // Glühen nur im Stand: sanft ein- und ausblenden
             const still = Glow.standstill(st.speed || 0);
             if (Math.abs(still - this.tw.still.to[0]) > 0.02) this._animate('still', [still], 350);
+            // Schaltblitz
+            this.shift.rpm = st.rpm || 0;
+            this._shiftNow();
         });
     }
 
@@ -277,6 +412,9 @@ class Kombi {
     }
 
     close() {
+        this._introStop(false);
+        this._stopFade();
+        this._blink(false);
         if (this.cr) { try { this._dropAll(); } catch (e) { /* weg */ } try { this.cr.close(); } catch (e) { /* zu */ } }
         this.cr = null; this.refs = null; this.ready = false;
     }

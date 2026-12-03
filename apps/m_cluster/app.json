@@ -1,8 +1,8 @@
 {
   "id": "m_cluster",
   "title": "M Kombi",
-  "description": "Tacho und Drehzahlmesser im Stil der M-Modelle, standardmäßig im Fahrmodus Sport Individual (einstellbar), selbst nachgezeichnet und genau über BMWs eigenen Bögen eingepasst: sechseckiger Tachobogen bis 330 km/h, Drehzahlbogen mit gelb/rotem Bereich. Alles andere bleibt durchsichtig: Digitaltempo, Gang, Tank, Öl, Reichweite und Uhrzeit zeigt BMW selbst. Flüssige Zeiger (der Kombi-Renderer animiert zwischen den Meldungen des Autos). BMWs Kontrollleuchten und die Mitte mit Check-Control bleiben immer frei; bei einer neuen Check-Control-Meldung tritt die App zurück. Braucht das Tool Cluster-Renderer aus dem Store (ab 0.8.19, separat installieren). Startet mit dem Auto.",
-  "version": "1.2.0",
+  "description": "Tacho und Drehzahlmesser im Stil der M-Modelle, standardmäßig im Fahrmodus Sport Individual (einstellbar), selbst nachgezeichnet und genau über BMWs eigenen Bögen eingepasst: sechseckiger Tachobogen bis 330 km/h, Drehzahlbogen mit gelb/rotem Bereich und Schaltblitz, Startanimation mit M-Logo. Alles andere bleibt durchsichtig: Digitaltempo, Gang, Tank, Öl, Reichweite und Uhrzeit zeigt BMW selbst. Flüssige Zeiger (der Kombi-Renderer animiert zwischen den Meldungen des Autos). BMWs Kontrollleuchten und die Mitte mit Check-Control bleiben immer frei; Check-Control-Meldungen erscheinen in der freien Mitte (wahlweise tritt die App dabei zurück). Braucht das Tool Cluster-Renderer aus dem Store (ab 0.8.19, separat installieren). Startet mit dem Auto.",
+  "version": "1.3.0",
   "vendor": "custom",
   "loggingId": "MKMB",
   "iconGlyph": "gauge",
@@ -25,7 +25,7 @@
       "statusFESVehicleDynamicSwitchHMI": "rs"
     },
     "de.bmw.infotainment.checkcontrol.CheckControlMaster": {
-      "_optional": "Check-Control-Meldungen: bei einer neuen tritt die App zurück und BMWs Anzeige kommt",
+      "_optional": "Check-Control-Meldungen: wahlweise tritt die App bei einer neuen zurück (Standard: Meldung in der freien Mitte, M-Anzeige bleibt)",
       "basicList": "rs"
     }
   },
@@ -38,6 +38,7 @@
         ["BTN_TOGGLE", "Kombi an/aus"],
         ["BTN_TEST", "Testbild 10 s"],
         ["BTN_LEARN", "Fahrmodus anlernen (Sport Individual)"],
+        ["BTN_INTRO", "Startanimation zeigen"],
         ["BTN_SETTINGS", "Einstellungen"]
       ]
     }
@@ -55,9 +56,11 @@
      "options": [["auto", "Automatisch erkennen"], ["diesel", "Diesel"], ["petrol", "Benziner"]]},
     {"key": "rpmMax", "label": "Drehzahlskala bis", "group": "Drehzahlskala", "type": "number", "unit": "x1000 U/min", "default": 0, "steps": [0, 5, 6, 7, 8], "labels": {"0": "Auto"}},
     {"key": "redline", "label": "Roter Bereich ab", "group": "Drehzahlskala", "type": "number", "unit": "x1000 U/min", "default": 0, "steps": [0, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5], "labels": {"0": "Auto"}},
-    {"key": "ccHold", "label": "Bei Check-Control zurücktreten für", "type": "number", "unit": "s", "default": 30, "steps": [10, 20, 30, 60, 120]},
+    {"key": "ccHold", "label": "Bei Check-Control zurücktreten", "type": "number", "unit": "s", "default": 0, "reset": 1, "steps": [0, 10, 20, 30, 60, 120], "labels": {"0": "Nie (Meldungen sind in der Mitte frei)"}},
     {"key": "emblem", "label": "Emblem oben in der Mitte", "type": "choice", "default": "on",
      "options": [["on", "An"], ["off", "Aus"]]},
+    {"key": "shift", "label": "Schaltblitz", "type": "choice", "default": "flash", "options": [["flash", "Band rot, blinkt am Schaltpunkt"], ["glow", "Band rot, ohne Blinken"], ["off", "Aus"]]},
+    {"key": "intro", "label": "Startanimation beim Erscheinen", "type": "choice", "default": "full", "options": [["full", "M-Logo und Zeigerausschlag (im Stand)"], ["logo", "Nur M-Logo"], ["off", "Aus"]]},
     {"key": "fitScale", "label": "Größe", "group": "Einpassung auf BMWs Bögen", "type": "number", "unit": "%", "default": 116, "steps": [110, 112, 113, 114, 115, 116, 117, 118, 119, 120, 122]},
     {"key": "fitX", "label": "Lage seitlich (+ nach außen)", "group": "Einpassung auf BMWs Bögen", "type": "number", "unit": "px", "default": 0, "steps": [-12, -8, -6, -4, -2, 0, 2, 4, 6, 8, 12]},
     {"key": "fitY", "label": "Lage senkrecht (+ nach unten)", "group": "Einpassung auf BMWs Bögen", "type": "number", "unit": "px", "default": 0, "steps": [-12, -8, -6, -4, -2, 0, 2, 4, 6, 8, 12]},
