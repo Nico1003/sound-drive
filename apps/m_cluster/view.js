@@ -25,9 +25,9 @@ const NEEDLE_LEN = { L: 110, R: 116 };
 /* ---------- graues Band von 0 bis zum Zeiger ----------
  * gemessen im Foto in Fahrt (3.12.2026): das Band beginnt gleich an der Innenlinie (kein Spalt, keine eigene Kante; die
  * Striche liegen darauf), etwa halb so hell wie die Ziffern, und wird nach innen fast gleichmäßig dunkler, bis es am
- * inneren Rand der Ziffern schwarz ist. Die Tiefe folgt dem Ring: 72 % des Abstands von der Innenlinie zur
+ * Ziffern schwarz ist. Die Tiefe folgt dem Ring: 62 % des Abstands von der Innenlinie zur
  * durchsichtigen Fläche (das ist etwa der innere Rand der Ziffern, die Fläche selbst erreicht das Band nie). */
-const BAND = { gap: 1, peak: 140, dMin: 36, dMax: 88, k: 0.72 };
+const BAND = { gap: 1, peak: 140, dMin: 34, dMax: 80, k: 0.62 };
 /** zum Zeiger hin etwas heller (der Shader rechnet genauso): am Anfang 90 %, am Zeiger 100 % */
 const bandRamp = (t) => 0.9 + 0.1 * t * Math.sqrt(t);
 /** Helligkeit (Anteil von peak) im Abstand x = 0..1 der Tiefe hinter der Kante */
@@ -83,16 +83,17 @@ function band(S, side, aN, scale, flat, shift) {
         for (let k = 0; k < dm; k += dk) {
             const v = Math.round(peak * bandProf((k + dk / 2) / dm));
             if (v < 2) continue;
-            // hinter dem Zeiger rot schimmernd, über 7 Grad auslaufend (wie im Shader)
-            const tr = Math.pow(Math.max(0, 1 - ((a + b) / 2 - aN) / 7), 2) * 0.6, c = tint(v), m = Math.min(1, 0.4 + 1.6 * v / 255);
-            const col = tr > 0 ? [Math.round(c[0] + (255 * m - c[0]) * tr), Math.round(c[1] + (41 * m - c[1]) * tr), Math.round(c[2] + (31 * m - c[2]) * tr), 255] : c;
+            // hinter dem Zeiger rot schimmernd, über 10 Grad auslaufend (wie im Shader)
+            const tr = Math.pow(Math.max(0, 1 - ((a + b) / 2 - aN) / 10), 2) * 0.55, c = tint(v), m = Math.min(1, 2.4 * v / 255);
+            const col = tr > 0 ? [Math.round(c[0] + (255 * m - c[0]) * tr), Math.round(c[1] + (36 * m - c[1]) * tr), Math.round(c[2] + (43 * m - c[2]) * tr), 255] : c;
             S.fill([at(a, e + 1 + k * dA / dm), at(b, e + 1 + k * dB / dm), at(b, e + 1.6 + (dk + k) * dB / dm), at(a, e + 1.6 + (dk + k) * dA / dm)], col);
         }
     }
 }
 
 /* ---------- Zeiger ----------
- * am Fuß 8 px breit mit fast weißem Kern, kräftig rot (Foto in Fahrt: 255, 56, 50), zur Spitze 3,6 px. */
+ * Foto in Fahrt: eine gleichmäßig rote, weich leuchtende Linie (etwa 5 px, ohne weißen Kern) von der Außenkontur bis an
+ * den inneren Rand des Bands; von dort läuft eine rote Linie am Rand zurück und verblasst. */
 // Fuß so weit außen wie möglich: auf der Außenkontur (über den Ring hinweg), aber immer 2 px in der Deckfläche (unten
 // an der geraden Kante endet sie über BMWs Linie); radial verschoben, damit er im Winkel des Zeigers bleibt (das Band
 // rechnet seinen Winkel aus dem Fuß)
@@ -121,10 +122,18 @@ function needleLen(side, p0, u, maxK) {
     // die gemessenen 100 px der Drehzahl gelten unten in der Ecke; sonst so lang wie beim Tacho
     const xm = side === 'R' ? Gm.mx(p0[0]) : p0[0], a = Gm.polar(xm, p0[1])[0];
     let L = side === 'R' ? NEEDLE_LEN.L + (NEEDLE_LEN.R - NEEDLE_LEN.L) * Math.max(0, Math.min(1, (a - 200) / 15)) : NEEDLE_LEN.L;
+    // vor dem Rechteck jeder Ziffer (mit 4 px Rand) zu Ende
+    const hh = (side === 'R' ? Gm.LABELS.rpm.h : Gm.LABELS.speed.h) / 2 + 4;
     lab.forEach((l) => {
-        const c = l.c, dx = c[0] - p0[0], dy = c[1] - p0[1], t = dx * u[0] + dy * u[1], perp = Math.abs(dx * u[1] - dy * u[0]);
-        const half = (l.label.length * 10 + 4);                        // halbe Breite der Ziffer (etwa)
-        if (t > 0 && perp < half + 5) L = Math.min(L, Math.max(28, t - half * 0.7 - 6));
+        const hw = l.label.length * 10 + 4 + 4, c = l.c;
+        let t0 = -Infinity, t1 = Infinity;
+        [[0, hw], [1, hh]].forEach((ax) => {
+            const i = ax[0], lo = c[i] - ax[1] - p0[i], hi = c[i] + ax[1] - p0[i];
+            if (Math.abs(u[i]) < 1e-9) { if (lo > 0 || hi < 0) t0 = Infinity; return; }
+            const a = lo / u[i], b = hi / u[i];
+            t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b));
+        });
+        if (t0 <= t1 && t0 > 0) L = Math.min(L, Math.max(28, t0 - 2));
     });
     // und nie über den deckenden Rand hinaus in die durchsichtige Fläche (dort läge BMWs Zeiger darunter)
     const hit = rayHit(p0, u, polys(side).face, 1);
@@ -167,16 +176,28 @@ function rayHit(p, u, poly, minT) {
 /** Zeiger zum Winkel aN: Fuß p0, Richtung u (zum Zielpunkt), Länge len (Bildschirm-px) */
 function needleGeom(side, aN, maxK) {
     const p0 = needleFoot(side, aN), u = Gm.toPivot(p0, side);
-    return { p0, u, len: needleLen(side, p0, u, maxK) };
+    // bis an den inneren Rand des Bands (dort beginnt die rote Linie zurück, wie im Foto), nicht weiter
+    let toEdge = 20;
+    for (let t = 20; t < 140; t += 1) {
+        const q = add(p0, u, t), pl = Gm.polar(side === 'R' ? Gm.mx(q[0]) : q[0], q[1]);
+        if (Gm.rc(pl[0], side) - Gm.RIM - pl[1] > BAND.gap + 1 + 0.96 * bandDepth(side, pl[0])) break;
+        toEdge = t;
+    }
+    return { p0, u, len: Math.min(needleLen(side, p0, u, maxK), Math.max(20, toEdge)) };
 }
 function needle(S, side, aN, maxK) {
-    const ng = needleGeom(side, aN, maxK), p0 = ng.p0, u = ng.u, n = [-u[1], u[0]];
+    const ng = needleGeom(side, aN, maxK), p0 = ng.p0, u = ng.u;
     const tip = add(p0, u, ng.len);
-    S.line(add(p0, u, -6), add(p0, u, 6), 30, [255, 25, 15, 38]);           // Glühfleck am Fuß
-    S.line(add(p0, u, -3), add(p0, u, 4), 16, [255, 30, 20, 60]);
-    S.line(p0, tip, 10, [255, 40, 30, 35]);                                   // Lichthof
-    S.fill([add(p0, n, 4), add(tip, n, 1.8), add(tip, n, -1.8), add(p0, n, -4)], [255, 56, 50, 255]);
-    S.fill([add(add(p0, u, 1), n, 2), add(add(p0, u, 22), n, 0.8), add(add(p0, u, 22), n, -0.8), add(add(p0, u, 1), n, -2)], [255, 238, 240, 255]);
+    // rote Linie zurück am inneren Rand des Bands, verblassend (wie im Shader)
+    const a0 = Gm.angleOf(0, side === 'R' ? 'rpm' : 'speed');
+    for (let a = aN; a < Math.min(a0, aN + 16); a += 1.5) {
+        const r = (b) => Gm.at(b, Gm.rc(b, side) - Gm.RIM - BAND.gap - 1 - 0.9 * bandDepth(side, b), side);
+        S.line(r(a), r(Math.min(a0, a + 1.5)), 2.2, [255, 51, 61, Math.round(240 * Math.exp(-(a - aN + 0.75) / 5))]);
+    }
+    S.line(p0, tip, 12, [255, 26, 36, 40]);                                   // Lichthof
+    S.line(p0, tip, 6, [255, 40, 50, 90]);
+    S.line(p0, tip, 4.4, [255, 51, 61, 255]);                                 // gleichmäßig rote Linie
+    S.line(p0, tip, 1.4, [255, 158, 158, 150]);                               // heller Strich in der Mitte
 }
 
 /* ---------- Punktraster-Glühen in der Zifferblattfläche ---------- */
@@ -276,4 +297,4 @@ function drawFrame(cv, st, opts) {
     }
 }
 
-module.exports = { drawDynamic, drawFrame, needleGeom, band, glow, NEEDLE_LEN };
+module.exports = { drawDynamic, drawFrame, needleGeom, band, glow, NEEDLE_LEN, BAND, bandDepth };

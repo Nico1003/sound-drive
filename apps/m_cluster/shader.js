@@ -61,25 +61,36 @@ function fragment(side, o) {
     L.push('  float bnd = texture2D(u_band, v_uv).r;');
     L.push('  float glw = texture2D(u_glow, v_uv).r * u_still;');
     // Band: Winkel um C (rechts gespiegelt), nur wo das Band liegt
-    L.push('  float bv = 0.0, trail = 0.0;');
+    L.push('  float bv = 0.0, trail = 0.0, edge = 0.0;');
     L.push('  if (bnd > 0.0) {');
     L.push(right ? '    vec2 dv = vec2(' + n(2 * Gm.AXIS) + ' - p.x, p.y) - C;' : '    vec2 dv = p - C;');
     L.push('    float a = degrees(atan(-dv.y, dv.x)); if (a < 0.0) a += 360.0;');
     L.push(right ? '    vec2 nv = vec2(' + n(2 * Gm.AXIS) + ' - u_nd.x, u_nd.y) - C;' : '    vec2 nv = u_nd.xy - C;');
     L.push('    float u_na = degrees(atan(-nv.y, nv.x)); if (u_na < 0.0) u_na += 360.0;');
     L.push('    float span = max(0.001, ' + n(A0) + ' - u_na);');
-    L.push('    float on = step(u_na, a) * step(a, ' + n(A0 + 0.3) + ');');
+    // das Band endet genau am Zeiger: nahe am Zeiger zählt die Seite seiner Linie (er läuft nicht radial um C, sondern zum
+    // Zielpunkt hin), weiter weg der Winkel; gerechnet links (rechts gespiegelt), dort liegt 0 auf der Seite cross > 0
+    L.push('    vec2 fm = nv + C; vec2 um = vec2(' + (right ? '-' : '') + 'cos(radians(u_nd.z)), sin(radians(u_nd.z)));');
+    L.push('    float sd = um.x * (dv.y + C.y - fm.y) - um.y * (dv.x + C.x - fm.x);');
+    L.push('    float on = (abs(a - u_na) < 12.0 ? smoothstep(-0.8, 0.8, sd) : step(u_na, a)) * step(a, ' + n(A0 + 0.3) + ');');
     L.push('    float t = clamp((' + n(A0) + ' - a) / span, 0.0, 1.0);');
     L.push('    float fade = clamp((' + n(A0) + ' - a) / 2.5, 0.0, 1.0);');
     // die Fläche wird zum Zeiger hin etwas heller (wie view.js bandRamp: 90 % bis 100 %)
     L.push('    float ramp = 0.9 + 0.1 * t * sqrt(t);');
     L.push('    bv = bnd * ramp * fade * on;');
-    // hinter dem Zeiger schimmert das Band rot (wie im Foto), über 7 Grad auslaufend
-    L.push('    trail = clamp(1.0 - (a - u_na) / 7.0, 0.0, 1.0); trail = trail * trail * on;');
+    // hinter dem Zeiger (wie im Foto): das Band schimmert rot, über 10 Grad weich auslaufend, und an seinem inneren Rand
+    // läuft vom Zeiger eine feine rote Linie zurück, die über etwa 12 Grad verblasst. Wo der innere Rand ist, sagt das Band
+    // selbst: es wird nach innen gleichmäßig dunkler (view.js bandProf), die Linie liegt bei 1 bis 8 % seiner Helligkeit.
+    L.push('    float da = max(0.0, a - u_na);');
+    L.push('    trail = clamp(1.0 - da / 10.0, 0.0, 1.0); trail = trail * trail * on;');
+    L.push('    float bp = bnd * ' + n(255 / View.BAND.peak) + ';');
+    L.push('    edge = (smoothstep(0.003, 0.02, bp) - smoothstep(0.05, 0.11, bp)) * exp(-da / 5.0) * on * fade;');
     L.push('  }');
     L.push('  vec3 col = vec3(art);');
     L.push('  col = max(col, vec3(bv));');
-    L.push('  col = mix(col, vec3(1.0, 0.16, 0.12) * (0.4 + 1.6 * bv), trail * 0.6 * step(0.01, bv) * (1.0 - step(0.5, art)));');
+    L.push('  float under = 1.0 - step(0.5, art);');
+    L.push('  col = mix(col, vec3(1.0, 0.14, 0.17) * clamp(2.4 * bv, 0.0, 1.0), trail * 0.55 * under);');
+    L.push('  col = mix(col, vec3(1.0, 0.2, 0.24), clamp(edge, 0.0, 1.0) * 0.95 * under);');
     // Schaltblitz: das Band rot (die helle Kante bleibt heller)
     L.push('  col = mix(col, vec3(1.0, 0.2, 0.13) * (0.6 + 0.4 * bv), step(0.01, bv) * clamp(u_shift, 0.0, 1.0));');
     L.push('  col = mix(col, vec3(1.0, 0.16, 0.14), glw * (1.0 - smoothstep(0.45, 0.8, art)));');
@@ -89,18 +100,19 @@ function fragment(side, o) {
     L.push('  if (dot(d, d) < rr * rr) {');
     L.push('    vec2 u = vec2(cos(radians(u_nd.z)), sin(radians(u_nd.z)));');
     L.push('    float al = dot(d, u); float pp = abs(d.x * u.y - d.y * u.x);');
-    L.push('    float k = clamp(al / u_nd.w, 0.0, 1.0); float w = 4.0 - 2.2 * k;');
-    L.push('    float inl = step(0.0, al) * step(al, u_nd.w);');
-    L.push('    body = inl * (1.0 - smoothstep(w - 0.7, w + 0.7, pp));');
-    L.push('    float core = step(1.0, al) * step(al, 22.0) * (1.0 - smoothstep(1.4 - 0.5 * al / 22.0, 2.2 - 0.8 * al / 22.0, pp));');
-    L.push('    halo = inl * exp(-pp / 4.0) * 0.22;');
-    L.push('    blob = exp(-length(d) / 9.0) * 0.3;');
-    L.push('    col = mix(col, vec3(1.0, 0.12, 0.08), max(halo, blob) * (1.0 - body));');
-    L.push('    col = mix(col, vec3(1.0, 0.22, 0.2), body);');
-    L.push('    col = mix(col, vec3(1.0, 0.93, 0.94), core);');
+    // gleichmäßig rote, weich leuchtende Linie (Foto: kein weißer Kern, keine Kanten), Enden abgerundet
+    L.push('    float k = clamp(al / u_nd.w, 0.0, 1.0); float w = 2.7 - 0.7 * k;');
+    L.push('    float ends = smoothstep(-1.5, 0.5, al) * (1.0 - smoothstep(u_nd.w - 1.5, u_nd.w + 0.5, al));');
+    L.push('    body = ends * (1.0 - smoothstep(w - 1.1, w + 1.1, pp));');
+    L.push('    float core = ends * (1.0 - smoothstep(0.2, 1.3, pp)) * 0.55;');
+    L.push('    halo = ends * exp(-pp / 5.0) * 0.38;');
+    L.push('    blob = exp(-length(d) / 7.0) * 0.22;');
+    L.push('    col = mix(col, vec3(1.0, 0.1, 0.14), max(halo, blob) * (1.0 - body));');
+    L.push('    col = mix(col, vec3(1.0, 0.2, 0.24), body);');
+    L.push('    col = mix(col, vec3(1.0, 0.62, 0.62), core);');
     L.push('  }');
     // deckend: Deckfläche, Zeichnung, Band, Glühen, Zeiger
-    L.push('  float alpha = max(max(step(0.5 / 255.0, art), u_bg), max(max(step(0.01, bv), glw), max(body, max(halo, blob) * 0.8)));');
+    L.push('  float alpha = max(max(step(0.5 / 255.0, art), u_bg), max(max(max(step(0.01, bv), edge), glw), max(body, max(halo, blob) * 0.8)));');
     L.push('  gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0) * clamp(u_fade, 0.0, 1.0));');
     L.push('}');
     return L.join('\n');

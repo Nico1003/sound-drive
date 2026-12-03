@@ -159,10 +159,10 @@ Die Skala richtet sich nach dem Motor:
 - links den sechseckig angeschnittenen Tachobogen 0–330 km/h, rechts den Drehzahlbogen 0–5 … 0–8 (×1000 U/min, je
   nach Motor) mit gelb/rotem Bereich oben, beide mit weißer Doppelkontur, Schattenband, Kerben und grauen Linien zu
   den Ziffern
-- kräftig rote Zeiger mit hellem Kern und Lichthof, die an der Außenkontur beginnen und über den Ring bis kurz vor die
-  Ziffern reichen; ein graues Band von 0 bis zum Zeiger, das hinter dem Zeiger rot schimmert (seit 1.4.1 wie in BMWs
-  M-Kombi in Fahrt: gleich an der Innenlinie, etwa halb so hell wie die Ziffern, nach innen fast gleichmäßig dunkler
-  bis unter die Ziffern); im Stand ein rotes
+- rote Zeiger als gleichmäßig rote, weich leuchtende Linie von der Außenkontur bis an den inneren Rand des Bands; von
+  dort läuft eine feine rote Linie am Rand zurück und verblasst, dazwischen schimmert das Band rot (wie in BMWs M-Kombi
+  in Fahrt). Das graue Band von 0 bis zum Zeiger beginnt gleich an der Innenlinie, ist etwa halb so hell wie die
+  Ziffern und wird nach innen fast gleichmäßig dunkler; es endet genau an der Linie des Zeigers; im Stand ein rotes
   Punktraster-Glühen um die Zeiger (ab etwa 2 km/h blendet es aus)
 - **Schaltblitz** (`shift.js`): ab 1000 U/min vor dem roten Bereich färbt sich das Drehzahlband zunehmend rot, ab
   250 U/min davor (Schaltpunkt) blinkt es mit 4 Hz. Beim Diesel mit Rot ab 5000 also ab 4000 rot, ab 4750 blinkend.
@@ -274,7 +274,7 @@ Zeigers von Bild zu Bild ändert, im Verhältnis zur echten Drehzahl (unter 1 is
   (Hänger), läuft der Zeiger sanft aus und gleitet dann ohne Sprung zum neuen Wert.
 - Ganz schnelle Sprünge (Kickdown, Zwischengas: über 2000 U/min in 0,1 s) liegen kurz hinter dem echten Wert, weil
   zwischen zwei Meldungen nichts bekannt ist.
-- Kosten: je Meldung etwa 20 µs (Node 26) im Code der App, bei 20 Meldungen/s 35 Befehle bzw. 6 KB je Sekunde an
+- Kosten: je Meldung etwa 45 µs (Node 26) im Code der App, bei 20 Meldungen/s 35 Befehle bzw. 6 KB je Sekunde an
   den Renderer (weniger als 1.3.0, eine Animation statt zwei je Zeiger). Der Shader beider Seiten braucht auf einer
   RTX 3060 Ti 0,033 ms je Bild. Auf der viel schwächeren GPU des Head Units sind es geschätzt 2–3 ms je Bild (von
   16,7 ms); gemessen ist das nicht.
