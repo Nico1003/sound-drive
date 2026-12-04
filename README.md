@@ -214,6 +214,22 @@ teilweise getestet** – Details, Grenzen und was offen ist:
 
 ---
 
+## Außerdem: M Badge (experimentell)
+
+<p align="center">
+  <img src="docs/screens/m_badge_anim.png" alt="M Badge: Animation beim Erscheinen" width="100%">
+</p>
+
+Die vierte App zeigt nur das M-Badge oben in der Mitte des Kombis, immer, solange das Auto an ist: gleiches Bild wie
+das Emblem von M Kombi (`apps/m_badge/badge.png`, austauschbar). Beim Erscheinen baut ein Lichtstreifen es entlang der
+M-Streifen auf, danach läuft ein Glanz darüber, wahlweise alle paar Minuten noch einmal. Standardmäßig steht es oben
+in BMWs Kartenbereich (wie Waze on Cluster, Nm/kW bleibt sichtbar), wahlweise auf dem ganzen Kombi genau an der Stelle
+des M-Kombi-Emblems (dann blendet das Kombi Nm/kW aus). Alles andere bleibt BMWs Anzeige; Kontrollleuchten und
+Check-Control bleiben frei. Braucht das Store-Werkzeug **Cluster-Renderer** (ab
+0.8.19), nur iDrive 7. **Im Auto noch nicht getestet** – Details: [docs/m_badge.md](docs/m_badge.md).
+
+---
+
 ## Für Entwickler
 
 | Pfad | Inhalt |
@@ -222,6 +238,7 @@ teilweise getestet** – Details, Grenzen und was offen ist:
 | `tools/iconix-audiod/` | Audio-Dienst: Klang (`synth.js`, `profiles.js`), Takt (`engine.js`), Ausgabe und Mischen (`alsa_play.py`) |
 | `apps/drive_coach/` | Fahrstil-Coach: `coach.js` (Bewertung), `goals.js` (Level, Abzeichen), `main.js` |
 | `apps/m_cluster/` | M Kombi: `meas.js`/`geometry.js` (gemessene Form), `art.js`/`view.js` (Zeichnung), `fields.js` + `shader.js` (Kombi-GPU), `cluster.js` (Cluster-Renderer), `main.js` |
+| `apps/m_badge/` | M Badge: `badge.js` (Lage, Animation), `kombi.js` (Cluster-Renderer), `ui.js`, `main.js` |
 | `kit/runtime/` | Laufzeit des Kits (Bildschirm, Signale, Einstellungen), wird in jede App gepackt |
 | `kit/tools/` | `build.py` (baut die App auf dem Head Unit), Tests und Klang-Werkzeuge |
 | `mgu-repo.json` | was der MGU Store aus diesem Repository anbietet |

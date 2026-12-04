@@ -1,0 +1,44 @@
+{
+  "id": "m_badge",
+  "title": "M Badge",
+  "description": "Zeigt nur das M-Badge oben in der Mitte des Kombis, immer solange das Auto an ist: beim Erscheinen baut ein Lichtstreifen es entlang der M-Streifen auf, danach läuft ein Glanz darüber (wahlweise alle paar Minuten noch einmal). Gleiches Bild wie das Emblem von M Kombi. Standardmäßig im Kartenbereich in der Mitte (wie Waze on Cluster; Nm/kW bleibt sichtbar), wahlweise auf dem ganzen Kombi genau an der Stelle des M-Kombi-Emblems (dann blendet das Kombi BMWs Mediawidget mit Nm/kW aus). Alles andere bleibt durchsichtig; BMWs Kontrollleuchten und Check-Control bleiben frei. Braucht das Tool Cluster-Renderer aus dem Store (ab 0.8.19, separat installieren). Startet mit dem Auto.",
+  "version": "1.0.0",
+  "vendor": "custom",
+  "loggingId": "MBDG",
+  "iconGlyph": "gauge",
+  "mguHmi": ["ID7"],
+  "autostart": true,
+  "signals": {
+    "de.bmw.infrastructure.VehicleCondition": {
+      "_optional": "Fahrzeugzustand: bei ausgeschaltetem Auto tritt die App zurück",
+      "VehicleCondition": "s"
+    },
+    "de.bmw.infotainment.checkcontrol.CheckControlMaster": {
+      "_optional": "Check-Control-Meldungen: wahlweise tritt die App bei einer neuen zurück (Standard: Meldung in der freien Mitte, Badge bleibt)",
+      "basicList": "rs"
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "M Badge",
+      "barEqual": true,
+      "buttons": [
+        ["BTN_TOGGLE", "Badge an/aus"],
+        ["BTN_INTRO", "Animation zeigen"],
+        ["BTN_SETTINGS", "Einstellungen"]
+      ]
+    }
+  ],
+  "settings": [
+    {"key": "show", "label": "M-Badge im Kombi", "type": "choice", "default": "on", "options": [["on", "An (immer, solange das Auto an ist)"], ["off", "Aus (BMW-Anzeige)"]]},
+    {"key": "intro", "label": "Animation beim Erscheinen", "type": "choice", "default": "intro", "options": [["intro", "Aufbau und Glanz"], ["fade", "Nur einblenden"], ["off", "Aus"]]},
+    {"key": "shine", "label": "Glanz zwischendurch", "type": "number", "unit": "min", "default": 5, "steps": [0, 2, 5, 10, 30], "labels": {"0": "Aus"}},
+    {"key": "ccHold", "label": "Bei Check-Control zurücktreten", "type": "number", "unit": "s", "default": 0, "steps": [0, 10, 20, 30, 60, 120], "labels": {"0": "Nie (Meldungen sind in der Mitte frei)"}},
+    {"key": "surface", "label": "Fläche im Kombi", "type": "choice", "default": "map", "options": [["map", "Kartenbereich (Nm/kW bleibt, Badge etwas tiefer)"], ["panel", "Ganzes Kombi (Stelle des M-Kombi-Emblems, Nm/kW aus)"]]},
+    {"key": "posY", "label": "Lage senkrecht (+ nach unten)", "group": "Erweitert", "type": "number", "unit": "px", "default": 0, "steps": [-12, -8, -6, -4, -2, 0, 2, 4, 6, 8, 12]},
+    {"key": "demo", "label": "Demo auf diesem Bildschirm", "group": "Erweitert", "type": "choice", "default": "auto",
+     "options": [["auto", "Auto (ohne Daten)"], ["on", "Immer"], ["off", "Nie"]]}
+  ]
+}

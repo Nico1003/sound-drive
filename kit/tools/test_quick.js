@@ -14,7 +14,7 @@ const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const full = process.argv.indexOf('--full') >= 0;
-const JOBS = ['test_iconix_route.js', 'test_autostart.js', 'test_alsa_play.py', 'test_m_cluster.js']
+const JOBS = ['test_iconix_route.js', 'test_autostart.js', 'test_alsa_play.py', 'test_m_cluster.js', 'test_m_badge.js']
   .concat(full ? ['test_iconix_chaos.js', 'test_engine_e2e.js', 'test_daemon.js', 'iconix_popscan.js', 'iconix_soak.js'] : []);
 
 let bad = 0;
