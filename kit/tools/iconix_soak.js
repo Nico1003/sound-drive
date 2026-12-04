@@ -6,7 +6,7 @@
  *
  * Für jedes Profil × Fahrmodus (ohne, Eco, Comfort, Sport, Sport+) × Lautstärke (0, 30, 80, 100 %) × Klang (Standard,
  * maximal, minimal: Bass, Bellen, Tempo-Lautstärke, Startsound) fährt der
- * Synth eine lange, gemischte Fahrt: Kaltstart aus 0 U/min, Leerlauf, Anfahren mit Hochschalten, Kickdown,
+ * Synth eine lange, gemischte Fahrt: Kaltstart aus 0 U/min, Leerlauf, Anfahren mit Hochschalten (mit Schalteffekt), Kickdown,
  * Gaswegnehmen bei hoher Drehzahl, Schub, Runterschalten mit Zwischengas, Konstantfahrt, Stopp,
  * Abwürgen (0 U/min), Datenlücke, Profilwechsel und Fahrmodus-Wechsel mitten im Ton, Stumm/Ton an,
  * Absenken (Telefon) an/aus, Extremwerte (Drehzahl über der Abregelung, Last > 1, negative Werte).
@@ -38,7 +38,7 @@ function trip(id) {
     [1.0, (t) => ({ rpm: Math.min(800, t * 2000), load: 0.1, speed: 0 }), null, 'Anlassen'],
     [1.5, () => ({ rpm: 800, load: 0.04, speed: 0 }), null, 'Leerlauf'],
     [6.0, (t) => { const g = Math.floor(t / 1.5), u = t - g * 1.5, sh = g > 0 && u < 0.2;
-      return { rpm: sh ? 3900 - 1300 * u / 0.2 : 1500 + 2400 * u / 1.5, load: sh ? 0.2 : 1, speed: 15 + 14 * t }; }, null, 'Hochschalten'],
+      return { rpm: sh ? 3900 - 1300 * u / 0.2 : 1500 + 2400 * u / 1.5, load: sh ? 0.2 : 1, speed: 15 + 14 * t, shift: g > 0 && u < 0.011 ? 0.8 : 0 }; }, null, 'Hochschalten'],
     [1.2, (t) => ({ rpm: 2200 + 2000 * Math.min(1, t / 0.4), load: 1, speed: 100 }), null, 'Kickdown'],
     [2.5, (t) => ({ rpm: 4200 - 1800 * t / 2.5, load: 0, overrun: true, speed: 110 }), null, 'Gas weg / Schub'],
     [1.0, (t) => ({ rpm: 2400 + 1100 * Math.min(1, t / 0.25), load: t < 0.25 ? 0.05 : 0, overrun: t >= 0.25, speed: 90 }), null, 'Runterschalten'],

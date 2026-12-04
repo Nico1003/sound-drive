@@ -28,7 +28,7 @@ const CarRoute = require('./car_route');
 const Diagnose = require('./diagnose');
 const Clock = require('./clock');
 
-const VERSION = '1.1.3';
+const VERSION = '1.2.0';
 // eigener Reiter "Sound" neben "Settings" im Kopf des Kits (führt aus den Einstellungen zurück)
 const TAB_INFO = { tabs: ['Sound'], sel: 0, badges: [] };
 // Audiomanager-Verbindung: Sie braucht im Auto ~6 s, bis sie hörbar ist (CS_CONNECTED). Darum wird sie schon beim
@@ -39,7 +39,8 @@ const BMW_SHOW_MS = 1800;      // so lange bleibt das Fenster für BMWs Lautstä
 const WAKE_GAP_MS = 300000;    // so lange ohne Fahrzeugdaten = das Auto hat geschlafen
 const DEFAULTS = {
   enabled: true, profile: Profiles.DEFAULT, volume: 80, intensity: 70, sport: false,
-  muteParked: false, duck: true, knobMusic: true, radio: true, knobComp: 1, followMode: true, narrow: false, speedVol: 4, startSound: true, bassDb: 0, bark: 100, loadSource: 'auto', route: 'auto', knobCal: 'off', bmwVolume: true, maxTorque: 400, carIdle: 800, carRedline: 4800
+  muteParked: false, duck: true, knobMusic: true, radio: true, knobComp: 1, followMode: true, narrow: false, speedVol: 4, startSound: true, bassDb: 0, bark: 100, loadSource: 'auto', route: 'auto', knobCal: 'off', bmwVolume: true, maxTorque: 400, carIdle: 800, carRedline: 4800,
+  protect: 1, notchHz: 0, sweep: 'off', shiftEffect: true, asdPct: 100
 };
 
 function setting(settings, key) {
@@ -92,7 +93,11 @@ function startCore(host) {
       speedVol: num(g('speedVol'), 4),
       startSound: bool(g('startSound')),
       bassDb: num(g('bassDb'), 0),
-      barkPct: num(g('bark'), 100) / 100
+      barkPct: num(g('bark'), 100) / 100,
+      protect: Math.max(0, Math.min(2, Math.round(num(g('protect'), 1)))),
+      notchHz: num(g('notchHz'), 0),
+      shiftEffect: bool(g('shiftEffect')),
+      asdPct: num(g('asdPct'), 100) / 100
     };
     // Gerät für den Dienst: SmartX-Kanal des Tonwegs
     const rt = CarRoute.route(effRoute);
@@ -100,7 +105,7 @@ function startCore(host) {
     synthCfgCache.mixProbe = synthCfgCache.route === 'auto' ? CarRoute.MIX_CHANNELS : [];
     synthCfgCache.device = rt.device;
     synthCfgCache.steady = String(g('knobCal')) === 'on' && feed.speed() < 1;
-    uiCfg = { muteParked: bool(g('muteParked')), duck: bool(g('duck')), wide: !bool(g('narrow')), knobMusic: bool(g('knobMusic')), radio: bool(g('radio')), knobComp: num(g('knobComp'), 1), cal: String(g('knobCal')) };
+    uiCfg = { muteParked: bool(g('muteParked')), duck: bool(g('duck')), wide: !bool(g('narrow')), knobMusic: bool(g('knobMusic')), radio: bool(g('radio')), knobComp: num(g('knobComp'), 1), cal: String(g('knobCal')), sweep: String(g('sweep')) };
   };
 
   const link = new AudioLink(log, VERSION);
@@ -111,7 +116,20 @@ function startCore(host) {
   let outDb = 0;             // Ausgleich des Lautstärkeknopfs (CarRoute.compDb)
   const pushCfg = () => {
     refresh(); synthCfgCache.outDb = outDb; synthCfgCache.duck = ducked; synthCfgCache.hold = held; link.configure(synthCfgCache);
-    if (core) { core.route.setDuck(uiCfg.duck); core.route.setKnob(uiCfg.knobMusic); core.route.setRadio(uiCfg.radio); core.route.setComp(uiCfg.knobComp); calMode(); }
+    if (core) { core.route.setDuck(uiCfg.duck); core.route.setKnob(uiCfg.knobMusic); core.route.setRadio(uiCfg.radio); core.route.setComp(uiCfg.knobComp); calMode(); sweepMode(); }
+  };
+  // Resonanz-Suche (Einstellung, wirkt einmal und steht danach wieder auf "Aus"): nur im Stand; ist der Tonweg noch nicht
+  // hörbar, startet sie, sobald er es ist (wie der Testsound)
+  let pendingSweep = 0;
+  const sweepMode = () => {
+    const v = uiCfg.sweep;
+    if (v === 'off') return;
+    uiCfg.sweep = 'off'; setSetting('sweep', 'off');
+    if (v === 'stop') { pendingSweep = 0; link.sweep(false); log.info('iconix: Resonanz-Suche abgebrochen'); return; }
+    if (feed.speed() >= 3) { log.info('iconix: Resonanz-Suche nur im Stand'); return; }
+    lastActivity = Clock.now();
+    if (core && core.route.audible()) link.sweep(true); else pendingSweep = Clock.now();
+    log.info('iconix: Resonanz-Suche gestartet');
   };
   // Abgleich der Lautstärke (Einstellung): gleichmäßiger Ton, +/− stellt den Motorsound bei der jetzigen Auto-Lautstärke nach
   let calOn = false;
@@ -147,6 +165,9 @@ function startCore(host) {
     const shouldMute = uiCfg.muteParked && s.speed < 0.5;
     if (shouldMute !== parkedMute) { parkedMute = shouldMute; pushCfg(); }
   });
+
+  // Hochschalten unter Last: kurze Zündunterbrechung im Klang (Einstellung "Schalteffekt")
+  feed.on('shift', e => { if (bool(setting(settings, 'shiftEffect'))) { link.shift(e.strength); log.info('iconix: Hochschalten ' + e.from + ' -> ' + e.to + ' (Last ' + Math.round(e.strength * 100) + ' %)'); } });
 
   // Fahrmodus: Sound wird in Eco dezenter, in Sport aggressiver (Einstellung "Sound folgt dem Fahrmodus")
   feed.on('mode', m => { driveMode = m; log.info('iconix: Fahrmodus ' + m); pushCfg(); });
@@ -192,6 +213,10 @@ function startCore(host) {
     if (route.ducked !== ducked) { ducked = route.ducked; synthCfgCache.duck = ducked; link.configure(synthCfgCache); }
     // wartender Testsound: starten, sobald der Tonweg hörbar ist (spätestens nach 10 s)
     if (pendingTest && (route.audible() || now - pendingTest > 10000)) { pendingTest = 0; link.test(); }
+    if (pendingSweep && feed.speed() >= 3) { pendingSweep = 0; log.info('iconix: Resonanz-Suche nur im Stand'); }
+    if (pendingSweep && (route.audible() || now - pendingSweep > 10000)) { pendingSweep = 0; link.sweep(true); }
+    // losgefahren: Resonanz-Suche abbrechen
+    if (ds && ds.sweepHz && feed.speed() >= 3) link.sweep(false);
   }, 500);
   route.setDuck(uiCfg.duck);
   route.setKnob(uiCfg.knobMusic);
@@ -201,6 +226,7 @@ function startCore(host) {
   route.setComp(uiCfg.knobComp);
   // ein vergessener Abgleich läuft nach einem Neustart nicht weiter
   if (uiCfg.cal !== 'off') { setSetting('knobCal', 'off'); pushCfg(); }
+  if (uiCfg.sweep !== 'off') { uiCfg.sweep = 'off'; setSetting('sweep', 'off'); }
   route.start();
   // die Plattform beendet die App (Update, Abschalten): Tonweg sauber freigeben
   if (host.app && typeof host.app.on === 'function') host.app.on('shutdown', () => { route.stop(); });
@@ -270,7 +296,7 @@ function outdated(link) {
 let audioCache = { key: '', val: null };
 function audioStatus(c) {
   const l = c.link, ds = l.connected ? l.daemonStatus : null, r = c.route.short(), old = outdated(l);
-  const svc = !l.connected ? (l.waiting() ? 'verbinde …' : l.why()) : !ds ? 'verbunden' : ds.error ? ds.error : ds.opening ? 'öffnet Kanal' : ds.playing ? 'spielt' : 'bereit';
+  const svc = !l.connected ? (l.waiting() ? 'verbinde …' : l.why()) : !ds ? 'verbunden' : ds.error ? ds.error : ds.opening ? 'öffnet Kanal' : ds.sweepHz ? 'Resonanz-Suche ' + ds.sweepHz + ' Hz' : ds.playing ? 'spielt' : 'bereit';
   const ok = l.connected && !(ds && ds.error) && (!c.route.needsAm() || /^(verbunden|aus|Pause)/.test(c.route.state));
   const key = svc + '|' + ok + '|' + r + '|' + old;
   if (key !== audioCache.key) {

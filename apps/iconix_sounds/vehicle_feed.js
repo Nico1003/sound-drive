@@ -19,7 +19,8 @@ const IF = {
   CDS: 'de.bmw.infotainment.vehicle.CDS',
   V2: 'de.bmw.infotainment.vehicle.Vehicle2',
   FES: 'de.bmw.infotainment.drivingexcitement.FES',
-  PEDAL: 'de.bmw.powertrain.AcceleratorPedal'
+  PEDAL: 'de.bmw.powertrain.AcceleratorPedal',
+  VI: 'de.bmw.infrastructure.VehicleInformation'
 };
 const FRESH_MS = 1500;
 // Das Tempo kommt nur bei Änderung: länger gültig, sonst stünde bei gleichmäßiger Fahrt 0 km/h da
@@ -39,6 +40,29 @@ function pick(v, member) {
   return null;
 }
 function clamp(x, a, b) { return x < a ? a : (x > b ? b : x); }
+
+// Gang (für den Schalteffekt; Aufzählungen wie in kit/runtime/car.js, übernommen aus TomWrks Sound, pnda420/sounds, MIT):
+// statusGearboxDrive.statusActualGearDrive: Namen oder Zahlen (G1 = 3 ... G10 = 12, R = 1, N_OR_P = 2) -> 1..10, -1 (R), 0 (N/P)
+const GEARS = { G1: 1, G2: 2, G3: 3, G4: 4, G5: 5, G6: 6, G7: 7, G8: 8, G9: 9, G10: 10, R: -1, N_OR_P: 0 };
+function gearOf(x) {
+  if (typeof x === 'number') return x >= 3 && x <= 12 ? x - 2 : x === 1 ? -1 : x === 2 ? 0 : undefined;
+  return GEARS[x];
+}
+// Wählhebel (statusActualStageDrive): P = 1, R = 2, N = 3, D = 4
+const STAGES = { P: 'P', R: 'R', N: 'N', D: 'D', 1: 'P', 2: 'R', 3: 'N', 4: 'D' };
+// ersatzweise DataPowerTrain2.statusGearSelectionDrive: N = 1, R = 2, P = 3, NP = 4, _1 = 5 ... _9 = 13 -> { stage, gear }
+function selectionOf(x) {
+  const n = typeof x === 'number' ? x : ({ N: 1, R: 2, P: 3, NP: 4 }[x] || (/^_\d$/.test(String(x)) ? 4 + Number(String(x).slice(1)) : undefined));
+  if (n === 1) return { stage: 'N', gear: 0 };
+  if (n === 2) return { stage: 'R', gear: -1 };
+  if (n === 3) return { stage: 'P', gear: 0 };
+  if (n === 4) return { stage: undefined, gear: 0 };
+  if (n >= 5 && n <= 13) return { stage: 'D', gear: n - 4 };
+  return undefined;
+}
+// Schalteffekt: Hochschalten zählt nur mit Last in den letzten SHIFT_LOAD_MS (beim Schalten fällt das Moment selbst ab),
+// höchstens einmal je SHIFT_GAP_MS
+const SHIFT_LOAD_MS = 1200, SHIFT_MIN_LOAD = 0.3, SHIFT_GAP_MS = 600;
 
 /**
  * Fahrerlebnisschalter (FES.statusFESVehicleDynamicSwitchHMI.actualValueModeDrivingExperience) -> Fahrmodus.
@@ -72,6 +96,35 @@ class VehicleFeed extends EventEmitter {
     this.watches = [];
     this.logged = {};
     this.mode = null;
+    this.gearNum = undefined;   // 1..10 = Gang, -1 = R, 0 = N/P, undefined = unbekannt
+    this.stage = undefined;     // 'P' | 'R' | 'N' | 'D'
+    this.gearboxSeen = false;   // statusGearboxDrive hat geliefert: DataPowerTrain2 wird dann nicht mehr gebraucht
+    this.loadHist = [];         // [Zeit, Last] der letzten SHIFT_LOAD_MS
+    this.lastShift = 0;
+  }
+
+  /** Aktueller Gang als Text: '1'..'10', 'R', 'N', 'P' oder '' (unbekannt). */
+  gear() {
+    if (this.stage === 'P' || this.stage === 'N' || this.stage === 'R') return this.stage;
+    if (this.gearNum === undefined) return '';
+    return this.gearNum > 0 ? String(this.gearNum) : this.gearNum < 0 ? 'R' : 'N';
+  }
+
+  _setGear(g, stage) {
+    if (stage !== undefined) this.stage = stage;
+    if (g === undefined) return;
+    const old = this.gearNum;
+    this.gearNum = g;
+    // Hochschalten (nur Fahrstufen) unter Last: Ereignis 'shift' { strength 0..1, from, to }
+    if (old >= 1 && g > old && g <= 10) {
+      const now = Clock.now();
+      let peak = 0;
+      for (let i = 0; i < this.loadHist.length; i++) if (now - this.loadHist[i][0] <= SHIFT_LOAD_MS && this.loadHist[i][1] > peak) peak = this.loadHist[i][1];
+      if (peak >= SHIFT_MIN_LOAD && now - this.lastShift > SHIFT_GAP_MS && this.v.rpm > 1000 && this.speed() > 5) {
+        this.lastShift = now;
+        this.emit('shift', { strength: clamp(peak, 0, 1), from: old, to: g });
+      }
+    }
   }
 
   start() {
@@ -108,6 +161,24 @@ class VehicleFeed extends EventEmitter {
         this._first('torque', v);
         if (raw === null || raw >= 4095) return; // 12 Bit, 4095 = kein Wert (car.js)
         this.v.torque = raw * 0.5 - 1023.5; this.v.torqueAt = Clock.now();
+      }
+    });
+    // Gang (optional: ohne diese Schnittstelle läuft alles wie bisher, nur ohne Schalteffekt)
+    this._watch(IF.VI, {
+      statusGearboxDrive: v => {
+        this._first('gearbox', v);
+        if (!v || typeof v !== 'object') return;
+        const g = gearOf(v.statusActualGearDrive), st = STAGES[v.statusActualStageDrive];
+        if (g === undefined && st === undefined) return;
+        this.gearboxSeen = true;
+        this._setGear(g, st);
+      },
+      DataPowerTrain2: v => {
+        const raw = v && typeof v === 'object' ? v.statusGearSelectionDrive : undefined;
+        this._first('gearsel', v);
+        if (this.gearboxSeen) return;
+        const sel = selectionOf(raw);
+        if (sel) this._setGear(sel.gear, sel.stage);
       }
     });
     this.startAt = Clock.now();
@@ -237,6 +308,8 @@ class VehicleFeed extends EventEmitter {
     if (this.blipUntil > now) { load = Math.max(load, this.blip); overrun = false; } else this.blip = 0;
     // leicht glätten, damit Lastsprünge nicht knacken (steigend schneller als fallend)
     this.load += (load - this.load) * (load > this.load ? 0.6 : 0.4);
+    this.loadHist.push([now, this.load]);
+    while (this.loadHist.length > 2 && now - this.loadHist[0][0] > SHIFT_LOAD_MS) this.loadHist.shift();
 
     const ahead = clamp(slope * PREDICT_S, -PREDICT_MAX, PREDICT_MAX);
     this.emit('sample', {

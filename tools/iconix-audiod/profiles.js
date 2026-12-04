@@ -22,7 +22,13 @@
  *   exhaust / bark / vib / vibHz  Innenraum-Mischung: Auspuffanteil, dessen "Bellen" (Ableitung),
  *               Körperschall (tiefpassgefilterte Zündimpulse über Motorlager und Karosserie) und dessen Grenzfrequenz
  *   topDb       so viel kräftiger wird der Ton (200–600 Hz) zur Höchstdrehzahl hin (Standard 3 dB)
- *   gain        Pegelabgleich zwischen den Profilen (mit kit/tools/iconix_calibrate.js ermittelt)
+ *   orders      Ordnungsschicht (wie BMWs Active Sound Design): [[Ordnung, Pegel, Lastanteil], ...]. Ordnung 1 = Umdrehungen
+ *               je Sekunde; ein Sechszylinder zündet mit Ordnung 3, die Halbordnungen (1,5 / 4,5) kommen aus den
+ *               Zylindergruppen. Lastanteil 0 = gleich laut bei jeder Last, 1 = nur unter Last. Ohne Angabe: aus der
+ *               Zylinderzahl abgeleitet (siehe ordersFor)
+ *   asd         Anteil der Ordnungsschicht am Motorklang (0 = aus, 1 = so laut wie die Abgas-Impulse); Standard 0,35
+ *   growl       Verbrennungs-Rauigkeit: bandbegrenztes Rauschen, das mit jeder Zündung anschwillt (unter Last), 0 = aus
+ *   Ordnungskarten, asd und growl stammen aus TomWrks Sound 1.4.0 (pnda420/sounds, MIT-Lizenz), einem Ableger von Sound Drive.
  *   Die Kennungen (id) bleiben bei Umbenennungen gleich: Sie stehen in den gespeicherten Einstellungen.
  */
 (function (root, factory) {
@@ -42,6 +48,16 @@
   var V12 = [0, 60, 120, 180, 240, 300, 360, 420, 480, 540, 600, 660].map(function (w, i) { return [w, i % 2]; }); // 1-12-5-8-3-10-6-7-2-11-4-9
   var B4 = [[0, 0], [180, 1], [360, 1], [540, 0]];                                // Boxer 1-3-2-4, ungleiche Krümmer je Seite
 
+  // Ordnungskarten. Grundlage: Zündordnung = Zylinderzahl / 2 (Viertakter), Vielfache davon aus der Impulsform, Halbordnungen
+  // aus Zylindergruppen, Krümmern und Zylinder-Ungleichheit. Werte relativ zur Hauptordnung; der Lastanteil macht die
+  // oberen und halben Ordnungen unter Last kräftiger (Teillast zurückhaltend, Volllast rau)
+  // Cross-Plane-V8: Hauptordnung 4, die ungleich zündenden Bänke geben die 2. und die tiefen Halbordnungen (Blubbern)
+  var ORD_V8 = [[4, 1, 0.25], [2, 0.55, 0.5], [8, 0.32, 0.9], [1, 0.25, 0.6], [6, 0.16, 1.0], [0.5, 0.16, 0.4], [3, 0.12, 0.8]];
+  // Reihensechser im Supra-Stil (heller): Hauptordnung 3, kräftige 6. und 9. Ordnung
+  var ORD_SUPRA = [[3, 1, 0.3], [6, 0.8, 0.8], [9, 0.45, 1.0], [4.5, 0.25, 0.9], [12, 0.2, 1.0]];
+  // Boxer-Vierer: ungleiche Krümmer -> starke 1. Ordnung (Grummeln)
+  var ORD_B4 = [[2, 1, 0.25], [1, 0.62, 0.5], [4, 0.36, 0.9], [0.5, 0.22, 0.4], [3, 0.14, 0.9]];
+
   var LIST = [
     {
       // Der eine Vierzylinder (statt vorher drei ähnlicher), auf das schmale Drehzahlband eines Diesels abgestimmt: oben
@@ -52,7 +68,7 @@
       headerM: 0.9, headerRatio: 1.5, headerSpread: 0.22,
       pipeM: 2.6, pipeLp: 2100, chamberM: 0.4, mufflerHz: 1120, mufflerQ: 0.8,
       unev: 0.55, variance: 0.65, idleRip: 0.7,
-      boomHz: 80, drive: 1.6, rasp: 0.012, pipeFb: 0.26, chamberFb: 0.24, cabinHz: 1550, boomDb: 5.5, midDb: -2.5, exhaust: 0.8, bark: 0.52, vib: 0.65, vibHz: 125, topDb: 6, gain: 3.0
+      boomHz: 80, drive: 1.6, rasp: 0.012, pipeFb: 0.26, chamberFb: 0.24, cabinHz: 1550, boomDb: 5.5, midDb: -2.5, exhaust: 0.8, bark: 0.52, vib: 0.65, vibHz: 125, topDb: 6, asd: 0.35, growl: 0.2
     },
     {
       // Reihensechser: glatt und rauchig, dreht frei hoch
@@ -61,7 +77,7 @@
       headerM: 0.68, headerRatio: 1.04, headerSpread: 0.05,
       pipeM: 2.9, pipeLp: 2500, chamberM: 0.33, mufflerHz: 1600, mufflerQ: 0.85,
       unev: 0.16, variance: 0.7,
-      boomHz: 85, drive: 1.6, rasp: 0.013, pipeFb: 0.25, chamberFb: 0.18, cabinHz: 1950, boomDb: 4.5, midDb: -2, exhaust: 0.85, bark: 0.75, vib: 0.5, vibHz: 140, gain: 5.0
+      boomHz: 85, drive: 1.6, rasp: 0.013, pipeFb: 0.25, chamberFb: 0.18, cabinHz: 1950, boomDb: 4.5, midDb: -2, exhaust: 0.85, bark: 0.75, vib: 0.5, vibHz: 140, orders: ORD_SUPRA, asd: 0.3, growl: 0.15
     },
     {
       // Vierzylinder-Boxer: ungleich lange Krümmer je Zylinderbank = das bekannte Grummeln
@@ -70,7 +86,7 @@
       headerM: 0.7, headerRatio: 1.35, headerSpread: 0.15,
       pipeM: 3.0, pipeLp: 2200, chamberM: 0.36, mufflerHz: 1150, mufflerQ: 0.8,
       unev: 0.36, variance: 0.9,
-      boomHz: 75, drive: 1.5, rasp: 0.015, pipeFb: 0.24, chamberFb: 0.24, cabinHz: 1600, boomDb: 5.5, midDb: -2.5, exhaust: 0.75, bark: 0.5, vib: 0.6, vibHz: 120, gain: 3.0
+      boomHz: 75, drive: 1.5, rasp: 0.015, pipeFb: 0.24, chamberFb: 0.24, cabinHz: 1600, boomDb: 5.5, midDb: -2.5, exhaust: 0.75, bark: 0.5, vib: 0.6, vibHz: 120, orders: ORD_B4, asd: 0.4, growl: 0.2
     },
     {
       // Sechszylinder-Boxer: je Bank gleichmäßig (240°), beide Bänke hörbar verschieden (ungleiche Krümmer, Motor hinten =
@@ -80,7 +96,7 @@
       headerM: 0.62, headerRatio: 1.3, headerSpread: 0.13,
       pipeM: 2.3, pipeLp: 2300, chamberM: 0.34, mufflerHz: 1250, mufflerQ: 0.85,
       unev: 0.36, variance: 0.8,
-      boomHz: 80, drive: 1.55, rasp: 0.014, pipeFb: 0.26, chamberFb: 0.22, cabinHz: 1700, boomDb: 5, midDb: -2.5, exhaust: 0.8, bark: 0.6, vib: 0.6, vibHz: 130, gain: 5.0
+      boomHz: 80, drive: 1.55, rasp: 0.014, pipeFb: 0.26, chamberFb: 0.22, cabinHz: 1700, boomDb: 5, midDb: -2.5, exhaust: 0.8, bark: 0.6, vib: 0.6, vibHz: 130, asd: 0.35, growl: 0.2
     },
     {
       // Fünfzylinder: die ungerade Zündfolge (144°) gibt das typische Trällern, rau und kehlig
@@ -89,7 +105,7 @@
       headerM: 0.66, headerRatio: 1.12, headerSpread: 0.14,
       pipeM: 2.8, pipeLp: 2400, chamberM: 0.34, mufflerHz: 1400, mufflerQ: 0.85,
       unev: 0.32, variance: 0.9,
-      boomHz: 85, drive: 1.65, rasp: 0.015, pipeFb: 0.26, chamberFb: 0.18, cabinHz: 1850, boomDb: 5, midDb: -2, exhaust: 0.85, bark: 0.75, vib: 0.55, vibHz: 135, gain: 3.2
+      boomHz: 85, drive: 1.65, rasp: 0.015, pipeFb: 0.26, chamberFb: 0.18, cabinHz: 1850, boomDb: 5, midDb: -2, exhaust: 0.85, bark: 0.75, vib: 0.55, vibHz: 135, asd: 0.4, growl: 0.25
     },
     {
       // Cross-Plane-V8: ungleichmäßige Impulsfolge je Bank = das typische Blubbern
@@ -98,7 +114,7 @@
       headerM: 0.8, headerRatio: 1.08, headerSpread: 0.12,
       pipeM: 2.8, pipeLp: 1800, chamberM: 0.42, mufflerHz: 1100, mufflerQ: 0.8,
       unev: 0.3, variance: 1.0,
-      boomHz: 70, drive: 1.6, rasp: 0.015, pipeFb: 0.25, chamberFb: 0.24, cabinHz: 1500, boomDb: 6, midDb: -3, exhaust: 0.8, bark: 0.6, vib: 0.7, vibHz: 110, gain: 5.2
+      boomHz: 70, drive: 1.6, rasp: 0.015, pipeFb: 0.25, chamberFb: 0.24, cabinHz: 1500, boomDb: 6, midDb: -3, exhaust: 0.8, bark: 0.6, vib: 0.7, vibHz: 110, orders: ORD_V8, asd: 0.4, growl: 0.2
     },
     {
       // V10 mit Bank-Unterschieden: Halbordnungen machen ihn voll statt schrill; begrenztes Drehzahlband
@@ -107,7 +123,7 @@
       headerM: 0.65, headerRatio: 1.1, headerSpread: 0.1,
       pipeM: 2.6, pipeLp: 2600, chamberM: 0.34, mufflerHz: 1800, mufflerQ: 0.8,
       unev: 0.35, variance: 0.8,
-      boomHz: 90, drive: 1.5, rasp: 0.012, pipeFb: 0.26, chamberFb: 0.16, cabinHz: 1900, boomDb: 4, midDb: -3, exhaust: 0.8, bark: 0.7, vib: 0.55, vibHz: 150, gain: 9.5
+      boomHz: 90, drive: 1.5, rasp: 0.012, pipeFb: 0.26, chamberFb: 0.16, cabinHz: 1900, boomDb: 4, midDb: -3, exhaust: 0.8, bark: 0.7, vib: 0.55, vibHz: 150, asd: 0.35, growl: 0.15
     },
     {
       // V12: zwei Reihensechser auf einer Kurbelwelle, gleichmäßig alle 60°. Deutliche Bank-Unterschiede geben ihm die
@@ -117,14 +133,25 @@
       headerM: 0.7, headerRatio: 1.16, headerSpread: 0.1,
       pipeM: 2.8, pipeLp: 2400, chamberM: 0.36, mufflerHz: 1500, mufflerQ: 0.85,
       unev: 0.4, variance: 0.7,
-      boomHz: 80, drive: 1.5, rasp: 0.01, pipeFb: 0.26, chamberFb: 0.2, cabinHz: 1750, boomDb: 5, midDb: -2.5, exhaust: 0.8, bark: 0.6, vib: 0.65, vibHz: 135, gain: 9.5
+      boomHz: 80, drive: 1.5, rasp: 0.01, pipeFb: 0.26, chamberFb: 0.2, cabinHz: 1750, boomDb: 5, midDb: -2.5, exhaust: 0.8, bark: 0.6, vib: 0.65, vibHz: 135, asd: 0.35, growl: 0.1
     }
   ];
 
   var BY_ID = {};
   LIST.forEach(function (p, i) { p.index = i; BY_ID[p.id] = p; });
 
+  /**
+   * Ordnungskarte eines Profils: eigene (orders) oder aus der Zylinderzahl abgeleitet. Hauptordnung n/2, ihr Doppeltes,
+   * Halbordnungen darunter und dazwischen (Zylindergruppen), das Dreifache als Glanz.
+   */
+  function ordersFor(p) {
+    if (p.orders) return p.orders;
+    var n = p.layout ? p.layout.length : 4, m = n / 2;
+    return [[m, 1, 0.25], [2 * m, 0.45, 0.7], [m / 2, 0.24, 0.6], [1.5 * m, 0.24, 0.9], [3 * m, 0.13, 1.0]];
+  }
+
   return {
+    ordersFor: ordersFor,
     DEFAULT: 'turbo4',
     list: LIST,
     ids: LIST.map(function (p) { return p.id; }),

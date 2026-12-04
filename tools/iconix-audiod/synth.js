@@ -1,5 +1,5 @@
 /*
- * Sound Drive – Motor-/Elektro-Sound-Synthese, Version 2 (physikalisch informiert)
+ * Sound Drive – Motor-Sound-Synthese, Version 2 (physikalisch informiert)
  *
  * Läuft im Audio-Dienst auf dem Head Unit (Node 8) und in der App (Rückfall). Nur ES2017-Syntax.
  *
@@ -42,15 +42,23 @@
   var INV32 = 1 / 4294967296;
   var C_EXH = 520;           // Schallgeschwindigkeit im heißen Abgas (m/s)
   var MAXP = 24;             // gleichzeitige Impulse
-  var HEADROOM = 0.85;
-  // Kompressor (wie bei Active Sound Design): leise Passagen (Gleiten, Schub, Leerlauf) bis +6 dB lauter,
-  // Vollgas bleibt gleich. Pegel bezogen auf Lautstärke 100 %; Verhältnis 3:1 oberhalb COMP_T (leise bis ~+10 dB).
-  // oben im Drehzahlband lauter (wie ein echter Motor im Innenraum): bis +RPM_LIFT bei Höchstdrehzahl, nach dem Kompressor
-  var RPM_LIFT = 1.0;
-  // ... und kräftiger: Die Spitzen sind dort schon am Anschlag, lauter wirkt es nur mit mehr Ton im Bereich 200–600 Hz (hört das
+  // Sinus-Tabelle (2048 Werte) für die Ordnungsschicht
+  var SIN = (function () { var t = new Float32Array(2048); for (var i = 0; i < 2048; i++) t[i] = Math.sin(TWO_PI * i / 2048); return t; })();
+  // Ordnungsschicht (wie ein Active Sound Design): je Profil eine Karte [Ordnung, Pegel, Lastanteil] (profiles.js ordersFor),
+  // Sinus phasenstarr an der Kurbelwelle, erst HINTER der Sättigung dazu (davor entstünden Mischprodukte: Ordnungen, die
+  // der Motor nicht hat). Höchstens MAXO Ordnungen; unter ORD_LO Hz ausgeblendet (bewegt nur die Membran), über ORD_HI Hz
+  // auch (der Innenraum dämmt dort ohnehin). ORD_K: Pegel gegenüber der Hüllkurve der Abgas-Impulse. Phasenlage 0 gab im
+  // Vergleich den stabilsten Aufbau mit den Obertönen der Impulse (frei laufend löschten sie sich teils aus).
+  var MAXO = 8, ORD_LO = 22, ORD_HI = 1700, ORD_K = 1.2;
+  // Verbrennungs-Rauigkeit: Rauschen, das mit jeder Zündung anschwillt (kein Dauerrauschen), Pegel je Profil (growl)
+  var GROWL_K = 0.55;
+  // Schalteffekt (Hochschalten unter Last, die App meldet es): kurze Zündunterbrechung, dann weich zurück.
+  // Dauer der Unterbrechung und der Rückkehr in s, größte Absenkung. Ordnungen, Rauigkeit und Werte aus TomWrks Sound 1.4.0.
+  var SHIFT_CUT = 0.09, SHIFT_BACK = 0.17, SHIFT_DEPTH = 0.88;
+  // oben im Drehzahlband kräftiger: Die Spitzen sind dort schon am Anschlag, lauter wirkt es nur mit mehr Ton im Bereich 200–600 Hz (hört das
   // Ohr viel besser als den Bass). Anhebung vor der Sättigung (macht dichter, nicht spitzer), ab halber Höchstdrehzahl, bis topDb des Profils.
   var TOP_HZ = 330, TOP_Q = 0.55, TOP_DB = 3, TOP_FROM = 0.45, TOP_FULL = 0.85;
-  // Lautstärke 100 % = früher 150 % (Boost): der Überschuss über 1 geht vor den Kompressor
+  // Lautstärke: Kurve (v * VOL_SCALE)^1,5; über 1 (ab ~67 %) geht der Überschuss gedämpft (^0,6) in den Begrenzer
   var VOL_SCALE = 1.5;
   // Fahrmodus (Fahrerlebnisschalter): wie aggressiv der Sound ist. -1 = Eco (dezent, dumpf), 0 = Comfort,
   // 1 = Sport (lauter, offener, bellender), 1,4 = Sport+. Übergang weich über ~1 s.
@@ -64,13 +72,30 @@
   // Fortschreiben der Drehzahl zwischen zwei Meldungen: höchstens RPM_AHEAD, keine Steigung über RPM_GLITCH (U/min je s)
   var RPM_AHEAD = 180, RPM_GLITCH = 9000, RPM_RATE_MAX = 2500;   // schnellere Wechsel (Schalten) nur gebremst fortschreiben: sonst schwingt der Ton über
   var DUCK_GAIN = 0.25;      // abgesenkt (Telefon, Ansage): ~-12 dB
-  var LIM_FROM = 0.9, LIM_SLOPE = 0.45;
-  var COMP_T = 0.15, COMP_EXP = 0.667, COMP_MAKEUP = 3.0;
+  // Pegelkarte (wie die Kennfelder eines Active Sound Design; ersetzt den Kompressor, der Teillast und Vollgas fast gleich
+  // laut machte). dB bezogen auf die Spitze 1 bei Lautstärke ~67 %: Grundpegel ohne Last im Leerlauf, + Last, + Drehzahl
+  // (Anteil an der Höchstdrehzahl ^1,3), Schub über dem Grundpegel; höchstens MAP_TOP_DB (den Rest nimmt der Begrenzer).
+  // Idee und Werte aus TomWrks Sound 1.4.0 (pnda420/sounds, MIT-Lizenz), einem Ableger von Sound Drive.
+  var MAP_BASE_DB = -12, MAP_LOAD_DB = 8, MAP_RPM_DB = 10, MAP_OVR_DB = 1, MAP_TOP_DB = 0.5;
+  // Bezug der Normierung: Effektivwert (~200 ms) x MAP_CREST (~8 dB Spitzenfaktor), mindestens MAP_PK_SHARE der Spitze.
+  // Herunter sofort, hinauf in ~200 ms; nach Stille (Anlassen, Datenlücke) mit kleiner Verstärkung (1 / PK_FLOOR_START) beginnen
+  var MAP_CREST = 2.5, MAP_PK_SHARE = 0.85, PK_FLOOR = 0.006, PK_SILENT = 0.004, PK_FLOOR_START = 0.3;
+  // Ausgang: Begrenzer mit Vorschau statt Abschneiden. Er sieht LA_S voraus und regelt weich herunter, bevor eine Spitze
+  // kommt (Abschneiden erzeugt Oberwellen, die kleine Lautsprecher und Verkleidungen zum Klappern bringen). Decke -1 dBFS,
+  // zurück in LIM_REL s. SAFE: allerletzte Sicherung, sollte nie greifen, wird gezählt (stats().clips)
+  var LA_S = 0.003, LIM_CEIL = 0.89, LIM_REL = 0.12, SAFE = 0.985;
+  // Kerbfilter (Einstellung "Klapperfrequenz"): nimmt Energie an der Frequenz heraus, bei der eine Verkleidung mitschwingt
+  var NOTCH_DB = -10, NOTCH_Q = 3.5;
+  // Boxenschutz (protect 0 aus, 1 normal, 2 stark): Tiefton unter PROT_HZ für sich auf PROT_LOW begrenzt (2 ms an, 150 ms
+  // zurück), alles unter 35 Hz weg (hebt die Membran weit aus, ohne dass man es hört), Decke des Begrenzers PROT_TOP.
+  // Trennung mit einer Linkwitz-Riley-Weiche 4. Ordnung: ohne Begrenzung ist die Summe ein Allpass (klanglich neutral).
+  var PROT_HZ = 140, PROT_LOW = [1, 0.42, 0.26], PROT_TOP = [1, 0.92, 0.65];
+  // center: Mono-Kanal (Overlay, 24 kHz). Er spielt hörbar über den kleinen Lautsprecher in der Mitte des Armaturenbretts,
+  // direkt unter dem Display; der kann keinen Bass. Dort steiler Hochpass, Tiefton bis 260 Hz früher begrenzt.
+  var CEN_HP = [35, 95, 140], CEN_HZ = 260, CEN_LOW = [1, 0.34, 0.2], CEN_TOP = [1, 0.8, 0.5];
 
   function clamp(x, a, b) { return x < a ? a : (x > b ? b : x); }
   function finite(x, d) { return (typeof x === 'number' && isFinite(x)) ? x : d; }
-  // weicher Begrenzer oberhalb 0,8 (statt hartem Abschneiden bei 1)
-  function softLimit(s) { var a = s < 0 ? -s : s, y = 0.85 + 0.13 * Math.tanh((a - 0.85) / 0.13); return s < 0 ? -y : y; }
   function val(v, d) { return v == null ? d : v; }
   function smooth(x) { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); }
 
@@ -158,7 +183,12 @@
       enabled: true, profile: Profiles.DEFAULT,
       volume: 0.6, intensity: 0.7, sport: false, duck: false, mode: null, hold: false,
       speedVol: 4, startSound: true, bassDb: 0, barkPct: 1,
-      carIdle: 800, carRedline: 4800
+      carIdle: 800, carRedline: 4800,
+      // protect: Boxenschutz 0/1/2; center: Mono-Kanal (setzt der Dienst); notchHz: Kerbfilter (0 = aus);
+      // preDb: Anhebung vor dem Begrenzer (Ausgleich des Lautstärkeknopfs nach oben, setzt der Dienst)
+      protect: 1, center: false, notchHz: 0, preDb: 0,
+      // shiftEffect: Unterbrechung beim Hochschalten; asdPct: Pegel der Ordnungsschicht (0 = aus, 1 = Profil, bis 2)
+      shiftEffect: true, asdPct: 1
     };
     this.target = { rpm: 800, load: 0, speed: 0, overrun: false };
     this.stale = false;
@@ -170,10 +200,18 @@
 
     var sr = this.sr;
     function k(sec) { return 1 - Math.exp(-CR / (sr * sec)); }
-    this.kRel = Math.exp(-CR / (sr * 0.3)); this.kCompUp = k(0.25);
-    this.prePk = 0; this.pkEnv = 0; this.kPk = Math.exp(-CR / (sr * 0.25)); this.cEnv = 0; this.comp = COMP_MAKEUP;
+    // Pegelkarte: Spitze (~250 ms Abklingen) und Effektivwert (~200 ms) vor der Verstärkung, daraus die Normierung
+    this.prePk = 0; this.pkEnv = 0; this.kPk = Math.exp(-CR / (sr * 0.25)); this.preSq = 0; this.preN = 0; this.msEnv = 0;
+    this.kMs = k(0.2); this.normG = 1 / PK_FLOOR_START; this.kNormUp = k(0.2);
+    this.dly = new Float32Array(128); this.dlyI = 0;
     // Drehzahl zwischen den Meldungen des Autos (nur 10–20 je Sekunde): Tonzeit, Zeit der letzten Meldung, Steigung, Abstand
     this.now = 0; this.rpmAt = -1; this.rpmRate = 0; this.rpmGap = 0;
+    this.shiftT = -1; this.shiftAmt = 0; this.shiftG = 1; this.kShDn = k(0.012); this.kShUp = k(0.03);   // Schalteffekt: Zeit seit Beginn (-1 = aus), Stärke, Absenkung
+    // Ordnungsschicht und Rauigkeit
+    this.oG = new Float64Array(MAXO); this.oStep = new Float64Array(MAXO); this.oMul = new Float64Array(MAXO);
+    this.oAm = new Float64Array(MAXO); this.oT = new Float64Array(MAXO); this.oN = 0; this.ord = []; this.ordEnv = 0; this.ordLev = 0; this.ordLevCur = 0;
+    this.kOrdEnv = onePole(1 / (TWO_PI * 0.06), sr); this.kOrdG = k(0.06); this.kOrdA = k(0.07); this.shOrd = 1; this.kShOrd = k(0.025);
+    this.fGrowl = new Biquad(); this.growlF = 0; this.growlFs = 400; this.kGrowlF = k(0.05); this.growlAmt = 0; this.growlCur = 0; this.pinE = 0; this.kPinE = onePole(320, sr);
     this.offTime = -1; this.startT = -1; this.runG = 0; this.kRun = k(0.08);      // Startsound: Motor-aus-Dauer (-1 = läuft/unbekannt), Zeit im Ablauf
     this.agg = 0; this.aggCab = 0; this.kAgg = k(1.0); this.barkMul = 1;
     this.kR = k(0.025); this.kL = k(0.04); this.kS = k(0.2); this.kG = k(0.12); this.kGd = k(0.07); this.kV = k(0.1);
@@ -195,6 +233,17 @@
     this.fBass = new Biquad(); this.fTop = new Biquad(); this.topDb = 0;
     this.fGuard.set('lp', 6500, 0.71, sr); // nach dem Innenraum-Tiefpass reicht 2. Ordnung
     this.fDc.set('hp', 24, 0.7, sr);
+    // Ausgang: Kerbfilter, Boxenschutz (Hochpässe, LR4-Weiche), Begrenzer mit Vorschau (Verzögerung + gleitendes Maximum
+    // über das Fenster als monotone Warteschlange, O(1) je Sample)
+    this.fNotch = new Biquad(); this.notchSet = -1;
+    this.fProt = new Biquad(); this.fProt2 = new Biquad();
+    this.fXl1 = new Biquad(); this.fXl2 = new Biquad(); this.fXh1 = new Biquad(); this.fXh2 = new Biquad(); this.protSet = '';
+    this.laN = Math.max(8, Math.round(sr * LA_S));
+    var rn = 1; while (rn < this.laN + 2) rn <<= 1;
+    this.rb = new Float32Array(rn); this.rbM = rn - 1; this.dqV = new Float32Array(rn); this.dqI = new Int32Array(rn);
+    this.kLimA = 1 - Math.exp(-4 / this.laN); this.kLimR = 1 - Math.exp(-1 / (sr * LIM_REL));
+    this.st = { grMin: 1, clips: 0, peak: 0, blocks: 0, limited: 0 };
+    this._setProt();
 
     this._setProfile(this.cfg.profile);
     this._reset();
@@ -223,6 +272,32 @@
     // Krümmerverzögerung je Zylinder in Samples (ungleiche Längen)
     this.hdrWait = new Int32Array(P.n);
     for (var i = 0; i < P.n; i++) this.hdrWait[i] = Math.max(0, Math.round(P.hdr[i] / C_EXH * sr));
+    // Ordnungsschicht: Karte des Profils, Pegel so normiert, dass die Summe der Quadrate 1 ist (gleich laut bei jeder Karte)
+    var ol = (Profiles.ordersFor ? Profiles.ordersFor(p) : []).slice(0, MAXO), nrm = 0;
+    for (i = 0; i < ol.length; i++) nrm += ol[i][1] * ol[i][1];
+    nrm = nrm > 0 ? 1 / Math.sqrt(nrm) : 0;
+    this.ord = ol.map(function (o) { return [o[0], o[1] * nrm, clamp(val(o[2], 0.5), 0, 1)]; });
+    this.oN = this.ord.length;
+    this.asd = val(p.asd, 0.35);
+    this.growl = val(p.growl, 0);
+  };
+
+  /** Filter des Boxenschutzes (nach protect und center). */
+  Synth.prototype._setProt = function () {
+    var c = this.cfg, key = c.protect + '|' + !!c.center;
+    if (key === this.protSet) return;
+    this.protSet = key;
+    var f = c.center ? CEN_HP[c.protect] : 35, xf = c.center ? CEN_HZ : PROT_HZ, sr = this.sr;
+    this.fProt.set('hp', f, 0.7, sr); this.fProt2.set('hp', f, 0.7, sr);
+    this.fXl1.set('lp', xf, Math.SQRT1_2, sr); this.fXl2.set('lp', xf, Math.SQRT1_2, sr);
+    this.fXh1.set('hp', xf, Math.SQRT1_2, sr); this.fXh2.set('hp', xf, Math.SQRT1_2, sr);
+  };
+
+  /** Begrenzer-Statistik seit dem letzten Aufruf: stärkste Absenkung (dB), Anteil der Blöcke mit Absenkung, Notbremse, Spitze. */
+  Synth.prototype.stats = function () {
+    var s = this.st, r = { grDb: s.grMin < 1 ? Math.round(20 * Math.log10(s.grMin) * 10) / 10 : 0, limitedPct: s.blocks ? Math.round(s.limited / s.blocks * 100) : 0, clips: s.clips, peak: Math.round(s.peak * 1000) / 1000 };
+    this.st = { grMin: 1, clips: 0, peak: 0, blocks: 0, limited: 0 };
+    return r;
   };
 
   /** Dröhn-Anhebung des Profils und Einstellung "Bass" (dB). */
@@ -243,8 +318,15 @@
     this.nz1 = 0; this.nz2 = 0;
     this.cycVar = 0; this.bump = 0; this.vib1 = 0; this.vib2 = 0; this.combS = 0.2;
     this.fBass.reset(); this.fTop.reset();
-    var fl = [this.fMuff, this.fCabin, this.fCabin2, this.fBoom, this.fGuard, this.fDc];
+    var fl = [this.fMuff, this.fCabin, this.fCabin2, this.fBoom, this.fGuard, this.fDc, this.fNotch, this.fProt, this.fProt2, this.fXl1, this.fXl2, this.fXh1, this.fXh2];
     for (var i = 0; i < fl.length; i++) fl[i].reset();
+    // Ausgang: Pegelmessung von vorn (der nächste Ton beginnt mit kleiner Verstärkung), Begrenzer leer
+    this.prePk = 0; this.pkEnv = 0; this.preSq = 0; this.preN = 0; this.msEnv = 0; this.normG = 1 / PK_FLOOR_START;
+    this.dly.fill(0); this.dlyI = 0;
+    this.rb.fill(0); this.dqH = 0; this.dqC = 0; this.li = 0; this.limG = 1;
+    this.limC = Math.min(LIM_CEIL, (this.cfg.center ? CEN_TOP : PROT_TOP)[this.cfg.protect]);
+    this.prEnv = 0; this.prG = 1;
+    this.oG.fill(0); this.oT.fill(0); this.oAm.fill(0); this.ordEnv = 0; this.ordLevCur = 0; this.growlCur = 0; this.pinE = 0; this.fGrowl.reset();
   };
 
   Synth.prototype.rand = function () {
@@ -268,6 +350,18 @@
     this.cfg.speedVol = clamp(finite(+this.cfg.speedVol, 4), 0, 8);
     this.cfg.bassDb = clamp(finite(+this.cfg.bassDb, 0), -8, 8);
     this.cfg.barkPct = clamp(finite(+this.cfg.barkPct, 1), 0.3, 1.6);
+    this.cfg.protect = clamp(Math.round(finite(+this.cfg.protect, 1)), 0, 2);
+    this.cfg.center = !!this.cfg.center;
+    this.cfg.preDb = clamp(finite(+this.cfg.preDb, 0), 0, 15);
+    this.cfg.asdPct = clamp(finite(+this.cfg.asdPct, 1), 0, 2);
+    this.cfg.shiftEffect = this.cfg.shiftEffect !== false;
+    var nh = clamp(finite(+this.cfg.notchHz, 0), 0, 2000);
+    this.cfg.notchHz = nh < 40 ? 0 : nh;
+    if (this.cfg.notchHz !== this.notchSet) {
+      this.notchSet = this.cfg.notchHz;
+      if (this.notchSet) this.fNotch.set('peak', this.notchSet, NOTCH_Q, this.sr, NOTCH_DB);
+    }
+    this._setProt();
     if (this.cfg.bassDb !== this.bassSet && this.profile) this._setBoom();
     if (c.profile) {
       var want = Profiles.get(c.profile).id;
@@ -298,6 +392,9 @@
     this.target.load = clamp(finite(+p.load, this.target.load), 0, 1);
     this.target.speed = clamp(finite(+p.speed, this.target.speed), 0, 400);
     this.target.overrun = !!p.overrun;
+    // Hochschalten unter Last (die App meldet shift = Stärke 0..1 genau einmal je Schaltvorgang): Schalteffekt starten
+    var sh = finite(+p.shift, 0);
+    if (sh > 0.05 && this.cfg.shiftEffect && this.startT < 0 && this.gain > 0.5) { this.shiftT = 0; this.shiftAmt = clamp(sh, 0, 1); }
   };
 
   // Drehzahl jetzt: zwischen zwei Meldungen die Steigung fortschreiben (höchstens bis zur nächsten erwarteten), danach
@@ -333,19 +430,23 @@
     var p = this.profile;
     // hold: Tonweg gerade nicht hörbar (verbindet, weg, Lautstärkeknopf gedreht) -> weich aus, danach weich ein
     var tgtGain = (c.enabled && !c.hold && !this.stale && !this.pending) ? 1 : 0;
-    // Lautstärkekurve v^1,5 (vorher v²): 60 % klingen jetzt wie früher ~70 %
-    var vk = (p.gain || 1) * (c.sport ? 1.3 : 1);
-    // über 100 % (Boost): der Überschuss geht VOR den Kompressor -> leise Stellen lauter, Spitzen begrenzt
-    var vc = Math.pow(c.volume * VOL_SCALE, 1.5), boost = vc > 1 ? vc : 1;
+    // Lautstärkekurve v^1,5; über ~67 % geht der Überschuss gedämpft (^0,6) in den Begrenzer: lauter, aber dichter
+    // (einen Pegel je Profil gibt es nicht mehr: die Pegelkarte normiert jedes Profil auf denselben Pegel)
+    var vk = c.sport ? 1.3 : 1;
+    var vc = Math.pow(c.volume * VOL_SCALE, 1.5), vLin = vc > 1 ? Math.pow(vc, 0.6) : vc;
     var aggT = MODE_AGG[c.mode] || 0;
     this.agg += (aggT - this.agg) * this.kAgg;
-    var tgtVol = (vc > 1 ? 1 : vc) * vk * boost * (c.duck ? DUCK_GAIN : 1) * (1 + (this.agg < 0 ? 0.3 : 0.2) * this.agg);
-    // Hüllkurve des Pegels (Spitze je Block, ~300 ms Abklingen) -> Kompressionsfaktor
-    this.pkEnv = this.prePk > this.pkEnv ? this.prePk : this.pkEnv * this.kPk;   // Spitze vor der Lautstärke (für den Begrenzer)
-    var lev = this.prePk * vk * HEADROOM * boost; this.prePk = 0;
-    this.cEnv = lev > this.cEnv ? lev : this.cEnv * this.kRel;
-    var cg = (this.cEnv > COMP_T ? Math.pow(COMP_T / this.cEnv, COMP_EXP) : 1) * COMP_MAKEUP;
-    this.comp += (cg - this.comp) * (cg < this.comp ? 0.5 : this.kCompUp);
+    var tgtVol = vLin * vk * (c.duck ? DUCK_GAIN : 1) * (1 + (this.agg < 0 ? 0.3 : 0.2) * this.agg);
+    // Pegel der Synthese vor der Verstärkung: Spitze (~250 ms Abklingen) und Effektivwert (~200 ms) des letzten Blocks.
+    // Das sind genau die Samples, die gleich verstärkt werden (der Ton läuft um zwei Steuerperioden verzögert).
+    this.pkEnv = this.prePk > this.pkEnv ? this.prePk : this.pkEnv * this.kPk;
+    if (this.preN) { var ms = this.preSq / this.preN; this.msEnv += (ms - this.msEnv) * this.kMs; }
+    this.prePk = 0; this.preSq = 0; this.preN = 0;
+    // Normierung auf die Pegelkarte: herunter sofort, hinauf in ~200 ms (in der Stille bleibt sie stehen: aus nichts lässt
+    // sich kein Pegel messen, und der erste Zündimpuls danach bekäme sonst die volle Verstärkung und knallte)
+    var nG = 1 / Math.max(Math.sqrt(this.msEnv) * MAP_CREST, this.pkEnv * MAP_PK_SHARE, PK_FLOOR);
+    if (nG < this.normG) this.normG = nG;
+    else if (this.pkEnv > PK_SILENT) this.normG += (nG - this.normG) * this.kNormUp;
     if (this.offTime >= 0) this.offTime += CR / sr;
     var rpmT = this._virtualRpm(this._rpmNow()), loadT = this.target.load;
     if (this.startT >= 0) {
@@ -362,18 +463,62 @@
     this.gain += (tgtGain - this.gain) * (tgtGain < this.gain ? this.kGd : this.kG); // ausblenden schneller als einblenden
     this.vol += (tgtVol - this.vol) * this.kV;
     var xr = clamp(this.rpm / p.maxRpm, 0, 1);
-    var spd = clamp((this.speed - SPD_FROM) / (SPD_FULL - SPD_FROM), 0, 1), spdG = Math.pow(10, c.speedVol / 20) - 1;
-    // Motor springt an (Drehzahl aus Stille): ~80 ms einblenden – der Kompressor steht nach Stille auf voller
-    // Verstärkung und misst den Pegel währenddessen schon mit, sonst käme der erste Zündimpuls als Knall durch
+    var spd = clamp((this.speed - SPD_FROM) / (SPD_FULL - SPD_FROM), 0, 1);
+    // Motor springt an (Drehzahl aus Stille): ~80 ms einblenden, sonst käme der erste Zündimpuls als Knall durch
     this.runG += ((this.rpm > 30 ? 1 : 0) - this.runG) * this.kRun;
-    var newAmp = this.gain * this.vol * HEADROOM * this.comp * this.runG * (1 + RPM_LIFT * xr * Math.sqrt(xr)) * (1 + spdG * smooth(spd));
-    // Begrenzer: zu laute Stellen als Ganzes leiser stellen, statt die Wellen abzuschneiden (das klingt rau, wie Kratzen).
-    // Über LIM_FROM wächst die Spitze nur noch mit LIM_SLOPE: Lautes bleibt lauter als Leises (Last/Schub, Sport/Comfort).
-    var pk = newAmp * this.pkEnv;
-    if (pk > LIM_FROM) newAmp = (LIM_FROM + (pk - LIM_FROM) * LIM_SLOPE) / this.pkEnv;
+    // Schalteffekt: Zündunterbrechung (schnell runter), dann in SHIFT_BACK s zurück; die Flanken sind weich (kein Knackser)
+    var shT = 1;
+    if (this.shiftT >= 0) {
+      var depth = SHIFT_DEPTH * (0.4 + 0.6 * this.shiftAmt);
+      shT = this.shiftT < SHIFT_CUT ? 1 - depth : 1 - depth * (1 - smooth((this.shiftT - SHIFT_CUT) / SHIFT_BACK));
+      this.shiftT += CR / sr;
+      if (this.shiftT >= SHIFT_CUT + SHIFT_BACK) this.shiftT = -1;
+    }
+    this.shiftG += (shT - this.shiftG) * (shT < this.shiftG ? this.kShDn : this.kShUp);
+    // Pegelkarte: Leerlauf und Rollen leise, Teillast zurückhaltend, Vollgas oben an der Decke des Begrenzers; Schub leiser
+    // als Last, steigt mit der Drehzahl (Strömung). Dazu Tempo (Wind- und Abrollgeräusche, Einstellung "Lauter bei hohem Tempo").
+    var ld = smooth(this.target.overrun ? 0 : clamp(this.load * 1.25, 0, 1)), x13 = Math.pow(xr, 1.3);
+    var mapDb = this.target.overrun ? MAP_BASE_DB + MAP_OVR_DB + 0.7 * MAP_RPM_DB * x13 : MAP_BASE_DB + MAP_LOAD_DB * ld + MAP_RPM_DB * x13;
+    mapDb = Math.min(MAP_TOP_DB, mapDb) + c.speedVol * smooth(spd);
+    var newAmp = this.gain * this.vol * this.runG * Math.pow(10, mapDb / 20) * this.normG;
+    // (der Schalteffekt senkt zusätzlich den Ausgang ab: die Normierung würde die leiseren Impulse sonst wieder anheben)
+    newAmp *= 0.5 + 0.5 * this.shiftG;
     if (newAmp < 1e-5 && tgtGain === 0) newAmp = 0;
     this.ampStep = (newAmp - this.amp) / CR;
     this._controlComb();
+    this._controlOrders();
+  };
+
+  /**
+   * Ordnungsschicht und Rauigkeit (Steuergrößen je CR Samples). Ordnungen: Frequenz = Ordnung x Umdrehungen je Sekunde; Pegel
+   * je Ordnung aus der Karte und der Last (Lastanteil), im Schub zurückgenommen; dazu ein langsames Zittern des Pegels (im
+   * Leerlauf stärker) – ein Motor läuft nie wie ein Sinusgenerator.
+   */
+  Synth.prototype._controlOrders = function () {
+    var sr = this.sr, n = this.oN, O = this.ord, i, f, g, fade, over = !!this.target.overrun;
+    var f1 = this.rpm / 60, L = over ? 0 : clamp(this.load, 0, 1), Ls = Math.pow(L, 0.8);
+    var amDepth = 0.06 + 0.16 * this.idleW;
+    for (i = 0; i < n; i++) {
+      f = O[i][0] * f1;
+      this.oAm[i] += (this.gauss() * amDepth - this.oAm[i]) * this.kOrdA;
+      this.oMul[i] = 2 * O[i][0];
+      fade = f < ORD_LO ? 0 : (f < ORD_LO * 2 ? (f - ORD_LO) / ORD_LO : 1);
+      if (f > ORD_HI) fade *= clamp(1 - (f - ORD_HI) / 600, 0, 1);
+      g = O[i][1] * (1 - O[i][2] + O[i][2] * Ls) * fade * (1 + this.oAm[i]) * (over ? 0.6 : 1);
+      // Pegel je Ordnung weich (~60 ms): Lastsprünge sollen anschwellen, nicht knacken
+      this.oT[i] += (g - this.oT[i]) * this.kOrdG;
+      this.oStep[i] = (this.oT[i] - this.oG[i]) / CR;
+    }
+    // Pegel der ganzen Schicht: Anteil des Profils, Einstellung, Schalteffekt (etwas weicher als die Impulse: ein
+    // sprunghaft abreißender Dauerton klingt wie ein Knacken)
+    this.shOrd += (this.shiftG - this.shOrd) * this.kShOrd;
+    this.ordLev = this.asd * this.cfg.asdPct * ORD_K * this.shOrd;
+    // Rauigkeit: Bandpass wandert mit der Drehzahl, Pegel wächst mit der Last (Mittenfrequenz gleitet ~50 ms, in kleinen
+    // Schritten nachgestellt: springende Filterwerte knacken)
+    var gf = clamp(170 + 0.1 * this._virtualRpm(this.target.rpm), 200, 950);
+    this.growlFs += (gf - this.growlFs) * this.kGrowlF;
+    if (Math.abs(this.growlFs - this.growlF) > this.growlF * 0.012) { this.growlF = this.growlFs; this.fGrowl.set('bp', this.growlF, 0.9, sr); }
+    this.growlAmt = this.growl * GROWL_K * (0.12 + 0.88 * Math.pow(L, 1.3)) * this.shiftG * (over ? 0.5 : 1);
   };
 
   Synth.prototype._controlComb = function () {
@@ -421,10 +566,10 @@
     // ohne Last sind die Impulse weich (dunkel) und verlieren Pegel – oben im Drehzahlband ausgleichen
     var noLoadLift = 1 + 1.8 * clamp(1 - effLoad * 6, 0, 1) * clamp((x - 0.25) / 0.6, 0, 1);
     // oben im Drehzahlband verlieren die kurzen Impulse hörbare Energie (gemessen: bei 90 % der Höchstdrehzahl ~1/3
-    // des Pegels von 30 %) – vor dem Kompressor ausgleichen, damit es oben lauter statt leiser wird
+    // des Pegels von 30 %) – ausgleichen, sonst überwögen oben Ordnungen und Rauschen die Impulse
     var rpmComp = 1 + 2.4 * Math.pow(clamp((x - 0.3) / 0.6, 0, 1), 1.2);
-    this.pulseAmp = comb * flow * cylF * noLoadLift * rpmComp;
-    this.noiseAmt = val(p.rasp, 0.05) * (0.01 + 0.99 * effLoad * effLoad) * (0.3 + 0.7 * Math.min(x, 1));
+    this.pulseAmp = comb * flow * cylF * noLoadLift * rpmComp * this.shiftG;
+    this.noiseAmt = val(p.rasp, 0.05) * (0.01 + 0.99 * effLoad * effLoad) * (0.3 + 0.7 * Math.min(x, 1)) * this.shiftG;
     // Zylinder-Ungleichheit unter Last (bringt Halbordnungen = Brummen)
     this.unevW = (p.unev || 0) * Math.min(load, 1) * (0.3 + 0.7 * Math.pow(Math.min(x, 1), 2)) * (0.5 + inten);
     this.idleW = clamp(Math.pow(1 - (x - 0.06) / 0.35, 2), 0, 1) * (x < 0.41 ? 1 : 0);
@@ -471,11 +616,22 @@
     var dph = this.dph, rip = this.rip, phase = this.phase, dist = this.dist, next = this.next;
     var unevT = this.unevW * 0.22 / Math.max(N, 1), uTime = P.uTime;
     var amp = this.amp, ampStep = this.ampStep, drive = this.drive, dn = this.driveNorm;
-    var seed = this.seed | 0, peak = 0, pre = 0, bad = false;
+    var seed = this.seed | 0, peak = 0, pre = 0, preSq = 0, bad = false;
     var k, j, r, white, nz1 = this.nz1, nz2 = this.nz2, in0, in1, y, s, a, o = off * 2, e, d, step, hi;
     var bump = this.bump, bumpK = 1 - 1 / (this.sr * 0.08);
     var vib1 = this.vib1, vib2 = this.vib2, kVib = this.kVib, bark = this.bark * this.barkMul, exMix = this.exMixEff || this.exMix, vibMix = this.vibMix;
     var hLp0 = this.hLp0, hLp1 = this.hLp1, pLp = this.pLp, pLp2 = this.pLp2, cLp = this.cLp, radLp = this.radLp, yPrev = this.yPrev;
+    // Ausgang: Anhebung vor dem Begrenzer, Kerbfilter, Boxenschutz, Begrenzer mit Vorschau
+    var outG = Math.pow(10, this.cfg.preDb / 20), dly = this.dly, dlyI = this.dlyI, useN = this.notchSet > 0, fN = this.fNotch;
+    var prot = this.cfg.protect, prOn = prot > 0, cen = this.cfg.center, prLow = (cen ? CEN_LOW : PROT_LOW)[prot], limCT = Math.min(LIM_CEIL, (cen ? CEN_TOP : PROT_TOP)[prot]);
+    var fProt = this.fProt, fProt2 = this.fProt2, fXl1 = this.fXl1, fXl2 = this.fXl2, fXh1 = this.fXh1, fXh2 = this.fXh2, prEnv = this.prEnv, prG = this.prG, lo, hiB;
+    var sr = this.sr, prA = 1 - Math.exp(-1 / (sr * 0.002)), prR = 1 - Math.exp(-1 / (sr * 0.15)), prS = 1 - Math.exp(-1 / (sr * 0.05));
+    var limC = this.limC, limG = this.limG, kLA = this.kLimA, kLR = this.kLimR, grMin = 1, clips = 0, gt, q, pk;
+    var rb = this.rb, rbM = this.rbM, dqV = this.dqV, dqI = this.dqI, dqH = this.dqH, dqC = this.dqC, li = this.li, laN = this.laN;
+    // Ordnungsschicht und Rauigkeit
+    var oN = this.oN, oMul = this.oMul, oG = this.oG, oStep = this.oStep, ordLev = this.ordLevCur, ordLStep = (this.ordLev - this.ordLevCur) / n, ordEnv = this.ordEnv, kOE = this.kOrdEnv;
+    var ordOn = oN > 0 && (ordLev > 1e-4 || this.ordLev > 1e-4), grAmt = this.growlCur, grStep = (this.growlAmt - this.growlCur) / n, grOn = grAmt > 1e-4 || this.growlAmt > 1e-4;
+    var pinE = this.pinE, kPinE = this.kPinE, fGr = this.fGrowl, pin, os, ph, tp, ti;
 
     for (k = 0; k < n; k++) {
       seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
@@ -512,6 +668,7 @@
         if (pBank[j]) in1 += d; else in0 += d;
         if (pE1[j] < 1e-4 && pE2[j] < 1e-4) { pOn[j] = 0; if (j === hi - 1) this.pHigh = hi = j; }
       }
+      pin = in0 + in1;
 
       // Körperschall: die Zündimpulse selbst, stark tiefpassgefiltert (Motorlager, Karosserie)
       vib1 += (in0 + in1 - vib1) * kVib; vib2 += (vib1 - vib2) * kVib;
@@ -528,7 +685,22 @@
       radLp += ((y - yPrev) - radLp) * kRad; yPrev = y;
       // im Innenraum: weniger "Bellen" (Ableitungsanteil), dazu Körperschall
       s = (0.55 * y + bark * radLp) * exMix + vib2 * vibMix;
-
+      // Ordnungen (phasenstetige Sinus-Tabelle), Pegel an der Hüllkurve der Impulse: folgen Last, Schub, Schalten und Start
+      os = 0;
+      if (ordOn) {
+        a = s < 0 ? -s : s; ordEnv += (a - ordEnv) * kOE;
+        for (j = 0; j < oN; j++) {
+          // phasenstarr an der Kurbelwelle (phase: Arbeitsspiel 0..1 = 720°): Ordnung o läuft 2·o Mal je Arbeitsspiel
+          ph = phase * oMul[j]; ph -= ph | 0;
+          oG[j] += oStep[j];
+          tp = ph * 2048; ti = tp | 0;
+          os += oG[j] * (SIN[ti] + (SIN[(ti + 1) & 2047] - SIN[ti]) * (tp - ti));
+        }
+        // Pegel wie die Impulse hinter der Sättigung: e -> drive*e / (1 + drive*e)
+        ordLev += ordLStep; os *= ordLev * ordEnv * drive / (1 + drive * ordEnv);
+      }
+      // Rauigkeit: bandbegrenztes Rauschen, das mit jedem Zündimpuls anschwillt (Hüllkurve der Impulse, ~0,5 ms)
+      if (grOn) { grAmt += grStep; a = pin < 0 ? -pin : pin; pinE += (a - pinE) * kPinE; s += fGr.run(white * pinE) * grAmt; }
 
       // Innenraum: Gleichanteil weg, Bass-Dröhnen, Höhen gedämpft, weiche Sättigung, Schutz-Tiefpass
       s = fDc.run(s);
@@ -538,15 +710,51 @@
       y = s * drive;
       s = y / (1 + (y < 0 ? -y : y)) * dn;
       s = fG.run(s);
+      // Ordnungen erst hier, sauber hinter der Sättigung
+      s += os * dn;
       if (useBass) s = fBass.run(s);
-      a = s < 0 ? -s : s; if (a > pre) pre = a;
+      a = s < 0 ? -s : s; if (a > pre) pre = a; preSq += s * s;
+      // um zwei Steuerperioden (2 x CR Samples) verzögert verstärken: Die Pegelkarte rechnet ihre Verstärkung aus genau den
+      // Samples, die sie dann verstärkt (sonst käme ein plötzlicher Pegelsprung – Anlassen, Lastsprung – kurz zu laut). Mit
+      // nur einer Periode lag die Verstärkung, die über die Periode gleitet, eine halbe Periode zurück (Knackser, iconix_soak).
+      dly[dlyI & 127] = s; s = dly[(dlyI - 2 * CR) & 127]; dlyI++;
       amp += ampStep;
-      s *= amp;
-      if (s !== s) { s = 0; bad = true; } else if (s > 0.8 || s < -0.8) s = softLimit(s);
-      out[o++] = s; out[o++] = s;
+      s *= amp * outG;
+      if (s !== s) { s = 0; bad = true; }
+      if (useN) s = fN.run(s);
+      if (prOn) {
+        // Boxenschutz: Hochpass, Tiefton für sich begrenzt (2 ms an, 150 ms zurück), Rest unverändert
+        s = fProt.run(s); if (cen) s = fProt2.run(s);
+        lo = fXl2.run(fXl1.run(s)); hiB = fXh2.run(fXh1.run(s));
+        a = lo < 0 ? -lo : lo; prEnv += (a - prEnv) * (a > prEnv ? prA : prR);
+        e = prEnv > prLow ? prLow / prEnv : 1; prG += (e - prG) * (e < prG ? prA : prR);
+        s = hiB + lo * prG;
+      }
+      // Begrenzer: gleitendes Maximum der nächsten laN Werte -> Pegel weich vorab herunter, Ton um laN verzögert
       a = s < 0 ? -s : s;
+      while (dqC > 0 && dqV[(dqH + dqC - 1) & rbM] <= a) dqC--;
+      q = (dqH + dqC) & rbM; dqV[q] = a; dqI[q] = li; dqC++;
+      if (((li - dqI[dqH]) & 0x3fffffff) > laN) { dqH = (dqH + 1) & rbM; dqC--; }
+      pk = dqV[dqH];
+      limC += (limCT - limC) * prS;
+      gt = pk > limC ? limC / pk : 1;
+      limG += (gt - limG) * (gt < limG ? kLA : kLR);
+      if (limG < grMin) grMin = limG;
+      q = (li - laN) & rbM;
+      y = rb[q] * limG;
+      rb[li & rbM] = s;
+      li = (li + 1) & 0x3fffffff;
+      // letzte Sicherung (der Begrenzer kam nicht ganz hinterher): an die Decke, gezählt
+      if (y > SAFE || y < -SAFE) { y = y > 0 ? SAFE : -SAFE; clips++; }
+      out[o++] = y; out[o++] = y;
+      a = y < 0 ? -y : y;
       if (a > peak) peak = a;
     }
+    this.dlyI = dlyI & 0x3fffffff;
+    this.limC = limC; this.limG = limG; this.dqH = dqH; this.dqC = dqC; this.li = li; this.prEnv = prEnv; this.prG = prG;
+    var stt = this.st; stt.blocks++; if (grMin < 0.99) stt.limited++; if (grMin < stt.grMin) stt.grMin = grMin; stt.clips += clips; if (peak > stt.peak) stt.peak = peak;
+    this.preSq += preSq; this.preN += n;
+    this.ordEnv = ordEnv; this.ordLevCur = this.ordLev; this.growlCur = this.growlAmt; this.pinE = pinE;
     this.phase = phase; this.dist = dist; this.next = next; this.bump = bump;
     this.nz1 = nz1; this.nz2 = nz2;
     this.vib1 = vib1; this.vib2 = vib2;
@@ -558,7 +766,7 @@
   };
 
   // ---------------------------------------------------------------------------
-  // Audio-Schleife Elektro (PolyBLEP-Sägezähne + Sub-Sinus, danach dieselbe Innenraum-Kette)
+  // Ausgabe
   // ---------------------------------------------------------------------------
   /** Füllt `out` (Float32Array, Stereo interleaved) mit Samples in [-1, 1]; gibt den Spitzenwert zurück. */
   Synth.prototype.render = function (out, frames) {

@@ -105,6 +105,16 @@ class AudioLink extends EventEmitter {
 
   test() { return this.send({ op: 'test' }); }
 
+  /** Hochschalten unter Last (Stärke 0..1): geht mit der nächsten Drehzahl-Nachricht als shift an den Dienst, genau einmal. */
+  shift(strength) {
+    this.pendingShift = Math.round(Math.max(0, Math.min(1, strength)) * 100) / 100;
+    this.shiftAt = Clock.now();
+    this._tick();
+  }
+
+  /** Resonanz-Suche (Sinus 40–400 Hz, 24 s) starten oder abbrechen. */
+  sweep(on) { return this.send({ op: 'sweep', on: on !== false }); }
+
   /** Technische Zeilen vom Dienst anfordern; sie kommen als Ereignis 'diag'. */
   diagnose() { return this.send({ op: 'diag' }); }
 
@@ -113,10 +123,15 @@ class AudioLink extends EventEmitter {
     if (!p || (now - p.at > STALE_MS && !(p.rpm < 100 && now - p.at < OFF_KEEP_MS))) return;
     const rpm = Math.round(p.rpm), load = Math.round(p.load * 1000) / 1000, speed = Math.round(p.speed * 10) / 10;
     // gerundet senden und Unverändertes nur als Keepalive alle 500 ms
+    // ein gemerkter Schaltvorgang zählt nur kurz (nach einer Datenlücke käme er sonst verspätet)
+    const shift = this.pendingShift && now - this.shiftAt < 300 ? this.pendingShift : 0;
     const key = rpm + '|' + load + '|' + speed + '|' + (p.overrun ? 1 : 0);
-    if (key === this.lastKey && now - this.lastSend < 500) return;
+    if (!shift && key === this.lastKey && now - this.lastSend < 500) return;
     this.lastKey = key; this.lastSend = now;
-    this.send({ op: 'params', rpm: rpm, load: load, speed: speed, overrun: p.overrun });
+    const msg = { op: 'params', rpm: rpm, load: load, speed: speed, overrun: p.overrun };
+    if (shift) msg.shift = shift;
+    this.pendingShift = 0;
+    this.send(msg);
   }
 
   /** Noch im Aufbau (App gerade gestartet)? */

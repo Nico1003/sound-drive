@@ -34,9 +34,22 @@ beim Gleiten bleibt er dezent im Hintergrund, im Schub blubbert er leise aus.
   Abgas-Druckimpuls (echte Zündfolge), der durch eine nachgebildete Auspuffanlage läuft: Krümmer,
   Hauptrohr, Schalldämpfer. Dazu kommt Körperschall über Motorlager und Karosserie. Die Karosserie
   dämpft die Höhen – so wie man einen Motor im Auto wirklich hört.
+- **Motorordnungen wie bei BMWs Active Sound Design:** Über den Impulsen liegen die typischen Ordnungen des Motors,
+  fest an die Kurbelwelle gekoppelt (beim Reihensechser die 3. als Grundton, dazu 6., 4,5. und 9.; beim V8 die 4. mit
+  dem Blubbern der 2. und der Halbordnungen). Unter Last werden die oberen und halben Ordnungen kräftiger. Dazu kommt
+  eine leichte Rauigkeit, die mit jeder Zündung anschwillt. Einstellbar unter „Klang anpassen“ (Aus, 50 %, Profil, 150 %).
+- **Schalteffekt:** Schaltet die Automatik unter Last hoch, bricht der Sound für rund 0,1 Sekunden ein (wie eine
+  Zündunterbrechung) und kommt weich zurück. Dafür liest die App den Gang (abschaltbar; ohne Gangsignal kein Effekt).
 - **Keine schrillen Töne, keine Knackser, kein Rauschen.** Kein Pfeifen, keine Patscher, kein
   Ansaugrauschen, kein Zischen. Prüfwerkzeuge im Repository messen das automatisch.
-- **Oben im Drehzahlband lauter,** wie ein echter Motor – auch bei Teillast.
+- **Laut, wo ein Motor laut ist:** Eine Pegelkarte wie bei BMWs Active Sound Design gibt die Lautstärke aus Drehzahl,
+  Last und Schub vor. Leerlauf und Rollen sind leise, Teillast zurückhaltend, Vollgas oben deutlich lauter (rund 3–5 dB
+  über Teillast, je nach Profil), Schub leiser als Last. Bis 1.1.3 machte ein Kompressor Teillast und Vollgas fast gleich laut.
+- **Sauber auch bei Vollgas und voll aufgedreht:** Ein Begrenzer mit 3 ms Vorschau regelt vor jeder Spitze weich herunter,
+  statt Wellen abzuschneiden (Decke −1 dBFS). Den Ausgleich des Lautstärkeknopfs nach oben macht die Klangberechnung vor
+  diesem Begrenzer, nicht mehr der Player (der regelte in kurzen Stücken und verzerrte dabei). Der **Boxenschutz** begrenzt
+  den Tiefton für sich (Weiche bei 140 Hz). Auf dem Overlay-Weg (mono) gilt ein Mittenschutz: Der Kanal spielt hörbar über
+  den kleinen Lautsprecher unter dem Display, dort wird der Bass bis 260 Hz früher begrenzt.
 - **Folgt dem Fahrmodus:** In Eco Pro dezent und dumpfer, in Comfort normal, in Sport lauter, offener und
   bellender, in Sport+ noch etwas mehr. Der Wechsel geht weich über etwa eine Sekunde.
 - **Lauter bei hohem Tempo:** ab 50 km/h steigt der Sound sanft an, bei 130 km/h um +2, +4 oder +6 dB (einstellbar),
@@ -76,7 +89,7 @@ Konstantfahrt, Teillast):
 
 - Profil und Lautstärke per Antippen wählen (den Lautstärke-Regler auch antippen oder ziehen) – große Knöpfe, zwei je Reihe, gut während der Fahrt zu treffen; der
   iDrive-Knopf und die Lautstärkeregelung des Autos bleiben unangetastet
-- Lautstärke 0–100 % (100 % ist so laut wie früher 150 %: leise Passagen deutlich lauter, Spitzen begrenzt), **Ausprägung** (wie stark der Sound mit der Last aufmacht), Sport-Boost, stumm im Stand
+- Lautstärke 0–100 % (ab etwa 67 % verdichtet der Begrenzer: lauter, aber nicht verzerrt), **Ausprägung** (wie stark der Klang mit der Last aufmacht), Sport-Boost, stumm im Stand
 - **Sound folgt dem Fahrmodus** (abschaltbar); die Seite nutzt die ganze Breite (**Schmale Ansicht** lässt Platz für
   das Seitenfenster der geteilten Ansicht). Reiter **Sound** im Kopf führt aus den Einstellungen zurück
 - **Lautstärkeknopf:** Läuft Musik über **CarPlay** (oder Android Auto), mischt Sound Drive den Motorsound direkt in die
@@ -95,16 +108,22 @@ Konstantfahrt, Teillast):
   durch denselben Verstärkereingang.
 - **Bei Telefon/Ansagen leiser:** Telefonate, Sprachassistent, Parkpiepser und Warngongs senken den Motorsound um
   etwa 12 dB ab; Navigationsansagen bewusst nicht
-- **Klang anpassen:** Bass (Dröhnen) ±6 dB und Auspuff-Bellen 50–150 % (wie weit Schalldämpfer und Innenraum
-  öffnen) – für jedes Profil
+- **Klang anpassen:** Bass (Dröhnen) ±6 dB, Auspuff-Bellen 50–150 % (wie weit Schalldämpfer und Innenraum
+  öffnen) und Motorordnungen (Aus bis 150 %) – für jedes Profil
 - **Motor anpassen:** Leerlauf- und Abregeldrehzahl sowie maximales Drehmoment des eigenen Motors – der Sound
   bildet das echte Drehzahlband auf das Profil ab
 - **Experten:** Tonweg und Lastquelle (zum Ausprobieren in anderen Autos)
+- **Lautsprecher und Klappern:** **Boxenschutz** Normal (Standard), Stark oder Aus. Klappert eine Verkleidung am Display,
+  im Stand die **Resonanz-Suche** starten: Ein leiser Sinus gleitet in 24 Sekunden von 40 auf 400 Hz (−18 dBFS), die
+  Statuszeile zeigt die Frequenz. Wo es klappert, die **Klapperfrequenz** auf den nächsten Wert stellen (63–400 Hz): Ein
+  Kerbfilter nimmt dort 10 dB heraus. Klappert es schon beim leisen Sinus, ist die Ursache mechanisch (Filz oder Dämmband
+  hilft). Beim Losfahren bricht die Suche ab
 - **Testsound:** 9 Sekunden Leerlauf → Vollgas → Schub, auch im Stand
 - **BMW-Lautstärkeanzeige:** BMWs eigener Lautstärkebalken läge sonst unter der Seite. Beim Drehen wird genau seine Stelle für
   1,8 Sekunden durchsichtig (abschaltbar); die Seite darum herum bleibt, wie sie ist
 - **Audio-Diagnose** in klaren Worten: ein Satz zum Gesamtzustand, darunter sechs Karten (Audio-Dienst, Daten vom Auto,
-  Tonweg, Ton, Lautstärke, Start) mit Ampel und Tipp, was zu tun ist. **Technische Details** zeigt Verbindungen, Quellen,
+  Tonweg, Ton, Lautstärke, Start) mit Ampel und Tipp, was zu tun ist. Die Karte „Ton“ zeigt, wenn der Begrenzer stark
+  regelt. **Technische Details** zeigt Verbindungen, Quellen,
   Kanäle und Ringpuffer (auch im QR-Log)
 - **QR log** in den Einstellungen: das Log als QR-Codes zum Abfotografieren (für ein Issue ohne SSH)
 
@@ -154,8 +173,15 @@ Klappt es nicht auf Anhieb: In der Statuszeile sollte „In der CarPlay-Musik“
 
 | Komponente | Version |
 |---|---|
-| Sound Drive (App) | 1.1.3 |
-| Sound Drive Audio (Tool) | 1.1.3 |
+| Sound Drive (App) | 1.2.0 |
+| Sound Drive Audio (Tool) | 1.2.0 |
+
+**1.2.0, im Auto noch nicht geprüft** (am PC getestet, auch mit Node 8): wie laut es im Auto zwischen Leerlauf, Teillast und
+Vollgas wirklich wird; ob der Mittenschutz auf dem Overlay-Weg zu viel Bass nimmt (sonst Boxenschutz „Aus“); ob die
+Resonanz-Suche hörbar ist und der Kerbfilter das Klappern behebt; dass der Ausgleich des Knopfs nach oben jetzt um den
+Vorlauf (rund 0,1–0,2 s) später wirkt; wie die Motorordnungen im Innenraum klingen; ob der G42 den Gang
+(`statusGearboxDrive` oder `DataPowerTrain2`) schnell genug meldet, damit der Schalteffekt zum Schaltruck passt (der Sound
+selbst ist um den Vorlauf verzögert). Die Klangberechnung braucht rund 50 % mehr Rechenzeit (am PC rund 1 %).
 
 ---
 
@@ -259,7 +285,8 @@ Dieselben Prüfungen laufen bei jedem Push als GitHub-Action (`.github/workflows
 
 `test_iconix_route.js` prüft Tonweg, Diagnose, Oberfläche und Klang (keine Höhen, keine Knackser, kaum
 Rauschen); `iconix_calibrate.js` misst Pegel und Klangbild je Profil und schreibt Hörproben;
-`iconix_popscan.js` sucht in einer Fahrt mit Schaltvorgängen nach Knacksern; `test_alsa_play.py` prüft den
+`iconix_orders.js` misst je Profil, Drehzahl und Last die Motorordnungen, Pegel, Crest-Faktor und Bänder (welche Ordnung
+führt, wie viel Bass); `iconix_popscan.js` sucht in einer Fahrt mit Schaltvorgängen nach Knacksern; `test_alsa_play.py` prüft den
 Python-Player mit einer simulierten Soundkarte; `test_engine_e2e.js` startet den Dienst mit echtem Player-Prozess und
 misst die Verzögerung; `test_daemon.js` startet den ganzen Dienst als Prozess und spricht ihn über seinen Socket an
 (wie die App); `iconix_soak.js` fährt jedes Profil in jedem Fahrmodus und jeder Lautstärke durch alle
@@ -293,6 +320,10 @@ Repository enthält nur den Teil, den die Apps brauchen. Doku zum Kit:
 - Der Aufbau des SmartX-Ringpuffers ist aus Intels offenem Quelltext abgelesen
   ([intel/AVB-AudioModules](https://github.com/intel/AVB-AudioModules), BSD-3-Clause; eigene Umsetzung); dass CarPlay genau
   diesen Puffer benutzt, hat [NamelsMissing/mgu-apps](https://github.com/NamelsMissing/mgu-apps) beobachtet
+- Pegelkarte, Begrenzer mit Vorschau, Boxenschutz mit LR4-Weiche, Mittenschutz, Kerbfilter, Resonanz-Suche,
+  Ordnungsschicht mit Ordnungskarten, Rauigkeit, Schalteffekt samt Gangerkennung und das Werkzeug `iconix_orders.js`
+  (1.2.0) folgen [TomWrks Sound](https://github.com/pnda420/sounds) 1.4.0 (pnda420, MIT-Lizenz), einem Ableger von
+  Sound Drive; Werte und Aufbau übernommen und an diesen Synth angepasst
 - Die Eingänge des Verstärkers haben
   [Vizualyse/idrive-apps](https://github.com/Vizualyse/idrive-apps) und [pllanaio/bmw-airplay](https://github.com/pllanaio/bmw-airplay) dokumentiert
   (eigene Umsetzung)

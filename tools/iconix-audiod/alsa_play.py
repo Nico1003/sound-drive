@@ -234,7 +234,8 @@ class Gain:
     """Ausgangspegel, vom Dienst über einen eigenen Kanal (fd 3, Zeilen "G <Faktor>") gestellt. Er wirkt erst hier, ganz am Ende:
     Ton, der schon im Vorlauf wartet, bekommt den neuen Pegel auch. So bleibt der Motorsound beim Drehen am
     Lautstärkeknopf gleich laut, statt dem Knopf um den Vorlauf hinterherzuhinken. Änderungen laufen über ~15 ms, und
-    was über TOP ginge, wird leiser geregelt statt abgeschnitten."""
+    was über TOP ginge, wird leiser geregelt statt abgeschnitten. Seit 1.2.0 schickt der Dienst nur noch Faktoren <= 1
+    (Absenken); Anheben macht die Synthese vor ihrem Begrenzer, die Begrenzung hier ist nur noch Sicherung."""
     TOP, PART = 31000.0, 64
 
     def __init__(self, rate, channels):

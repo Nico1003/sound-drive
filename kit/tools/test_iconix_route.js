@@ -286,7 +286,7 @@ test('Regelkreis mit Rückmeldung des Players: Vorlauf begrenzt (Start 100 ms), 
   assert.ok(Math.abs((bytes - before) / 2 / 24 - E.FB_LEAD_START) < 2, 'nachgelegt ' + ((bytes - before) / 48).toFixed(0) + ' ms');
 });
 
-test('Lautstärke: sanftere Kurve und Kompressor heben Konstantfahrt an, Vollgas übersteuert nicht', () => {
+test('Lautstärke: Konstantfahrt gut hörbar, Vollgas übersteuert nicht', () => {
   const lvl = (vol, load) => { const s = new Synth(24000); s.configure({ profile: 'turbo4', volume: vol, enabled: true }); s._setProfile('turbo4');
     const f = new Float32Array(4800); let pk = 0, sum = 0, n = 0;
     for (let k = 0; k < 60; k++) { s.setParams({ rpm: 2200, load, speed: 80 }); s.render(f, 2400); if (k > 30) for (let i = 0; i < 4800; i += 2) { const v = Math.abs(f[i]); pk = Math.max(pk, v); sum += v * v; n++; } }
@@ -689,7 +689,7 @@ test('Startsound: Motor aus -> an spielt Anlassen, Hochdrehen, Leerlauf; aus = k
 });
 
 test('Klang-Regler: Bass und Bellen wirken', () => {
-  // Bass: Verhältnis 20–140 Hz zu 140–600 Hz (Frequenzanalyse). Der Kompressor hält die Gesamtlautstärke,
+  // Bass: Verhältnis 20–140 Hz zu 140–600 Hz (Frequenzanalyse). Die Pegelkarte hält die Gesamtlautstärke,
   // das Verhältnis Bass/Mitten verschiebt sich – das hört man als mehr oder weniger Bass.
   const lowShare = (cfg) => { const s = new Synth(24000); s.configure(Object.assign({ profile: 'turbo4', volume: 0.5, enabled: true }, cfg)); s._setProfile('turbo4');
     const f = new Float32Array(480), x = [];
@@ -1417,6 +1417,214 @@ test('Tonweg: Auto wirft die Verbindung immer gleich wieder weg -> seltener vers
     const f = fakeAm(); const r2 = new CarRoute(f.signals, quiet, null); r2.want('overlay', true); await r2._step(); r2._changed();
     f.am.conns = []; await r2._pollDuck(); assert.strictEqual(r2.nextTry, 0, 'war hörbar: sofort neu verbinden');
   } finally { setClock(realNow); }
+});
+
+// ---- Saubere Pegel (Pegelkarte, Begrenzer, Boxenschutz, Kerbfilter, Resonanz-Suche) -------------------------
+/** Synthese fahren und messen: Effektivwert (dB), Spitze, Begrenzer-Statistik; out: Samples ab skip Sekunden */
+function level(id, fn, secs, cfg, skip) {
+  const s = new Synth(24000); s.configure(Object.assign({ profile: id, volume: 0.8, enabled: true, startSound: false }, cfg || {})); s._setProfile(id); s.pending = null; s._reset();
+  const f = new Float32Array(480), out = []; let pk = 0, sq = 0, n = 0, all = 0;
+  for (let k = 0; k < secs * 100; k++) {
+    s.setParams(fn(k / 100)); const p = s.render(f, 240); all = Math.max(all, p);
+    if (k >= (skip == null ? secs * 50 : skip * 100)) { pk = Math.max(pk, p); for (let i = 0; i < 480; i += 2) { sq += f[i] * f[i]; n++; out.push(f[i]); } }
+  }
+  return { db: 10 * Math.log10(sq / n), pk, all, st: s.stats(), out, s };
+}
+function magAt(x, f, sr) { let re = 0, im = 0; for (let i = 0; i < x.length; i++) { const w = 2 * Math.PI * f * i / sr; re += x[i] * Math.cos(w); im += x[i] * Math.sin(w); } return Math.hypot(re, im) / x.length; }
+
+test('Pegelkarte: Leerlauf < Teillast < Vollgas, Schub leiser als Vollgas, alle Profile gleich laut', () => {
+  const wots = [];
+  for (const id of Profiles.ids) {
+    const idle = level(id, () => ({ rpm: 800, load: 0.02, speed: 0 }), 3).db;
+    const part = level(id, () => ({ rpm: 2500, load: 0.3, speed: 60 }), 3).db;
+    const wot = level(id, (t) => ({ rpm: 1500 + 1000 * t, load: 1, speed: 80 }), 3).db;
+    const ovr = level(id, () => ({ rpm: 3500, load: 0, overrun: true, speed: 80 }), 3).db;
+    assert.ok(idle < part - 4, id + ': Leerlauf ' + idle.toFixed(1) + ' / Teillast ' + part.toFixed(1));
+    assert.ok(wot > part + 2.5, id + ': Vollgas ' + wot.toFixed(1) + ' / Teillast ' + part.toFixed(1) + ' (früher fast gleich: Kompressor)');
+    assert.ok(ovr < wot - 2.5, id + ': Schub ' + ovr.toFixed(1) + ' / Vollgas ' + wot.toFixed(1));
+    wots.push(wot);
+  }
+  assert.ok(Math.max.apply(null, wots) - Math.min.apply(null, wots) < 3, 'Vollgas je Profil: ' + wots.map((v) => v.toFixed(1)).join(' '));
+});
+
+test('Begrenzer: alles aufgedreht (100 %, Sport+, Bass +6, Anhebung +15 dB) bleibt unter -1 dBFS, Notbremse greift nie', () => {
+  for (const id of Profiles.ids) {
+    const r = level(id, (t) => (t < 2 ? { rpm: 800 + 2000 * t, load: 1, speed: 100 } : { rpm: 4800, load: t < 3 ? 1 : 0, overrun: t >= 3, speed: 140 }), 4,
+      { volume: 1, sport: true, mode: 'sportplus', bassDb: 6, barkPct: 1.6, preDb: 15 }, 0);
+    assert.ok(r.out.every((v) => v === v), id + ': NaN');
+    assert.ok(r.all <= 0.9, id + ': Spitze ' + r.all.toFixed(3));
+    assert.strictEqual(r.st.clips, 0, id + ': Notbremse');
+  }
+  // Lautstärke 60 % bei Teillast: der Begrenzer hat nichts zu tun
+  const calm = level('supra', () => ({ rpm: 2200, load: 0.3, speed: 60 }), 3, { volume: 0.6 });
+  assert.ok(calm.st.grDb > -0.5, 'Teillast 60 %: Begrenzer ' + calm.st.grDb + ' dB');
+  // kein weicher Begrenzer mehr im Klang (früher hing Vollgas dauernd darin): Spitzen über 0,8 nur noch vom Begrenzer geregelt
+  assert.ok(!/softLimit|COMP_MAKEUP/.test(fs.readFileSync(path.join(ROOT, 'tools/iconix-audiod/synth.js'), 'utf8')));
+});
+
+test('Kerbfilter (Klapperfrequenz): rund -10 dB an der Frequenz, daneben fast unverändert', () => {
+  // Reihensechser bei 2000 U/min (virtuell): Zündfrequenz 100 Hz, 2. Oberton 200 Hz – Kerbe auf 100 Hz
+  const fn = () => ({ rpm: 800 + (2000 - Profiles.get('supra').idleRpm) / (Profiles.get('supra').maxRpm - Profiles.get('supra').idleRpm) * 4000, load: 0.5, speed: 60 });
+  const off = level('supra', fn, 3, { volume: 0.5 }), on = level('supra', fn, 3, { volume: 0.5, notchHz: 100 });
+  const f0 = 2000 / 120 * 6, at = (r, f) => magAt(r.out, f, 24000);
+  const dip = 20 * Math.log10(at(on, f0) / at(off, f0)), side = 20 * Math.log10(at(on, 2 * f0) / at(off, 2 * f0));
+  assert.ok(dip < -6, 'an der Kerbe ' + dip.toFixed(1) + ' dB');
+  assert.ok(Math.abs(side) < 3, 'eine Oktave daneben ' + side.toFixed(1) + ' dB');
+  const s = new Synth(24000); s.configure({ notchHz: 20 }); assert.strictEqual(s.cfg.notchHz, 0, 'unter 40 Hz: aus');
+});
+
+test('Boxenschutz: wirkt bei der Zündfrequenz (LR4-Weiche), Mono-Kanal schützt den Mittenlautsprecher, aus = unverändert', () => {
+  const fn = (t) => ({ rpm: 1800 + 300 * t, load: 1, speed: 80 });
+  const low = (r) => { const lp = new Synth.Biquad().set('lp', 90, 0.7, 24000), lp2 = new Synth.Biquad().set('lp', 90, 0.7, 24000); let e = 0; r.out.forEach((v) => { const y = lp2.run(lp.run(v)); e += y * y; }); return 10 * Math.log10(e / r.out.length); };
+  const cfg = { volume: 1, bassDb: 6, profile: 'v8' };
+  const p0 = level('v8', fn, 3, Object.assign({ protect: 0 }, cfg)), p1 = level('v8', fn, 3, Object.assign({ protect: 1 }, cfg)), p2 = level('v8', fn, 3, Object.assign({ protect: 2 }, cfg));
+  const c1 = level('v8', fn, 3, Object.assign({ protect: 1, center: true }, cfg));
+  assert.ok(low(p1) < low(p0) - 1.5, 'Normal: Tiefbass ' + (low(p1) - low(p0)).toFixed(1) + ' dB');
+  assert.ok(low(p2) < low(p1) - 1.5, 'Stark: Tiefbass ' + (low(p2) - low(p0)).toFixed(1) + ' dB');
+  assert.ok(low(c1) < low(p1) - 6, 'Mono-Kanal: Tiefbass ' + (low(c1) - low(p0)).toFixed(1) + ' dB');
+  assert.ok(p2.pk <= 0.66 && c1.pk <= 0.81, 'Decke Stark ' + p2.pk.toFixed(2) + ', Mono ' + c1.pk.toFixed(2));
+  // ohne Begrenzung ist die Weiche ein Allpass: leise (nichts begrenzt) gleicher Pegel wie ohne Schutz
+  const q0 = level('supra', () => ({ rpm: 2000, load: 0.2, speed: 40 }), 3, { volume: 0.3, protect: 0 }), q1 = level('supra', () => ({ rpm: 2000, load: 0.2, speed: 40 }), 3, { volume: 0.3, protect: 1 });
+  assert.ok(Math.abs(q1.db - q0.db) < 1, 'leise: ' + (q1.db - q0.db).toFixed(2) + ' dB');
+});
+
+test('Lautstärkeknopf-Ausgleich: Player senkt nur ab, Anheben macht die Synthese vor ihrem Begrenzer', () => {
+  const eng = new E.Engine({ log() {} }), levels = [];
+  eng.out = { child: {}, blocked: false, fmt: { rate: 24000, ch: 1 }, step: E.Output.prototype.step, opts: { device: 'x' },
+    write() { return true; }, level(db) { levels.push(db); }, start() { return true; }, stop() {} };
+  eng.synth.configure({ enabled: true, volume: 0.5 });
+  eng.params({ rpm: 2000, load: 0.5, speed: 50, overrun: false });
+  eng.configure({ outDb: 10 }); eng.t0 = Clock.now() - 100; eng.written = 0; eng._tick();
+  assert.ok(levels.length && levels.every((d) => d <= 0), 'Player: ' + levels.join(','));
+  assert.strictEqual(eng.synth.cfg.preDb, 10 + eng._lift());
+  assert.strictEqual(eng.synth.cfg.center, true, 'Mono-Kanal erkannt');
+  levels.length = 0; eng.configure({ outDb: -6 }); eng._tick();
+  assert.ok(levels.indexOf(-6) >= 0 && eng.synth.cfg.preDb === eng._lift());
+  assert.ok(eng.status().lim === null || typeof eng.status().lim.clips === 'number');
+  eng.stop();
+});
+
+test('Resonanz-Suche: Sinus 40 -> 400 Hz bei -18 dBFS, auch stumm und ohne Fahrzeugdaten; danach blendet der Motor weich ein', () => {
+  const realNow = setClock(null); let t = realNow(); setClock(() => t);
+  try {
+    const eng = new E.Engine({ log() {} }); let pcm = [];
+    eng.out = { child: {}, blocked: false, fmt: { rate: 24000, ch: 1 }, step: E.Output.prototype.step, opts: { device: 'x' }, played: null,
+      write(b) { pcm.push(Buffer.from(b)); return true; }, level() {}, start() { return true; }, stop() {} };
+    eng.synth.configure({ enabled: false });
+    eng.resonance(true); eng.t0 = t; eng.written = 0;
+    const hz = [];
+    for (let i = 0; i < 260; i++) { t += 100; eng._tick(); if (eng.status().sweepHz) hz.push(eng.status().sweepHz); }
+    assert.ok(hz[0] < 50 && hz[hz.length - 1] > 380, 'Frequenz ' + hz[0] + ' -> ' + hz[hz.length - 1]);
+    for (let i = 1; i < hz.length; i++) assert.ok(hz[i] >= hz[i - 1]);
+    const all = Buffer.concat(pcm), v = new Int16Array(all.buffer, all.byteOffset, all.length / 2);
+    let pk = 0; for (let i = 0; i < v.length; i++) pk = Math.max(pk, Math.abs(v[i]));
+    assert.ok(Math.abs(20 * Math.log10(pk / 32767) + 18) < 0.5, 'Pegel ' + (20 * Math.log10(pk / 32767)).toFixed(1) + ' dBFS');
+    assert.strictEqual(eng.status().sweepHz, 0, 'nach 24 s vorbei');
+    assert.strictEqual(eng.synth.cfg.enabled, false, 'stumm bleibt stumm');
+    eng.resonance(true); t += 100; eng._tick(); assert.ok(eng.status().sweepHz > 0);
+    eng.resonance(false); assert.strictEqual(eng.status().sweepHz, 0, 'abgebrochen');
+    assert.strictEqual(eng.synth.gain, 0, 'Motor blendet danach ein');
+    eng.test(); assert.strictEqual(eng.sweepUntil, 0);
+    eng.stop();
+  } finally { setClock(realNow); }
+});
+
+test('Einstellungen Lautsprecher und Klappern: Boxenschutz, Klapperfrequenz, Resonanz-Suche; Dienst und App kennen den Befehl', () => {
+  const j = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps/iconix_sounds/app.json'), 'utf8'));
+  const by = Object.fromEntries(j.settings.map((x) => [x.key, x]));
+  assert.strictEqual(by.protect.default, 1); assert.strictEqual(by.notchHz.default, 0); assert.strictEqual(by.sweep.default, 'off');
+  ['protect', 'notchHz', 'sweep'].forEach((k) => assert.strictEqual(by[k].group, 'Lautsprecher und Klappern'));
+  assert.ok(by.notchHz.options.every((o) => o[0] === 0 || (o[0] >= 63 && o[0] <= 400)));
+  assert.ok(/op === 'sweep'/.test(fs.readFileSync(path.join(ROOT, 'tools/iconix-audiod/iconix-audiod.js'), 'utf8')));
+  assert.ok(/op: 'sweep'/.test(fs.readFileSync(path.join(ROOT, 'apps/iconix_sounds/audio_link.js'), 'utf8')));
+});
+
+// ---- Ordnungsschicht, Rauigkeit, Schalteffekt ------------------------------------------------------------
+function orderDb(id, realRpm, load, cfg) {
+  const r = level(id, () => ({ rpm: realRpm, load, speed: 60 }), 3, Object.assign({ volume: 0.6 }, cfg || {}));
+  const f1 = r.s._virtualRpm(realRpm) / 60, at = (o) => magAt(r.out.slice(-12000), o * f1, 24000);
+  return { at, top: (list) => list.reduce((b, o) => (at(o) > at(b) ? o : b), list[0]) };
+}
+
+test('Ordnungsschicht: Supra bekommt die 6. Ordnung, Muscle V8 führt mit der 4. statt der 1,5.; "Aus" schaltet sie ab', () => {
+  const on = orderDb('supra', 3500, 1), off = orderDb('supra', 3500, 1, { asdPct: 0 });
+  const d6 = 20 * Math.log10((on.at(6) / on.at(3)) / (off.at(6) / off.at(3)));
+  assert.ok(d6 > 6, 'Supra 6./3. Ordnung: +' + d6.toFixed(1) + ' dB');
+  const v8 = orderDb('v8', 3500, 1), v8off = orderDb('v8', 3500, 1, { asdPct: 0 }), list = [0.5, 1, 1.5, 2, 2.5, 4, 8];
+  assert.strictEqual(v8.top(list), 4, 'V8 mit Ordnungen');
+  assert.strictEqual(v8off.top(list), 1.5, 'V8 ohne (so war es bis 1.1.3)');
+  // jedes Profil hat eine Karte (eigene oder aus der Zylinderzahl), höchstens 8 Ordnungen
+  Profiles.list.forEach((p) => { const o = Profiles.ordersFor(p); assert.ok(o.length >= 3 && o.length <= 8 && o.every((x) => x[0] > 0 && x[1] > 0), p.id); });
+  assert.ok(fs.readFileSync(path.join(ROOT, 'apps/iconix_sounds/profiles.js')).equals(fs.readFileSync(path.join(ROOT, 'tools/iconix-audiod/profiles.js'))));
+});
+
+test('Rauigkeit: wächst mit der Last, bleibt unter dem Motorton', () => {
+  const rms = (a) => Math.sqrt(a.reduce((x, v) => x + v * v, 0) / a.length);
+  const share = (load) => {
+    const p = Profiles.get('turbo5'), g = p.growl, fn = () => ({ rpm: 3000, load, speed: 60 });
+    const full = level('turbo5', fn, 3, { volume: 0.4 }).out; p.growl = 0; const clean = level('turbo5', fn, 3, { volume: 0.4 }).out; p.growl = g;
+    return 20 * Math.log10(rms(full.map((v, i) => v - clean[i])) / rms(clean));
+  };
+  const lo = share(0.1), hi = share(1);
+  assert.ok(hi > lo + 3, 'Last 10 %: ' + lo.toFixed(1) + ' dB, Vollgas ' + hi.toFixed(1) + ' dB');
+  assert.ok(hi < -6, 'unter dem Motorton: ' + hi.toFixed(1) + ' dB');
+});
+
+test('Schalteffekt: kurze Unterbrechung (~0,1 s) beim Hochschalten, dann weich zurück; abschaltbar; ohne Knackser', () => {
+  const run = (cfg) => {
+    const s = new Synth(24000); s.configure(Object.assign({ profile: 'supra', volume: 0.6, enabled: true, startSound: false }, cfg)); s._setProfile('supra'); s.pending = null; s._reset();
+    const f = new Float32Array(240), out = [];
+    for (let k = 0; k < 300; k++) { s.setParams(Object.assign({ rpm: 3000, load: 1, speed: 80 }, k === 200 ? { shift: 1 } : {})); s.render(f, 120); for (let i = 0; i < 240; i += 2) out.push(f[i]); }
+    return out;
+  };
+  const r = (a, t0, t1) => { const x = a.slice(Math.round(t0 * 24000), Math.round(t1 * 24000)); return 10 * Math.log10(x.reduce((q, v) => q + v * v, 0) / x.length); };
+  const on = run({}), off = run({ shiftEffect: false });
+  const before = r(on, 0.9, 1.0), cut = r(on, 1.03, 1.09), after = r(on, 1.35, 1.5);
+  assert.ok(cut < before - 8, 'Unterbrechung ' + (cut - before).toFixed(1) + ' dB');
+  assert.ok(Math.abs(after - before) < 2, 'danach zurück: ' + (after - before).toFixed(1) + ' dB');
+  assert.ok(Math.abs(r(off, 1.03, 1.09) - r(off, 0.9, 1.0)) < 2, 'aus: keine Unterbrechung');
+  // Knackser: Spitzenfaktor im Hochpass um die Unterbrechung herum
+  const hp = new Synth.Biquad().set('hp', 1000, 0.7, 24000), y = on.map((v) => hp.run(v)).slice(Math.round(0.95 * 24000), Math.round(1.4 * 24000));
+  let worst = 0;
+  for (let w = 0; w + 1200 <= y.length; w += 600) { let pk = 0, ss = 0; for (let i = w; i < w + 1200; i++) { ss += y[i] * y[i]; pk = Math.max(pk, Math.abs(y[i])); } const q = Math.sqrt(ss / 1200); if (q > 1e-5) worst = Math.max(worst, pk / q); }
+  assert.ok(worst < 8, 'Spitzenfaktor ' + worst.toFixed(1));
+});
+
+test('Gang: Hochschalten unter Last meldet "shift", nicht ohne Last, nicht beim Runterschalten; DataPowerTrain2 als Ersatz', () => {
+  const VehicleFeed = require(path.join(ROOT, 'apps/iconix_sounds/vehicle_feed.js'));
+  const realNow = setClock(null); let t = 1e12; setClock(() => t);
+  try {
+    const feed = new VehicleFeed(null, { info() {}, warn() {} }, () => ({ loadSource: 'auto', maxTorque: 400, carIdle: 800 })), got = [];
+    feed.on('shift', (e) => got.push(e));
+    const drive = (torque, n) => { for (let i = 0; i < n; i++) { t += 50; feed.v.rpm = 3000; feed.v.torque = torque; feed.v.torqueAt = t; feed.v.speed = 60; feed.v.speedAt = t; feed._sample(); } };
+    drive(300, 10); feed._setGear(2, 'D'); feed._setGear(3, 'D');
+    assert.strictEqual(got.length, 1); assert.ok(got[0].strength > 0.5 && got[0].from === 2 && got[0].to === 3);
+    t += 700; feed._setGear(2, 'D'); assert.strictEqual(got.length, 1, 'Runterschalten zählt nicht');
+    drive(5, 40); t += 700; feed._setGear(3, 'D'); assert.strictEqual(got.length, 1, 'ohne Last nicht');
+    assert.strictEqual(feed.gear(), '3');
+    // Ersatzquelle, solange statusGearboxDrive nie kam
+    const f2 = new VehicleFeed(null, { info() {}, warn() {} }, () => ({ loadSource: 'auto', maxTorque: 400, carIdle: 800 }));
+    const watched = {}; f2._watch = (iface, h) => { watched[iface] = h; };
+    f2.signals = { watch() {} }; f2.start();
+    const vi = watched['de.bmw.infrastructure.VehicleInformation'];
+    vi.DataPowerTrain2({ statusGearSelectionDrive: '_4' }); assert.strictEqual(f2.gear(), '4');
+    vi.DataPowerTrain2({ statusGearSelectionDrive: 3 }); assert.strictEqual(f2.gear(), 'P');
+    vi.statusGearboxDrive({ statusActualGearDrive: 'G5', statusActualStageDrive: 'D' }); assert.strictEqual(f2.gear(), '5');
+    vi.DataPowerTrain2({ statusGearSelectionDrive: '_2' }); assert.strictEqual(f2.gear(), '5', 'Ersatz zählt dann nicht mehr');
+    f2.watches.forEach((w) => { try { w.stop && w.stop(); } catch (e) { /* egal */ } });
+  } finally { setClock(realNow); }
+});
+
+test('Schalteffekt: App gibt shift genau einmal an den Dienst; Einstellungen und Signal vorhanden', () => {
+  const AudioLink = require(path.join(ROOT, 'apps/iconix_sounds/audio_link.js'));
+  const l = new AudioLink({ info() {}, warn() {} }, 'x'), sent = [];
+  l.connected = true; l.sock = { write: (x) => sent.push(JSON.parse(x)) };
+  l.latest = { rpm: 3000, load: 0.8, speed: 60, overrun: false, at: Clock.now() };
+  l.params(l.latest); l.shift(0.9); l._tick(); l._tick();
+  assert.strictEqual(sent.filter((m) => m.shift).length, 1); assert.strictEqual(sent.filter((m) => m.shift)[0].shift, 0.9);
+  const j = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps/iconix_sounds/app.json'), 'utf8')), by = Object.fromEntries(j.settings.map((x) => [x.key, x]));
+  assert.strictEqual(by.shiftEffect.default, true); assert.strictEqual(by.asdPct.default, 100); assert.strictEqual(by.asdPct.group, 'Klang anpassen');
+  assert.ok(j.signals['de.bmw.infrastructure.VehicleInformation'].statusGearboxDrive && j.signals['de.bmw.infrastructure.VehicleInformation']._optional);
 });
 
 (async () => {

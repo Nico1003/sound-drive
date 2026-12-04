@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Iconix Sounds – Klang-Analyse und Pegelabgleich der Profile (ohne Auto, ohne Lautsprecher).
+ * Sound Drive – Klang-Analyse der Profile (ohne Auto, ohne Lautsprecher).
  *
  *   node kit/tools/iconix_calibrate.js [profil ...] [--wav ordner] [--rate 24000]
  *
@@ -8,7 +8,6 @@
  * Schub, Konstantfahrt, Teillast) und misst je Abschnitt: Pegel (RMS, Spitze), spektralen Schwerpunkt, Anteil der
  * Energie über 1, 2 und 5 kHz, sowie die Rechenzeit. Mit --wav werden die Fahrten als WAV-Dateien
  * geschrieben (so, wie sie im Auto ankommen: --rate 24000 = Overlay-Kanal mono, Synthese direkt in 24 kHz).
- * Ausgabe "gain" = Vorschlag, damit alle Profile unter Vollgas gleich laut sind.
  */
 const fs = require('fs');
 const path = require('path');
@@ -109,8 +108,7 @@ for (const id of ids) {
   }
   const full = new Float32Array(all.reduce((a, b) => a + b.length, 0));
   let o = 0; for (const a of all) { full.set(a, o); o += a.length; }
-  const wot = seg.find((x) => x[0] === 'Vollgas')[1];
-  rows.push({ id, seg, cpuMsPerS: Number(cpu) / 1e6 / total, gainHint: 0.25 / Math.max(wot.rms, 1e-6) });
+  rows.push({ id, seg, cpuMsPerS: Number(cpu) / 1e6 / total });
   if (wavDir) {
     fs.mkdirSync(wavDir, { recursive: true });
     const out = full;
@@ -119,7 +117,7 @@ for (const id of ids) {
 }
 
 for (const r of rows) {
-  console.log('\n' + r.id + '  (CPU ' + r.cpuMsPerS.toFixed(1) + ' ms pro s Audio, gain-Vorschlag x' + r.gainHint.toFixed(2) + ')');
+  console.log('\n' + r.id + '  (CPU ' + r.cpuMsPerS.toFixed(1) + ' ms pro s Audio)');
   for (const [name, a] of r.seg) {
     console.log('  ' + name.padEnd(9) + ' RMS ' + a.rms.toFixed(3) + '  Spitze ' + a.peak.toFixed(2) + '  Schwerpunkt ' +
       String(Math.round(a.centroid)).padStart(4) + ' Hz  >1k ' + (a.over1k * 100).toFixed(1) + ' %  >2k ' + (a.over2k * 100).toFixed(1) + ' %  >5k ' + (a.over5k * 100).toFixed(2) + ' %');
