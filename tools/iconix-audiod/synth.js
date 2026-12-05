@@ -76,7 +76,8 @@
   // laut machte). dB bezogen auf die Spitze 1 bei Lautstärke ~67 %: Grundpegel ohne Last im Leerlauf, + Last, + Drehzahl
   // (Anteil an der Höchstdrehzahl ^1,3), Schub über dem Grundpegel; höchstens MAP_TOP_DB (den Rest nimmt der Begrenzer).
   // Idee und Werte aus TomWrks Sound 1.4.0 (pnda420/sounds, MIT-Lizenz), einem Ableger von Sound Drive.
-  var MAP_BASE_DB = -12, MAP_LOAD_DB = 8, MAP_RPM_DB = 10, MAP_OVR_DB = 1, MAP_TOP_DB = 0.5;
+  // 1.2.1: Decke 4 dB statt 0,5 dB (Vollgas war für Power Four im Auto zu leise), den Rest nehmen Sättigung und Begrenzer
+  var MAP_BASE_DB = -12, MAP_LOAD_DB = 8, MAP_RPM_DB = 10, MAP_OVR_DB = 1, MAP_TOP_DB = 4;
   // Bezug der Normierung: Effektivwert (~200 ms) x MAP_CREST (~8 dB Spitzenfaktor), mindestens MAP_PK_SHARE der Spitze.
   // Herunter sofort, hinauf in ~200 ms; nach Stille (Anlassen, Datenlücke) mit kleiner Verstärkung (1 / PK_FLOOR_START) beginnen
   var MAP_CREST = 2.5, MAP_PK_SHARE = 0.85, PK_FLOOR = 0.006, PK_SILENT = 0.004, PK_FLOOR_START = 0.3;
@@ -84,6 +85,10 @@
   // kommt (Abschneiden erzeugt Oberwellen, die kleine Lautsprecher und Verkleidungen zum Klappern bringen). Decke -1 dBFS,
   // zurück in LIM_REL s. SAFE: allerletzte Sicherung, sollte nie greifen, wird gezählt (stats().clips)
   var LA_S = 0.003, LIM_CEIL = 0.89, LIM_REL = 0.12, SAFE = 0.985;
+  // Dichte (1.2.1): Abgas-Impulse haben einen hohen Spitzenfaktor; ein reiner Begrenzer stellt dann alles leiser, und Power Four
+  // klang im Auto deutlich leiser als bis 1.1.3. Darum vor dem Begrenzer eine weiche Sättigung ab SAT_K der Decke (bis SAT_MAX).
+  // Nur ihr Anteil unter SAT_HZ kommt dazu (keine scharfen Obertöne darüber: kein Kratzen, kein Klappern).
+  var SAT_K = 0.5, SAT_MAX = 1.2, SAT_HZ = 2000;
   // Kerbfilter (Einstellung "Klapperfrequenz"): nimmt Energie an der Frequenz heraus, bei der eine Verkleidung mitschwingt
   var NOTCH_DB = -10, NOTCH_Q = 3.5;
   // Boxenschutz (protect 0 aus, 1 normal, 2 stark): Tiefton unter PROT_HZ für sich auf PROT_LOW begrenzt (2 ms an, 150 ms
@@ -241,6 +246,7 @@
     this.laN = Math.max(8, Math.round(sr * LA_S));
     var rn = 1; while (rn < this.laN + 2) rn <<= 1;
     this.rb = new Float32Array(rn); this.rbM = rn - 1; this.dqV = new Float32Array(rn); this.dqI = new Int32Array(rn);
+    this.kSat = onePole(SAT_HZ, sr); this.sat1 = 0; this.sat2 = 0;
     this.kLimA = 1 - Math.exp(-4 / this.laN); this.kLimR = 1 - Math.exp(-1 / (sr * LIM_REL));
     this.st = { grMin: 1, clips: 0, peak: 0, blocks: 0, limited: 0 };
     this._setProt();
@@ -325,7 +331,7 @@
     this.dly.fill(0); this.dlyI = 0;
     this.rb.fill(0); this.dqH = 0; this.dqC = 0; this.li = 0; this.limG = 1;
     this.limC = Math.min(LIM_CEIL, (this.cfg.center ? CEN_TOP : PROT_TOP)[this.cfg.protect]);
-    this.prEnv = 0; this.prG = 1;
+    this.prEnv = 0; this.prG = 1; this.sat1 = 0; this.sat2 = 0;
     this.oG.fill(0); this.oT.fill(0); this.oAm.fill(0); this.ordEnv = 0; this.ordLevCur = 0; this.growlCur = 0; this.pinE = 0; this.fGrowl.reset();
   };
 
@@ -479,7 +485,7 @@
     // als Last, steigt mit der Drehzahl (Strömung). Dazu Tempo (Wind- und Abrollgeräusche, Einstellung "Lauter bei hohem Tempo").
     var ld = smooth(this.target.overrun ? 0 : clamp(this.load * 1.25, 0, 1)), x13 = Math.pow(xr, 1.3);
     var mapDb = this.target.overrun ? MAP_BASE_DB + MAP_OVR_DB + 0.7 * MAP_RPM_DB * x13 : MAP_BASE_DB + MAP_LOAD_DB * ld + MAP_RPM_DB * x13;
-    mapDb = Math.min(MAP_TOP_DB, mapDb) + c.speedVol * smooth(spd);
+    mapDb = Math.min(MAP_TOP_DB, mapDb) + val(p.levelDb, 0) + c.speedVol * smooth(spd);
     var newAmp = this.gain * this.vol * this.runG * Math.pow(10, mapDb / 20) * this.normG;
     // (der Schalteffekt senkt zusätzlich den Ausgang ab: die Normierung würde die leiseren Impulse sonst wieder anheben)
     newAmp *= 0.5 + 0.5 * this.shiftG;
@@ -626,6 +632,7 @@
     var prot = this.cfg.protect, prOn = prot > 0, cen = this.cfg.center, prLow = (cen ? CEN_LOW : PROT_LOW)[prot], limCT = Math.min(LIM_CEIL, (cen ? CEN_TOP : PROT_TOP)[prot]);
     var fProt = this.fProt, fProt2 = this.fProt2, fXl1 = this.fXl1, fXl2 = this.fXl2, fXh1 = this.fXh1, fXh2 = this.fXh2, prEnv = this.prEnv, prG = this.prG, lo, hiB;
     var sr = this.sr, prA = 1 - Math.exp(-1 / (sr * 0.002)), prR = 1 - Math.exp(-1 / (sr * 0.15)), prS = 1 - Math.exp(-1 / (sr * 0.05));
+    var sat1 = this.sat1, sat2 = this.sat2, kSat = this.kSat, sd;
     var limC = this.limC, limG = this.limG, kLA = this.kLimA, kLR = this.kLimR, grMin = 1, clips = 0, gt, q, pk;
     var rb = this.rb, rbM = this.rbM, dqV = this.dqV, dqI = this.dqI, dqH = this.dqH, dqC = this.dqC, li = this.li, laN = this.laN;
     // Ordnungsschicht und Rauigkeit
@@ -730,6 +737,10 @@
         e = prEnv > prLow ? prLow / prEnv : 1; prG += (e - prG) * (e < prG ? prA : prR);
         s = hiB + lo * prG;
       }
+      // Dichte: weiche Sättigung, nur ihr tiefer Anteil kommt dazu (SAT_HZ)
+      a = s < 0 ? -s : s; e = a / limCT;
+      sd = e > SAT_K ? ((s < 0 ? -1 : 1) * (SAT_K + (SAT_MAX - SAT_K) * Math.tanh((e - SAT_K) / (SAT_MAX - SAT_K))) * limCT - s) : 0;
+      sat1 += (sd - sat1) * kSat; sat2 += (sat1 - sat2) * kSat; s += sat2;
       // Begrenzer: gleitendes Maximum der nächsten laN Werte -> Pegel weich vorab herunter, Ton um laN verzögert
       a = s < 0 ? -s : s;
       while (dqC > 0 && dqV[(dqH + dqC - 1) & rbM] <= a) dqC--;
@@ -751,6 +762,7 @@
       if (a > peak) peak = a;
     }
     this.dlyI = dlyI & 0x3fffffff;
+    this.sat1 = sat1; this.sat2 = sat2;
     this.limC = limC; this.limG = limG; this.dqH = dqH; this.dqC = dqC; this.li = li; this.prEnv = prEnv; this.prG = prG;
     var stt = this.st; stt.blocks++; if (grMin < 0.99) stt.limited++; if (grMin < stt.grMin) stt.grMin = grMin; stt.clips += clips; if (peak > stt.peak) stt.peak = peak;
     this.preSq += preSq; this.preN += n;

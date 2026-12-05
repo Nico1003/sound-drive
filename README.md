@@ -173,8 +173,8 @@ Klappt es nicht auf Anhieb: In der Statuszeile sollte „In der CarPlay-Musik“
 
 | Komponente | Version |
 |---|---|
-| Sound Drive (App) | 1.2.0 |
-| Sound Drive Audio (Tool) | 1.2.0 |
+| Sound Drive (App) | 1.2.1 |
+| Sound Drive Audio (Tool) | 1.2.1 |
 
 **1.2.0, im Auto noch nicht geprüft** (am PC getestet, auch mit Node 8): wie laut es im Auto zwischen Leerlauf, Teillast und
 Vollgas wirklich wird; ob der Mittenschutz auf dem Overlay-Weg zu viel Bass nimmt (sonst Boxenschutz „Aus“); ob die

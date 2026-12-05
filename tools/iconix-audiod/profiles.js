@@ -26,6 +26,7 @@
  *               je Sekunde; ein Sechszylinder zündet mit Ordnung 3, die Halbordnungen (1,5 / 4,5) kommen aus den
  *               Zylindergruppen. Lastanteil 0 = gleich laut bei jeder Last, 1 = nur unter Last. Ohne Angabe: aus der
  *               Zylinderzahl abgeleitet (siehe ordersFor)
+ *   levelDb     Pegel des Profils in der Pegelkarte (dB, Standard 0): Power Four klingt mit viel Bass sonst leiser als die anderen
  *   asd         Anteil der Ordnungsschicht am Motorklang (0 = aus, 1 = so laut wie die Abgas-Impulse); Standard 0,35
  *   growl       Verbrennungs-Rauigkeit: bandbegrenztes Rauschen, das mit jeder Zündung anschwillt (unter Last), 0 = aus
  *   Ordnungskarten, asd und growl stammen aus TomWrks Sound 1.4.0 (pnda420/sounds, MIT-Lizenz), einem Ableger von Sound Drive.
@@ -68,7 +69,7 @@
       headerM: 0.9, headerRatio: 1.5, headerSpread: 0.22,
       pipeM: 2.6, pipeLp: 2100, chamberM: 0.4, mufflerHz: 1120, mufflerQ: 0.8,
       unev: 0.55, variance: 0.65, idleRip: 0.7,
-      boomHz: 80, drive: 1.6, rasp: 0.012, pipeFb: 0.26, chamberFb: 0.24, cabinHz: 1550, boomDb: 5.5, midDb: -2.5, exhaust: 0.8, bark: 0.52, vib: 0.65, vibHz: 125, topDb: 6, asd: 0.35, growl: 0.2
+      boomHz: 80, drive: 1.6, rasp: 0.012, pipeFb: 0.26, chamberFb: 0.24, cabinHz: 1550, boomDb: 5.5, midDb: -2.5, exhaust: 0.8, bark: 0.52, vib: 0.65, vibHz: 125, topDb: 6, levelDb: 2, asd: 0.35, growl: 0.2
     },
     {
       // Reihensechser: glatt und rauchig, dreht frei hoch
