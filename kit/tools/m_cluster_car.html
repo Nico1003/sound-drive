@@ -69,6 +69,11 @@
     <div class="row"><label><input type="checkbox" data-c="phone"> Handy verbunden (CarPlay / Android Auto)</label></div>
     <div class="row"><label class="t">Werkzeuge</label><select id="tools"><option value="mk">M Kombi (1632×720, zugeschnitten)</option><option value="store">aus dem Store (1088×480, ohne Zuschnitt)</option><option value="none">kein Waze on Cluster</option></select></div>
    </div>
+   <div class="card"><h2>Zusatzanzeigen (Musik, Öl, Reifen)</h2>
+    <div class="row"><label class="t">Musik <b id="v_media"></b></label><button data-k="media" data-v="play">Spielt</button><button data-k="media" data-v="pause">Pause</button><button data-k="media" data-v="next">Nächster Titel</button><button data-k="media" data-v="off">Keine Musik</button></div>
+    <div class="row"><button data-k="oilCold">Motor kalt (Öl 45 °C)</button><button data-k="tyreLow">Reifen hinten rechts 1,6 bar an/aus</button></div>
+    <div class="hint">Reichweite, Schnitt, Außentemperatur, Öl/Wasser und Reifendruck kommen je Sekunde wie BMWs Signale.</div>
+   </div>
    <div class="card"><h2>BMW-Anzeige</h2>
     <div class="row"><label class="t">Blinker</label><select id="blinker"><option value="0">aus</option><option value="-1">links</option><option value="1">rechts</option><option value="2">Warnblinker</option></select></div>
     <div class="row"><label><input type="checkbox" data-c="lowBeam"> Abblendlicht</label><label><input type="checkbox" data-c="highBeam"> Fernlicht</label><label><input type="checkbox" data-c="belt"> Gurt angelegt</label></div>
@@ -79,6 +84,7 @@
    <div class="card"><h2>Ansicht</h2>
     <div class="row"><label><input type="checkbox" id="showBmw" checked> BMW-Anzeige</label><label><input type="checkbox" id="showMap" checked> Karte</label><label><input type="checkbox" id="showApp" checked> Ebenen der App</label></div>
     <div class="row"><label><input type="checkbox" id="showZones"> freie Zonen und Cut-outs zeigen</label><label><input type="checkbox" id="showRects"> Ebenen umranden</label></div>
+    <div class="row"><button id="shotBtn">Bild speichern (PNG, 1920 × 720)</button><span class="hint" id="shotInfo"></span></div>
     <div class="hint">BMWs Anzeige und die Karte sind nachgestellt. Was die App zeigt und wann, kommt aus ihrem echten Code.</div>
    </div>
   </div>
@@ -103,7 +109,12 @@ function apply(o) {
   const L = scene.layers.get(o.ref);
   switch (o.op) {
     case 'reset': scene.layers.forEach(dropGl); scene.layers.clear(); scene.cutouts = {}; scene.host = null; break;
-    case 'add': scene.layers.set(o.ref, { ref: o.ref, kind: o.kind, o: Object.assign({}, o.o), px: null, dirty: false, tex: null, binds: {}, uniforms: {}, anims: {}, prog: null, loc: {} }); break;
+    case 'add': {
+      const N = { ref: o.ref, kind: o.kind, o: Object.assign({}, o.o), px: null, dirty: false, tex: null, binds: {}, uniforms: {}, anims: {}, prog: null, loc: {} };
+      // Schrift: Glyphentabelle "code:x,y,w,h,left,top,advance ..."
+      if (o.kind === 'font') { N.g = {}; String(o.o.glyphs || '').split(' ').forEach((e) => { const p = e.split(':'); if (p.length === 2) N.g[Number(p[0])] = p[1].split(',').map(Number); }); }
+      scene.layers.set(o.ref, N); break;
+    }
     case 'pixels': if (L) { L.px = Uint8Array.from(atob(o.px), (c) => c.charCodeAt(0)); L.dirty = true; } break;
     case 'bind': if (L) L.binds[o.name] = o.asset; break;
     case 'uniform': if (L) { L.uniforms[o.name] = o.v; delete L.anims[o.name]; } break;
@@ -125,6 +136,7 @@ const glc = $('gl');
 const gl = glc.getContext('webgl', { premultipliedAlpha: true, alpha: true, stencil: true, antialias: false });
 const VS = 'attribute vec2 a_position; varying vec2 v_uv; uniform vec4 u_rect; void main(){ v_uv = a_position; vec2 px = u_rect.xy + a_position * u_rect.zw; gl_Position = vec4(px.x / 960.0 - 1.0, 1.0 - px.y / 360.0, 0.0, 1.0); }';
 const FS_IMG = 'precision mediump float; varying vec2 v_uv; uniform sampler2D u_img; void main(){ gl_FragColor = texture2D(u_img, v_uv); }';
+const FS_TXT = 'precision mediump float; varying vec2 v_uv; uniform sampler2D u_img; uniform vec4 u_uv; uniform vec4 u_col; void main(){ float a = texture2D(u_img, u_uv.xy + v_uv * u_uv.zw).r; gl_FragColor = vec4(u_col.rgb, u_col.a * a); }';
 const FS_MAP = 'precision mediump float; varying vec2 v_uv; uniform sampler2D u_img; uniform sampler2D u_hm; uniform vec4 u_src; uniform float u_has; void main(){ vec4 c = texture2D(u_img, u_src.xy + v_uv * u_src.zw); float a = u_has > 0.5 ? texture2D(u_hm, v_uv).r : 1.0; gl_FragColor = vec4(c.rgb, a); }';
 function shader(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { showErr('Shader: ' + gl.getShaderInfoLog(s)); return null; } return s; }
 function program(fs) {
@@ -136,7 +148,7 @@ function program(fs) {
 }
 const quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
 gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-const P_IMG = program(FS_IMG), P_MAP = program(FS_MAP);
+const P_IMG = program(FS_IMG), P_MAP = program(FS_MAP), P_TXT = program(FS_TXT);
 function newTex(linear) {
   const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
   const f = linear ? gl.LINEAR : gl.NEAREST;
@@ -148,11 +160,11 @@ function dropGl(L) { if (L.tex) gl.deleteTexture(L.tex); if (L.prog) gl.deletePr
 /** Textur einer Ebene/eines Assets aktuell halten (r8 -> LUMINANCE, Bilder RGBA) */
 function texOf(L) {
   if (!L || !L.px) return null;
-  if (!L.tex) { L.tex = newTex(L.o.sampling === 'bilinear' || L.kind === 'image'); L.dirty = true; }
+  if (!L.tex) { L.tex = newTex(L.o.sampling === 'bilinear' || L.kind === 'image' || L.kind === 'font'); L.dirty = true; }
   gl.bindTexture(gl.TEXTURE_2D, L.tex);
   if (L.dirty) {
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    if (L.kind === 'asset') gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, L.o.w, L.o.h, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, L.px);
+    if (L.kind === 'asset' || L.kind === 'font') gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, L.o.w, L.o.h, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, L.px);
     else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, L.o.iw, L.o.ih, 0, gl.RGBA, gl.UNSIGNED_BYTE, L.px);
     L.dirty = false;
   }
@@ -202,9 +214,10 @@ function drawGl(now) {
   }
   if (!$('showApp').checked) { gl.disable(gl.STENCIL_TEST); return; }
   const list = [];
-  scene.layers.forEach((L) => { if ((L.kind === 'effect' || L.kind === 'image') && L.o.visible) list.push(L); });
+  scene.layers.forEach((L) => { if ((L.kind === 'effect' || L.kind === 'image' || L.kind === 'text') && L.o.visible) list.push(L); });
   list.sort((a, b) => (a.o.z || 0) - (b.o.z || 0) || a.ref - b.ref);
   list.forEach((L) => {
+    if (L.kind === 'text') { drawText(L); return; }
     if (L.kind === 'image') {
       gl.useProgram(P_IMG); gl.activeTexture(gl.TEXTURE0); if (!texOf(L)) return;
       const c = P_IMG.c || (P_IMG.c = {});
@@ -226,6 +239,31 @@ function drawGl(now) {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   });
   gl.disable(gl.STENCIL_TEST);
+}
+/** Textebene wie der Renderer: Zeile so hoch wie size (sonst die Ebene), Vorschub der Schrift, Ausrichtung, Abstand */
+function drawText(L) {
+  const F = scene.layers.get(L.o.font);
+  if (!F || !F.g || !L.o.text) return;
+  gl.useProgram(P_TXT); gl.activeTexture(gl.TEXTURE0); if (!texOf(F)) return;
+  const c = P_TXT.c || (P_TXT.c = {});
+  gl.uniform1i(gl.getUniformLocation(P_TXT, 'u_img'), 0);
+  const s = (L.o.size || L.o.h) / F.o.line, sp = L.o.spacing || 0, chars = Array.from(L.o.text), space = F.g[32];
+  let w = 0; chars.forEach((ch, i) => { const g = F.g[ch.codePointAt(0)] || space; if (g) w += g[6] * s; if (i) w += sp; });
+  let x = L.o.align === 'center' ? L.o.x + (L.o.w - w) / 2 : L.o.align === 'right' ? L.o.x + L.o.w - w : L.o.x;
+  setU(P_TXT, c, 'u_col', [].concat(L.o.color || [1, 1, 1, 1]).map(Number));
+  gl.enable(gl.SCISSOR_TEST); gl.scissor(L.o.x, 720 - L.o.y - L.o.h, L.o.w, L.o.h);
+  chars.forEach((ch, i) => {
+    if (i) x += sp;
+    const g = F.g[ch.codePointAt(0)] || space;
+    if (!g) return;
+    if (g[2] && g[3]) {
+      setU(P_TXT, c, 'u_rect', [x + g[4] * s, L.o.y + g[5] * s, g[2] * s, g[3] * s]);
+      setU(P_TXT, c, 'u_uv', [g[0] / F.o.w, g[1] / F.o.h, g[2] / F.o.w, g[3] / F.o.h]);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    x += g[6] * s;
+  });
+  gl.disable(gl.SCISSOR_TEST);
 }
 function setUi(L, name, unit) { if (!(('s:' + name) in L.loc)) L.loc['s:' + name] = gl.getUniformLocation(L.prog, name); const l = L.loc['s:' + name]; if (l) gl.uniform1i(l, unit); }
 
@@ -340,14 +378,20 @@ function drawBmw(now) {
   for (let q = 0; q <= maxK * 4; q++) rt.push({ f: q / (maxK * 4), major: q % 4 === 0, label: q % 4 === 0 ? String(q / 4) : null, red: q / 4 >= red });
   dial(g, LAY.L, th, st, c.speed / 330);
   dial(g, LAY.R, th, rt, c.rpm / 1000 / maxK);
-  // Digitaltempo und Gang innen rechts neben der Seitenfläche, Tempolimit unten
+  // Digitaltempo innen im Tacho rechts neben der Seitenfläche (Lage wie bei Cockpit+, im Auto vermessen: 334-630 x
+  // 318-426, Ziffern rechtsbündig, km/h rechts daneben), rechts BMWs Widget (Bordcomputer), Gang unten in der Leiste
   const L = LAY.L.c, R = LAY.R.c;
-  g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.fillStyle = '#fff';
-  g.font = '600 66px system-ui'; g.fillText(String(Math.round(c.speed)), L[0] + 252, L[1] + 30);
-  g.font = '400 20px system-ui'; g.fillStyle = '#aeb3b9'; g.fillText('km/h', L[0] + 252, L[1] + 58);
-  const gear = c.speed < 0.5 && c.drive === 'stand' ? 'P' : c.gear ? (c.fes.indexOf('sport') === 0 ? 'S' : 'D') + c.gear : 'D';
-  g.font = '600 52px system-ui'; g.fillStyle = '#fff'; g.fillText(gear, R[0] - 252, R[1] + 26);
-  g.font = '400 18px system-ui'; g.fillStyle = '#aeb3b9'; g.fillText('1/min ×1000', R[0] - 252, R[1] + 56);
+  g.textBaseline = 'alphabetic'; g.fillStyle = '#fff'; g.textAlign = 'right';
+  g.font = '600 84px system-ui'; g.fillText(String(Math.round(c.speed)), L[0] + 42, L[1] + 59);
+  g.textAlign = 'left'; g.font = '600 22px system-ui'; g.fillStyle = '#aeb3b9'; g.fillText('km/h', L[0] + 52, L[1] + 59);
+  g.fillStyle = 'rgba(255,255,255,.06)'; roundRect(g, R[0] - 110, R[1] - 70, 230, 150, 12); g.fill();
+  g.fillStyle = '#8b9097'; g.font = '500 17px system-ui'; g.fillText('VERBRAUCH', R[0] - 92, R[1] - 38);
+  g.fillStyle = '#e6e8ea'; g.font = '600 34px system-ui'; g.fillText(String(c.consumption.toFixed(1)).replace('.', ','), R[0] - 92, R[1] + 6);
+  g.fillStyle = '#aeb3b9'; g.font = '400 18px system-ui'; g.fillText('l/100 km', R[0] - 92, R[1] + 32);
+  const stage = c.speed < 0.5 && c.drive === 'stand' ? 'P' : c.fes.indexOf('sport') === 0 ? 'S' : 'D';
+  g.textAlign = 'center'; g.font = '600 18px system-ui';
+  ['P', 'R', 'N', 'D'].forEach((k, j) => { g.fillStyle = k === stage || (k === 'D' && stage === 'S') ? '#fff' : '#5c6168'; g.fillText(k === 'D' && stage === 'S' ? 'S' : k, 1318 + j * 24, 700); });
+  if (stage !== 'P' && c.gear) { g.fillStyle = '#fff'; g.font = '600 30px system-ui'; g.fillText(String(c.gear), 1476, 704); }
   if (c.limit) { const x = L[0] + 205, y = 575; g.fillStyle = '#fff'; g.beginPath(); g.arc(x, y, 30, 0, 7); g.fill(); g.lineWidth = 7; g.strokeStyle = '#e1251b'; g.beginPath(); g.arc(x, y, 26, 0, 7); g.stroke(); g.fillStyle = '#000'; g.font = '700 23px system-ui'; g.textBaseline = 'middle'; g.fillText(String(c.limit), x, y + 1); g.textBaseline = 'alphabetic'; }
   // Leiste unten: Tank/Reichweite, Uhr/Außen, Fahrmodus, Öl/km-Stand
   g.font = '400 22px system-ui'; g.fillStyle = '#d6dade'; g.textAlign = 'left';
@@ -364,12 +408,13 @@ function drawBmw(now) {
     g.fillStyle = '#000'; g.font = '800 34px system-ui'; g.textAlign = 'center'; g.fillText('!', 960, 324);
     g.fillStyle = '#fff'; g.font = '500 19px system-ui'; wrap(g, c.cc[c.cc.length - 1], 960, 366, 200, 24);
   } else if (phone.ok && !(scene.host && scene.hosting.state === 'live') && $('showMap').checked && phone.cv.width) {
-    // ohne M-Anzeige: Waze on Cluster zeigt die Karte in BMWs Kartenbereich (Lage nachgestellt)
-    g.save(); const x = 700, y = 120, w = 520, h = 440;
-    const gr = g.createRadialGradient(960, 340, 120, 960, 340, 280); gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
-    g.beginPath(); g.ellipse(960, 340, 250, 215, 0, 0, 7); g.clip();
-    const sw = phone.cv.width * 0.62, sh = sw * h / w; g.drawImage(phone.cv, (phone.cv.width - sw) / 2, (phone.cv.height - sh) / 2, sw, sh, x, y, w, h);
-    g.globalCompositeOperation = 'destination-in'; g.fillStyle = gr; g.fillRect(x, y, w, h); g.restore();
+    // ohne M-Anzeige: Waze on Cluster zeigt die Karte in BMWs Kartenbereich (Lage nachgestellt: zwischen BMWs
+    // Digitaltempo und Widget rechts, die links und rechts davon frei bleiben)
+    const x = 800, y = 140, w = 320, h = 410, o = nativeMap(w, h);
+    const sw = phone.cv.width * 0.6, sh = sw * h / w;
+    o.g.globalCompositeOperation = 'source-over'; o.g.drawImage(phone.cv, (phone.cv.width - sw) / 2, (phone.cv.height - sh) / 2, sw, sh, 0, 0, w, h);
+    o.g.globalCompositeOperation = 'destination-in'; o.g.drawImage(o.fade, 0, 0);
+    g.drawImage(o.cv, x, y);
   }
   // Kontrollleuchten außen (die Zonen bleiben immer frei)
   blinkOn = Math.floor(now / 380) % 2 === 0;
@@ -385,6 +430,19 @@ function drawBmw(now) {
     g.fillStyle = '#ff3b30'; g.font = '700 34px system-ui'; g.textAlign = 'center'; g.fillText('Bremsflüssigkeit!', 960, 320);
     g.fillStyle = '#fff'; g.font = '400 22px system-ui'; g.fillText('Vorsichtig anhalten', 960, 365); g.fillText('(Warnung im Simulator)', 960, 400);
   }
+}
+/** Zwischenbild für die Karte in BMWs eigenem Kartenbereich (weich auslaufend), einmal angelegt */
+let NM = null;
+function nativeMap(w, h) {
+  if (NM && NM.cv.width === w) return NM;
+  const cv = document.createElement('canvas'), fade = document.createElement('canvas');
+  cv.width = fade.width = w; cv.height = fade.height = h;
+  // elliptisch: in einem Quadrat der Kantenlänge m gezeichnet und auf w x h gestreckt
+  const m = Math.min(w, h), f = fade.getContext('2d'), gr = f.createRadialGradient(m / 2, m / 2, m * 0.3, m / 2, m / 2, m * 0.5);
+  gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  f.setTransform(w / m, 0, 0, h / m, 0, 0); f.fillStyle = gr; f.fillRect(0, 0, m, m);
+  NM = { cv, g: cv.getContext('2d'), fade };
+  return NM;
 }
 function bar(g, x, y, w, f, col) { g.fillStyle = '#3a3d42'; g.fillRect(x, y - 6, w, 6); g.fillStyle = col; g.fillRect(x, y - 6, w * Math.max(0, Math.min(1, f)), 6); }
 function wrap(g, t, x, y, w, lh) { const words = t.split(' '); let line = ''; words.forEach((wd) => { const tt = line ? line + ' ' + wd : wd; if (g.measureText(tt).width > w && line) { g.fillText(line, x, y); y += lh; line = wd; } else line = tt; }); g.fillText(line, x, y); }
@@ -409,10 +467,20 @@ function drawOvl() {
 }
 
 /* ---------------- Takt ---------------- */
-let frames = 0, fpsAt = performance.now();
+let frames = 0, fpsAt = performance.now(), shotWait = null;
+/** Bild des ganzen Kombis (BMW, Karte, App, wie zu sehen) als PNG; legt es beim Simulator ab und lädt es herunter */
+function shot() { return new Promise((res) => { shotWait = res; }); }
+function takeShot() {
+  const c = document.createElement('canvas'); c.width = 1920; c.height = 720;
+  const g = c.getContext('2d'); g.drawImage($('bmw'), 0, 0); g.drawImage(glc, 0, 0); g.drawImage($('ovl'), 0, 0);
+  const url = c.toDataURL('image/png'), done = shotWait; shotWait = null;
+  fetch('/shot', { method: 'POST', body: url }).then((r) => r.json()).then((j) => done(j.file));
+  return url;
+}
+$('shotBtn').onclick = async () => { const f = await shot(); $('shotInfo').textContent = f ? 'gespeichert: ' + f : 'nicht gespeichert'; };
 function frame() {
   const now = Date.now();
-  try { drawPhone(now); drawBmw(now); drawGl(now); drawOvl(); } catch (e) { showErr(String(e && e.stack || e)); }
+  try { drawPhone(now); drawBmw(now); drawGl(now); drawOvl(); if (shotWait) takeShot(); } catch (e) { showErr(String(e && e.stack || e)); }
   frames++;
   const p = performance.now(); if (p - fpsAt > 1000) { $('fps').textContent = Math.round(frames * 1000 / (p - fpsAt)) + ' Bilder/s'; frames = 0; fpsAt = p; }
   requestAnimationFrame(frame);
@@ -452,7 +520,10 @@ function syncControls() {
   $('status').innerHTML = '<div>M-Anzeige: <b class="' + (a.show ? 'ok' : 'wait') + '">' + (a.show ? 'zu sehen' : 'BMW-Anzeige') + '</b>' + (a.why ? ' – ' + esc(a.why) : '') + '</div>' +
     '<div>Kombi: <b class="' + cls + '">' + esc(a.ks.text) + '</b></div>' +
     '<div>Waze-Karte: ' + esc(a.map || (scene.host ? 'angefordert' : 'nicht in der M-Anzeige')) + (s.hosting.state ? ' · Renderer: ' + esc(s.hosting.state + (s.hosting.reason ? ' (' + s.hosting.reason + ')' : '')) : '') + '</div>' +
+    '<div>Karte in BMWs Anzeige: ' + (a.alone ? '<b class="ok">ja (Einstellung „Überall“)</b>' : 'nein') + '</div>' +
+    '<div>Zusatzanzeigen: ' + (a.widgets ? (a.widgets.on ? '<b class="ok">an</b> · ' + esc(Object.keys(a.widgets.texts).map((k) => k + ' „' + a.widgets.texts[k] + '“').join(', ')) : 'aus') : 'nicht angelegt') + '</div>' +
     '<div>Drehzahlskala: bis ' + a.rpmMax + ', rot ab ' + a.redline + ' · ' + esc(a.engine) + '</div>';
+  if (ST.media) $('v_media').textContent = ST.media.on ? (ST.media.playing ? '▶ ' : '❚❚ ') + ST.media.title : 'aus';
   syncSettings();
 }
 const esc = (t) => String(t).replace(/[&<>]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[ch]);
@@ -484,7 +555,7 @@ function syncSettings() {
     const v = ST.settings[s.key];
     if (document.activeElement !== el) { if (s.type === 'bool') el.checked = !!v; else el.value = String(v); }
     const row = el.parentNode, w = s.when;
-    row.style.display = !w || Object.keys(w).every((k) => ST.settings[k] === w[k]) ? '' : 'none';
+    row.style.display = !w || Object.keys(w).every((k) => [].concat(w[k]).indexOf(ST.settings[k]) >= 0) ? '' : 'none';
   });
 }
 

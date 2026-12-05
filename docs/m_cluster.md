@@ -9,8 +9,10 @@ Reichweite, Uhrzeit, Außentemperatur, Fahrzeugbild, Fahrmodus und Check-Control
 **Mit Waze-Karte (seit 1.5.0, eigene Werkzeuge seit 1.6.0):** Ist [Waze on Cluster](#waze-karte-im-vollbild-seit-150) installiert, liegt die
 Karte in den Maßen von FullView (1632 × 540) hinter den Instrumenten, aber **nur im Kartenfenster**: innen in beiden
 Zifferblättern und in der Mitte dazwischen. Am Ring endet sie mit klarer Kante, oben und unten in der Mitte mit
-demselben kurzen Schatten wie die Seitenfläche (abschaltbar). Nur Karte, keine Zusatzanzeigen; bei einer neuen
-Check-Control-Meldung ist sie 20 s weg. Die nötigen Werkzeuge (Cluster-Renderer, Maps on cluster) baut dieses
+demselben kurzen Schatten wie die Seitenfläche (abschaltbar). Bei einer neuen Check-Control-Meldung ist sie 20 s weg.
+Seit 1.7.0 wahlweise auch **überall** (in BMWs Anzeige, wenn ein anderer Fahrmodus gilt) und mit
+[Zusatzanzeigen](#zusatzanzeigen-seit-170) wie bei Cockpit+: Digitaltempo an BMWs Stelle und eine Infokarte (Musik, Fahrt,
+Öl und Wasser, Reifen). Die nötigen Werkzeuge (Cluster-Renderer, Maps on cluster) baut dieses
 Repository selbst (`native/`), die Quelle von Cockpit+ wird nicht mehr gebraucht.
 Konturen, Skalen, die eckige Ziffernschrift (`apps/m_cluster/mfont.js`) und die Symbole sind eigene Zeichnungen.
 Einzige Ausnahme ist das Emblem: das Bild `apps/m_cluster/emblem.png` ist austauschbar. Wer dort ein BMW- oder
@@ -109,13 +111,14 @@ Das Kombi ist hier nicht noch einmal abgebildet, die Seite zeigt nur Status und 
 - **rechts oben, M-Anzeige in:** ein großer Chip je Fahrmodus. Blau heißt gewählt, „JETZT“ mit dem Strich darunter
   markiert den Modus, in dem das Auto gerade ist. Antippen schaltet einen Modus um. Lang drücken lernt den jetzigen
   Wert vom Auto als diesen Modus.
-- **rechts unten, Einstellungen:** sechs Kacheln für Schaltblitz, Startanimation, M-Emblem, Check-Control, Motor
-  (Skala) und Zeiger. Antippen schaltet weiter, die Punkte zeigen, welcher Wert gerade gilt. Alles andere steht
+- **rechts unten, Einstellungen:** acht Kacheln in zwei Reihen für Schaltblitz, Startanimation, M-Emblem,
+  Check-Control, Motor (Skala), Zeiger, Waze-Karte (nur M-Anzeige / überall / aus) und Zusatzanzeigen (mit Karte /
+  immer / aus). Antippen schaltet weiter, die Punkte zeigen, welcher Wert gerade gilt. Alles andere steht
   unter Settings.
 - Chips und Kacheln sind Ziele des Kits, also auch mit dem iDrive-Knopf erreichbar (drehen, drücken).
 - **Knöpfe:** Kombi an/aus, Testbild 10 s, Startanimation zeigen, Einstellungen (gleich breit, wie Sound Drive).
 - Die Einstellungen sind in Gruppen geordnet: Fahrmodi auswählen, Drehzahlskala, Einpassung auf BMWs Bögen,
-  Erweitert.
+  Zusatzanzeigen, Erweitert.
 
 Das App-Symbol (`apps/m_cluster/icon.png`, 140 × 140, durchsichtiger Grund) ist eine eigene Zeichnung: nur drei
 schräge Farbstreifen nebeneinander in Hellblau, Dunkelblau und Rot, je nach unten etwas dunkler (seit 1.4.5; vorher
@@ -198,11 +201,13 @@ Die Skala richtet sich nach dem Motor:
   Fase wie bei BMW. Sie liegt genau über BMWs eigener Fläche (deren Kante aus den Fotos vermessen, `meas.js
   PANEL_EDGE`, 3 px darüber hinaus). Bis 1.4.3 war die Mitte des Instruments durchsichtig: dann sah man neben dem Ring
   BMWs Fläche, im Sport grau mit Raster, im Comfort grau mit orangem Schein und BMWs orangem Zeiger darauf
-- Digitaltempo mit km/h und Gang zeichnet die App **nicht**: die Mitte rechts von der Seitenfläche ist durchsichtig,
-  dort zeigt BMW sie selbst
+- Digitaltempo mit km/h und Gang zeichnet die App ohne Karte **nicht**: die Mitte rechts von der
+  Seitenfläche ist durchsichtig, dort zeigt BMW sie selbst. Über der Waze-Karte zeichnet sie ihr Digitaltempo an
+  derselben Stelle, siehe [Zusatzanzeigen](#zusatzanzeigen-seit-170)
 - ein **Emblem**: das Bild `apps/m_cluster/emblem.png`, 1:1 **oben in der Mitte**, dort, wo die M-Modelle ihr
-  Modell-Logo zeigen: waagrecht mittig, senkrecht auf der Höhe der obersten Drehzahlziffer (der sichtbare Teil
-  des Bildes wird gemittelt, nicht der durchsichtige Rand; mit dem jetzigen Bild y 65–135). Es folgt der senkrechten
+  Modell-Logo zeigen: waagrecht mittig, senkrecht seit 1.7.0 24 px über der Höhe der obersten Drehzahlziffer (der
+  sichtbare Teil des Bildes wird gemittelt, nicht der durchsichtige Rand; mit dem jetzigen Bild sichtbar y 57–94,
+  Rechteck y 41–111). Bis 1.6.x lag es auf der Höhe der Ziffer (y 65–135) und rückte zu nah an BMWs Inhalt der Mitte. Es folgt der senkrechten
   Feinjustage und lässt sich ausschalten. Das Bild ist austauschbar (PNG, 8 Bit RGBA oder RGB, ohne Interlace,
   durchsichtiger Hintergrund, höchstens 232 × 120 px); eine Vorlage (kursives „N“ in Rot/Bernstein) erzeugt
   `node kit/tools/m_cluster_emblem.js`
@@ -256,10 +261,11 @@ Fest eingebaut, nicht abschaltbar:
 2. **Freie Zonen mit Cut-outs:** links x 0–79, rechts x 1841–1920 (Kontrollleuchten) und die Mitte x 840–1080
    (Check-Control, Fahrzeugbild, Hinweise). Dort zeichnet die App nie, auch nicht mit Feinjustage (die Ebenen werden
    an den Zonen beschnitten), und die Cut-outs halten auch Ebenen anderer Apps fern. **Ausnahme Emblem:** ist es an,
-   beginnt die freie Mitte erst 4 px unter dem Emblem (mit dem jetzigen Bild: ab y 139); darüber zeichnet die App in der Mitte nur
+   beginnt die freie Mitte erst 4 px unter dem Emblem (mit dem jetzigen Bild: ab y 115); darüber zeichnet die App in der Mitte nur
    das Emblem. Mit „Emblem: Aus“ ist die Mitte wieder über die ganze Höhe frei. **Ausnahme Waze-Karte** (seit
    1.5.0, Einstellung „Waze-Karte im Kombi“): sie liegt auch in der Mitte, der Cut-out der Mitte ist dann weg (er
-   schnitte ein Loch in die Karte). Links und rechts bleibt sie draußen.
+   schnitte ein Loch in die Karte). Links und rechts bleibt sie draußen. **Zusatzanzeigen** (seit 1.7.0) liegen nur
+   innen in den Instrumenten, nie in den drei Zonen und nicht in den Streifen, in die Waze seine Hinweise legt.
 3. **Check-Control-Meldungen bleiben sichtbar.** BMW zeigt sie in der Mitte, und die ist frei (Cut-out, dazu
    durchsichtig): darum bleibt die M-Anzeige standardmäßig stehen („Bei Check-Control zurücktreten: Nie“).
    Wahlweise (10–120 s) gibt die App bei jeder neuen aktiven Meldung in `CheckControlMaster.basicList` (auch beim
@@ -267,7 +273,9 @@ Fest eingebaut, nicht abschaltbar:
    20 s weg (die M-Anzeige bleibt), die Mitte ist frei wie ohne Karte. Unabhängig davon sperrt das Kombi bei Warnungen
    selbst Bereiche.
 4. **Nur echte Daten im Kombi.** Demo-Daten nur auf dem Bildschirm des Head Units. Ohne Daten, bei ausgeschaltetem
-   Auto oder wenn bei laufendem Motor 2,5 s keine Drehzahl mehr kommt, tritt die App zurück.
+   Auto oder wenn bei laufendem Motor 2,5 s keine Drehzahl mehr kommt, tritt die App zurück. Die Waze-Karte
+   „überall“ (seit 1.7.0) bleibt nur bei einem weichen Grund (anderer Fahrmodus) in BMWs Anzeige; in diesen Fällen
+   und bei der Check-Control-Pause ist auch sie weg.
 
 **Was verdeckt ist:** was BMW im Ring der beiden Instrumente und auf seiner Seitenfläche innen zeichnet (Nadel,
 Skala, Ziffern, die Fläche selbst; falls BMW dort Markierungen wie ein ACC-Wunschtempo zeigt, auch diese), dazu ein
@@ -309,7 +317,8 @@ ganze Fläche der App 10 s lang schwarz, so dass man im Stand sieht, was sie abd
   Band in voller Länge als Graustufen-Texturen (je 760 × 705 Byte; seit 1.4.3 zwei statt drei je Seite). Der
   Shader (`shader.js`) gibt je Bildpunkt nur das Band bis zum Zeiger frei, zeichnet Zeiger, rote Linie am Bandrand
   (ihre Lage liest er aus dem Verlauf des Bands) und Schimmer.
-- Der rote Drehzahlbereich und das Emblem sind kleine Bildebenen (einmal hochgeladen); Texte schickt die App keine.
+- Der rote Drehzahlbereich und das Emblem sind kleine Bildebenen (einmal hochgeladen); Texte schickt die App nur
+  für die [Zusatzanzeigen](#zusatzanzeigen-seit-170), und nur wenn sich etwas ändert.
 - Fallback „Zeigerbewegung: Direkt“: setzt die Zeiger je Meldung ohne weiche Kurve.
 
 **Gemessen am PC (5.12.2026, 1.5.0, `node kit/tools/m_cluster_perf.js`).** Das Modell setzt jetzt die Takte der App
@@ -385,8 +394,8 @@ der Renderer multipliziert die Karte damit. Das Fenster ist innen in beiden Seit
   Seitenfläche in 0,6 s aus und lässt am Ring nur den kurzen Schatten (`art.veil`, gleiche Kurve) stehen. Wartet die
   Karte oder Pause bei Check-Control: sofort wieder die dunkle Fläche.
 
-Ring, Ziffern, Band, roter Bereich und Zeiger bleiben deckend. Die App zeigt nichts außer der Karte (und was Waze
-darauf zeichnet).
+Ring, Ziffern, Band, roter Bereich und Zeiger bleiben deckend. Außer der Karte (und was Waze darauf zeichnet) zeigt
+die App dort nur ihre [Zusatzanzeigen](#zusatzanzeigen-seit-170), wenn sie an sind (Standard: mit der Karte).
 
 **Schärfe und Zuschnitt je nach installierten Werkzeugen:**
 
@@ -422,19 +431,76 @@ Bauschritt, Lizenz (GPL-3 bzw. MPL-2.0 wie das Original) und `QUELLE.md`; `mgu-r
    Store nur aus der Quelle, aus der es kam).
 3. Aus dieser Quelle **Cluster-Renderer (M Kombi)** und **Maps on cluster (M Kombi)** installieren; **Maps on
    cluster** (die App) aus dem offiziellen Store, dort **Patch**, Head Unit neu starten.
-4. M Kombi: „Waze-Karte im Kombi: Vollbild“ (Standard). Die Statuszeile zeigt „Waze-Karte im Kombi (1632x720)“ ohne
+4. M Kombi: „Waze-Karte im Kombi: Nur in der M-Anzeige“ (Standard) oder „Überall“. Die Statuszeile zeigt „Waze-Karte im Kombi (1632x720)“ ohne
    den Zusatz „ohne Zuschnitt“.
 
 - **Wie:** über die Schnittstelle des Cluster-Renderers (`host` mit `mask`).
-- **Wann:** nur solange die M-Anzeige zu sehen ist und der Renderer Hosting kann (`hostLayers`). Verborgen (anderer
+- **Wann:** solange die M-Anzeige zu sehen ist und der Renderer Hosting kann (`hostLayers`). Verborgen (anderer
   Fahrmodus, Check-Control mit Zurücktreten, Daten weg) gibt die App die Karte frei; sie geht zurück in BMWs
   Kartenbereich.
+- **Überall (seit 1.7.0):** ist die M-Anzeige nur wegen des Fahrmodus verborgen, bleibt die Karte im Vollbild und
+  liegt in BMWs Anzeige (über BMWs Bögen und Innenflächen, nie über den Kontrollleuchten). Damit der Renderer die
+  Karte hält, lässt die App eine winzige durchsichtige Ebene stehen. Ohne Daten, bei Auto aus, bei der
+  Check-Control-Pause und beim Zurücktreten gibt sie die Karte frei wie bisher.
 - **Check-Control:** bei jeder neuen Meldung ist die Karte 20 s weg, die Mitte frei (mit Cut-out); die M-Anzeige
   bleibt. Eine weitere Meldung in der Zeit verlängert die Pause.
 - **Status:** „Waze-Karte im Kombi (Größe)“, „Waze-Karte wartet (Grund)“ (z. B. kein Bild vom Handy), „Pause
   (Check-Control)“, „Cluster-Renderer zu alt (Hosting fehlt)“; läuft noch die App Cockpit+: „Kombi belegt von der
   App Cockpit+: bitte deinstallieren“.
 - Ohne Waze on Cluster oder mit „Waze-Karte im Kombi: Aus“ ist alles wie bis 1.4.x.
+
+## Zusatzanzeigen (seit 1.7.0)
+
+Wie bei Cockpit+ über der Karte zeichnet die App auf Wunsch eigene Anzeigen ins Kombi (`apps/m_cluster/widgets.js`,
+Werte aus `apps/m_cluster/info.js`), dort, wo BMW selbst sie hat (Lage wie bei Cockpit+, das sie im Auto vermessen
+hat):
+
+- **Digitaltempo mit km/h** innen im Tacho rechts von der Seitenfläche: große Ziffern rechtsbündig, km/h rechts
+  daneben (Standard-Einpassung: Ziffern bis x 557, Grundlinie y 401, km/h bis x 614). Die Platte dahinter wächst mit
+  der Zahl der Ziffern nach links. **Nur über der Karte**: ohne Karte zeigt BMW sein eigenes Digitaltempo an
+  derselben Stelle, dann bleibt das der App weg (es stünde sonst doppelt da);
+- gegenüber im Drehzahlmesser eine **Infokarte** (Einstellung „Infokarte rechts“), so hoch wie ihr Inhalt, mittig
+  neben dem Tempo:
+  - **Musik:** Titel (fett), Interpret, Spielzeit „1:08 / 4:03“ mit Fortschrittsbalken, „Pause“ im Kopf, wenn
+    angehalten (Radio, USB und Bluetooth über `HmiMediaState`, CarPlay über `MediaPlayer`, dann „über CarPlay“;
+    zwischen zwei Meldungen läuft die Zeit weiter);
+  - **Fahrt:** Reichweite, Verbrauch im Schnitt (l/100 km, mpg oder km/l, wie das Auto es meldet), Schnitt in km/h
+    und die Außentemperatur;
+  - **Motor:** Öl- und Wassertemperatur, „Öl noch kalt“ in Blau unter der eingestellten Grenze (Standard 75 °C);
+  - **Reifendruck:** „In Ordnung“ oder „Druck prüfen“, darunter je Achse die Räder in bar; eine Achse unter 1,8 bar
+    in Gelb;
+  - **Automatisch** (Standard): Musik, solange etwas läuft; sonst Motor, solange das Öl kalt ist; sonst die Fahrt.
+
+Einen eigenen Gang zeichnet die App nicht (bis 1.7.0 innen im Drehzahlmesser): BMW zeigt ihn unten in der Leiste.
+
+**Wann:** „Mit der Waze-Karte“ (Standard): nur solange die Karte wirklich läuft (auch „überall“ in BMWs Anzeige);
+„Immer in der M-Anzeige“: die Infokarte auch ohne Karte, dann mit deckender Platte (BMWs Inhalt darunter scheint
+nicht durch); „Aus“: keine Zusatzanzeigen, die App fragt dann auch keine dieser Werte ab. In der Check-Control-Pause
+der Karte sind sie mit ihr weg.
+
+**Wo:** nur innen in den Instrumenten, nie über Kontrollleuchten und nie in der freien Mitte. In den sicheren
+Bereich der Karte, in den Waze seine Hinweise legt (x 500–1420, y 136–550), ragen Tempo und Infokarte wie bei
+Cockpit+ seitlich etwas hinein (dort ist nur Karte); seine Streifen oben (Abbiegehinweis, bis y 236) und unten (ab
+y 486) bleiben frei. Die Lage folgt der Einpassung auf BMWs Bögen. Hintergrund über der Karte einstellbar: dunkles
+Glas (Standard), nur Rand oder keiner.
+
+**Tempo:** „Genau“ zeigt das Signal des Autos. „Wie BMWs Tacho“ rechnet wie BMWs Anzeige etwas drauf (+2,5 % und
+bis zu +1,5 km/h); das gilt für Zahl und Zeiger. Die Zahl springt an der Grenze x,5 nicht hin und her (sie wechselt
+erst 0,1 km/h danach).
+
+**Sparsam gezeichnet:** Text sind Textebenen des Cluster-Renderers. Drei Schriften des Kits gehen einmal als kleine
+Atlanten hin (zusammen rund 220 KB), danach nur noch Zeichenketten. Das Tempo geht höchstens alle 100 ms und nur bei
+einer neuen Zahl hin, die Karte alle 0,5 s und je Zeile nur bei neuem Text; der Balken ändert sich nur, wenn er um
+einen Pixel wächst (keine Daueranimation im Renderer). Am PC: ein Takt 7 µs, eine Tempo-Meldung unter 0,1 µs, im
+Mittel rund 3 Befehle je Sekunde an den Renderer. Lange Titel enden mit „…“, Zeichen ohne Glyphe werden auf den
+Grundbuchstaben zurückgeführt (é → e).
+
+**Braucht** einen Cluster-Renderer mit Textebenen (`hello` meldet `texts`); ohne ihn gibt es keine
+Zusatzanzeigen (Hinweis im Protokoll), alles andere läuft wie bisher.
+
+**Am PC ansehen:** `node kit/tools/m_cluster_car.js`, dann http://localhost:8794. Das ist der Auto-Simulator mit der
+echten App; dort gibt es Knöpfe für Musik (spielen, Pause, nächster Titel), kaltes Öl und zu wenig Reifendruck. BMWs
+Anzeige darunter ist nachgestellt (Digitaltempo und Widget an den Stellen, die Cockpit+ vermessen hat, Gang unten).
 
 ## Einstellungen
 
@@ -452,7 +518,13 @@ Bauschritt, Lizenz (GPL-3 bzw. MPL-2.0 wie das Original) und `QUELLE.md`; `mgu-r
 | Startanimation beim Erscheinen | M-Logo und Zeigerausschlag (im Stand) | oder nur M-Logo, oder aus |
 | Größe (Einpassung) | 116 % | 110–122 % |
 | Lage seitlich / senkrecht | 0 / 0 px | ±12 px (seitlich + = nach außen, senkrecht + = nach unten) |
-| Waze-Karte im Kombi | Vollbild hinter den Instrumenten (Kartenfenster) | oder aus |
+| Waze-Karte im Kombi | Nur in der M-Anzeige (Kartenfenster hinter den Instrumenten) | oder überall (auch in BMWs Anzeige, wenn nur der Fahrmodus nicht passt), oder aus |
+| Zusatzanzeigen im Kombi | Mit der Waze-Karte | oder immer in der M-Anzeige, oder aus |
+| Digitaltempo über der Karte | an | oder aus (nur die Infokarte) |
+| Infokarte rechts | Automatisch (Musik, kaltes Öl, Fahrt) | oder fest: Musik, Fahrt, Öl und Wasser, Reifendruck; oder aus |
+| Hintergrund der Anzeigen | dunkles Glas | oder nur Rand, oder keiner |
+| Tempo (Zeiger und Zahl) | Genau (Signal des Autos) | oder wie BMWs Tacho (+2,5 % +1,5 km/h) |
+| Öl gilt als kalt unter | 75 °C | 60–90 °C |
 | Zeigerbewegung | flüssig (60 Bilder/s) | oder direkt |
 | Demo auf diesem Bildschirm | Auto | nur der Bildschirm des Head Units, nie das Kombi |
 
@@ -462,12 +534,32 @@ Drehzahl `CDS.statusEngineSpeed2` (×0,25), Tempo `Vehicle2.statusCarSpeed2` (×
 `FES.statusFESVehicleDynamicSwitchHMI`, Check-Control `CheckControlMaster.basicList`, Motorart
 `Vehicle2.statusVehiclePartType` (`typeEngine`).
 
+Nur für die Zusatzanzeigen (alle optional, nur mit „Zusatzanzeigen“ an): Öl- und Wassertemperatur
+`CDS.statusEngineTemperature`, Reichweite und Schnitt
+`KombiIF.statusRangeTankStatus`/`statusBordcomputerAverage`, Außentemperatur
+`EnvironmentalInformation.ExteriorTemperature`, Reifendruck `TPMS.statusTyrePressure` (alle 10 s), Musik
+`HmiMediaState` (`HMI_CID`: `playerMetadata`, `trackProgress`) und CarPlay `MediaPlayer` (`CarPlayMedia`:
+`currentItemMetadata`, `playerState`).
+
 ## Im Auto noch ungetestet
 
 Am PC geprüft: Geometrie und Einpassung (gegen BMWs Rahmen aus dem Foto), Schrift, Texturen, Shader-Text, alle
 Befehle an den Cluster-Renderer (gegen eine Attrappe seines Clients), die Sicherheitsregeln, Node 8, der Shader per
-WebGL im Browser. **Nicht** geprüft, weil es nur im Auto geht:
+WebGL im Browser, seit 1.7.0 alles zusammen im Auto-Simulator (`kit/tools/m_cluster_car.js`, echte App gegen eine
+Nachbildung des Renderers). **Nicht** geprüft, weil es nur im Auto geht:
 
+- **1.7.0, Zusatzanzeigen:** ob der Renderer im Auto Textebenen (`font`/`text`) so zeichnet wie der Simulator
+  (Schärfe, Lage der Grundlinie); ob die Signale so kommen wie angenommen: Musik über `HmiMediaState` (Instanz
+  `HMI_CID`, Zeit in s oder ms) und CarPlay über `MediaPlayer` (`CarPlayMedia`), die Einheiten von `KombiIF`
+  (Verbrauch, Schnitt) und `TPMS` (bar, psi oder kPa); ob Tempo und Infokarte wirklich genau auf BMWs Digitaltempo
+  und Widget liegen (Lage von Cockpit+ übernommen) und ob BMWs Digitaltempo dort auch im M-Layout steht; ob die Anzeigen wirklich
+  neben den eigenen Hinweisen von Waze liegen (der sichere Bereich ist angenommen); ob BMWs Digitaltempo mit „Immer“
+  stört;
+- **1.7.0, Karte überall:** ob die kleine durchsichtige Ebene den Renderer die Karte in BMWs Anzeige halten lässt;
+  wie die Karte über BMWs Bögen und Innenflächen in Comfort und Eco Pro wirkt; ob „Wie BMWs Tacho“ zu BMWs Nadel
+  passt;
+- **1.7.0, Emblem:** ob es 24 px höher (sichtbar y 57–94) klar frei steht und nichts von BMW oben in der Mitte
+  verdeckt;
 - ob die Einpassung im Auto auf den Pixel sitzt (das Foto war schräg; dafür die Feinjustage);
 - ob der Shader auf der GPU des Kombis kompiliert und schnell genug ist (zwei Effektebenen über je 760 × 705 px);
 - **1.5.0:** wie flüssig die Zeiger mit dem eigenen Takt der App wirken (ob `setInterval` von 16 ms im Head Unit
@@ -517,7 +609,7 @@ WebGL im Browser. **Nicht** geprüft, weil es nur im Auto geht:
 - ob `Vehicle2.statusVehiclePartType` im G42 den Diesel als `typeEngine` meldet (bis dahin: „Motor: Diesel“ fest
   einstellen); wie die Diesel-Skala bis 6 im Kombi wirkt;
 - ob das neue Layout (Ziffern, graue Linien, Schattenband nach dem G42-Foto) im Auto genau auf BMWs Skala liegt;
-- wie das Emblem im Kombi wirkt und ob BMW im G42 oben in der Mitte (y 65–135) etwas zeigt, das es verdeckt
+- wie das Emblem im Kombi wirkt und ob BMW im G42 oben in der Mitte (y 41–111) etwas zeigt, das es verdeckt
   (Check-Control-Symbole, Fahrerassistenz); falls ja: Emblem aus oder „Bei Check-Control zurücktreten“ einstellen;
 - ob alle Kontrollleuchten außerhalb der Bögen liegen (gesehen nur die Parkbremse rechts) und jede Check-Control-
   Meldung ganz in der freien Mitte bzw. im durchsichtigen Teil liegt (ragt eine in den Ring, deckt ihn die App dort;
@@ -549,8 +641,11 @@ Meldung vollständig zu sehen ist, während die M-Anzeige stehen bleibt.
 | `apps/m_cluster/shift.js` | Schaltblitz: Stärke des Rots je Drehzahl, Blinken (gleich für Vorschau und Shader) |
 | `apps/m_cluster/ui.js` | Bildschirm des Head Units (1600 × 520): Status, Chips der Fahrmodi (mit Balken beim lang Drücken), Kacheln der Einstellungen |
 | `apps/m_cluster/motion.js` | Zeigerbewegung: weiche Kurve je Meldung mit mitgenommener Geschwindigkeit, Abstand der Meldungen |
-| `apps/m_cluster/main.js` | Signale, Fahrmodi, Motorart → Drehzahlskala (`scaleOf`, `kit/runtime/engine.js`), Sicherheitsregeln, Bildschirm |
+| `apps/m_cluster/main.js` | Signale, Fahrmodi, Motorart → Drehzahlskala (`scaleOf`, `kit/runtime/engine.js`), Sicherheitsregeln (auch Karte überall nur bei weichem Grund), Bildschirm |
+| `apps/m_cluster/info.js` | Werte der Zusatzanzeigen: Reichweite, Verbrauch, Schnitt, Außentemperatur, Reifendruck, Musik (HmiMediaState, CarPlay); Parser ohne Seiteneffekte |
+| `apps/m_cluster/widgets.js` | Zusatzanzeigen: Schriften fürs Kombi packen (`pack`), Lage (`layout`: Tempo an BMWs Stelle, Karte gegenüber, außerhalb der Zonen und der Streifen von Waze; `plateFor`, `shape`), Inhalt der Infokarte (`card`), Text- und Effektebenen (`Widgets`) |
 | `kit/tools/test_m_cluster.js` | Kurztest (unter 2 s, auch in `test_quick.js`) |
+| `kit/tools/m_cluster_car.js`, `m_cluster_car.html` | Auto-Simulator: die echte App gegen eine Nachbildung des Cluster-Renderers, BMWs Anzeige und Waze nachgestellt, alle Signale von Hand oder als Testfahrt (`node kit/tools/m_cluster_car.js`, dann http://localhost:8794) |
 | `kit/tools/m_cluster_sim.js` | Test-Simulator am PC: Regler für Tempo, Drehzahl, Größe und Lage, abspielbare Testfahrt (`node kit/tools/m_cluster_sim.js`, dann http://localhost:8792) |
 | `kit/tools/m_cluster_perf.js` | Messung: Zeigerverlauf einer Fahrt bei 60 Bildern/s (Takt der App mit eigener Uhrzeit) (Verzug, Stocken, Sprünge, Ruck; 3–20 Meldungen/s, verspäteter Renderer) und Kosten je Meldung; `MK_PERF_APP=<Ordner>` misst eine andere Fassung |
 | `kit/tools/m_cluster_icon.js` | erzeugt das App-Symbol `icon.png` (`--preview x.png`: groß auf dunklem und hellem Grund) |

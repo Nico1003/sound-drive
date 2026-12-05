@@ -41,6 +41,7 @@ class ClusterRender extends EventEmitter {
     animate(ref, o) { this.msgs.push({ op: 'animate', ref, o }); return o.anim || 7; }
     set(ref, o) { this.msgs.push({ op: 'set', ref, o }); const l = this.layers.get(ref); if (l) Object.assign(l.o, o); }
     setText(ref, t) { this.msgs.push({ op: 'setText', ref, t }); const l = this.layers.get(ref); if (l) l.text = t; return true; }
+    textStyle(ref, o) { this.msgs.push({ op: 'textStyle', ref, o }); return true; }
     cutout(target, r, id) { this.msgs.push({ op: 'cutout', target, r, id }); }
     drop(ref) { this.msgs.push({ op: 'drop', ref }); this.layers.delete(ref); }
     close() { this.closed = true; }
@@ -168,12 +169,15 @@ check('Emblem: emblem.png lesbar, oben mittig, nie in den freien Zonen', () => {
     fits.forEach((o) => {
         const b = Emblem.box(o), zs = Emblem.zones(Object.assign({ emblem: true }, o));
         assert(b.x >= 0 && b.y >= 0 && b.x + b.w <= Gm.W && b.y + b.h <= Gm.H, 'Emblem außerhalb: ' + JSON.stringify(b));
-        // sichtbarer Teil waagrecht mittig, senkrecht auf der Höhe der Drehzahlziffer 8
+        // sichtbarer Teil waagrecht mittig, senkrecht LIFT px über der Höhe der Drehzahlziffer 8
         let ix0 = e.w, ix1 = -1, iy0 = e.h, iy1 = -1;
         for (let y = 0; y < e.h; y++) for (let x = 0; x < e.w; x++) if (e.pixels[(y * e.w + x) * 4 + 3] > 40) { ix0 = Math.min(ix0, x); ix1 = Math.max(ix1, x); iy0 = Math.min(iy0, y); iy1 = Math.max(iy1, y); }
         assert(Math.abs(b.x + (ix0 + ix1 + 1) / 2 - Gm.W / 2) <= 0.5, 'Emblem nicht mittig');
         const eight = Gm.fwd(Gm.LABELS.rpm.at[8], 'R', o);
-        assert(Math.abs(b.y + (iy0 + iy1 + 1) / 2 - eight[1]) <= 1, JSON.stringify(o) + ': Emblem nicht auf Höhe der 8');
+        assert(Math.abs(b.y + (iy0 + iy1 + 1) / 2 - (eight[1] - Emblem.LIFT)) <= 1, JSON.stringify(o) + ': Emblem nicht LIFT px über der 8');
+        // frei über der Waze-Karte: unten mindestens 16 px Luft zum Kartenfenster (Oberkante y ab 120)
+        const top = Math.min.apply(null, Gm.mapWindow(o).filter((p) => p[0] > 800 && p[0] < 1120).map((p) => p[1]));
+        assert(b.y + iy1 + 1 <= top - 16, JSON.stringify(o) + ': Emblem zu nah an der Karte (' + (b.y + iy1 + 1) + ' / ' + top + ')');
         zs.forEach((z) => assert(!overlap(z, b), JSON.stringify(o) + ': Emblem in Zone ' + z.name));
         // die Mitte bleibt bis auf das oberste Band frei, links und rechts unverändert
         const mid = zs.filter((z) => z.name === 'Mitte')[0];
@@ -836,6 +840,303 @@ check('Kombi: Waze-Karte im Vollbild hinter den Instrumenten, nie über den Kont
     assert(/Cockpit\+.*deinstallieren/.test(k3.status().text), JSON.stringify(k3.status()));
     k3.close();
 });
+/* ---------- 1.7.0: Zusatzanzeigen und Karte überall ---------- */
+const Info = require(path.join(APP, 'info'));
+const Wg = require(path.join(APP, 'widgets'));
+check('Zusatzwerte (info.js): Reichweite, Schnitt, Außentemperatur, Reifendruck, Musik aus BMWs Feldern', () => {
+    assert.strictEqual(Info.rangeOf({ range: 412 }), 412); assert.strictEqual(Info.rangeOf({ range: 4095 }), null);
+    assert(Math.abs(Info.consumptionOf({ consumptionAverage1BC1: 63, statusUnitOfMeasurementConsumptionBC: 1 }) - 6.3) < 1e-9);
+    assert(Math.abs(Info.consumptionOf({ consumptionAverage1BC1: 400, statusUnitOfMeasurementConsumptionBC: 3 }) - 5.88) < 0.01, 'mpg US');
+    assert.strictEqual(Info.consumptionOf({ consumptionAverage1BC1: 63, statusUnitOfMeasurementConsumptionBC: 7 }), null);
+    assert(Math.abs(Info.avgSpeedOf({ speedAverage1BC1: 543 }) - 54.3) < 1e-9);
+    assert.strictEqual(Info.outsideOf({ temperatureExterior: 105 }), 12.5);
+    // Reifendruck in der Einheit des Autos (x 0,1): bar, psi, kPa -> bar
+    assert(Math.abs(Info.barOf(24) - 2.4) < 1e-9); assert(Math.abs(Info.barOf(348) - 2.4) < 0.01); assert(Math.abs(Info.barOf(2400) - 2.4) < 1e-9);
+    assert.strictEqual(Info.barOf(0), null); assert.strictEqual(Info.tyresOf({}), null);
+    // Musik: Zeilen nach Typ (Titel 3, Interpret 1; auch als Name), Fortschritt in s oder ms
+    assert.deepStrictEqual(Info.hmiMetaOf({ firstLineText: 'Queen', firstLineType: 1, secondLineText: 'Bohemian Rhapsody\u0000', secondLineType: 'TITLE' }), { title: 'Bohemian Rhapsody', artist: 'Queen' });
+    assert.deepStrictEqual(Info.progressOf({ elapsed: 30, total: 240, hasProgress: true }), { elapsed: 30000, total: 240000 });
+    assert.deepStrictEqual(Info.progressOf({ elapsed: 30000, total: 240000 }), { elapsed: 30000, total: 240000 });
+    assert.strictEqual(Info.progressOf({ elapsed: 3, total: 9, hasProgress: false }), null);
+    assert.deepStrictEqual(Info.cpMetaOf([{ key: 3, value: 'Song' }, { key: 5, value: 'Band' }]), { title: 'Song', artist: 'Band' });
+    assert.strictEqual(Info.cpPlayingOf(1), true); assert.strictEqual(Info.cpPlayingOf({ playerState: 2 }), false);
+    // abonniert erst mit start(), einmal; spielt, solange die Zeit weiterläuft
+    const h = {}, clk = { t: 1e6 }, inst = {};
+    const signals = { watch: (iface, i, hs, log, opts) => { h[iface] = hs; inst[iface] = { i, opts }; return Promise.resolve({ available: true }); } };
+    const info = new Info.Info({ log: { info() {}, warn() {} }, signals, clock: () => clk.t });
+    assert.strictEqual(Object.keys(h).length, 0, 'vor start() abonniert');
+    info.start(); info.start();
+    assert.strictEqual(inst[Info.IF.hmi].i, 'HMI_CID'); assert.strictEqual(inst[Info.IF.cp].i, 'CarPlayMedia');
+    assert(inst[Info.IF.tpms].opts && inst[Info.IF.tpms].opts.pollMs >= 5000, 'Reifendruck ohne Abfrage');
+    h[Info.IF.hmi].playerMetadata({ firstLineText: 'Titel', firstLineType: 3, secondLineText: 'Band', secondLineType: 1 });
+    h[Info.IF.hmi].trackProgress({ elapsed: 10, total: 200 });
+    assert.strictEqual(info.data().media.playing, false, 'spielt ohne Bewegung');
+    clk.t += 1000; h[Info.IF.hmi].trackProgress({ elapsed: 11, total: 200 });
+    const d = info.data();
+    assert.strictEqual(d.media.playing, true); assert.strictEqual(d.media.title, 'Titel'); assert.strictEqual(d.media.elapsed, 11000);
+    clk.t += 500; assert.strictEqual(info.data().media.elapsed, 11500, 'zwischen den Meldungen nicht weitergerechnet');
+    clk.t += Info.PLAY_MS + 100; assert.strictEqual(info.data().media.playing, false, 'Pause nicht erkannt');
+    h[Info.IF.kombi].statusRangeTankStatus({ range: 380 }); h[Info.IF.kombi].statusRangeTankStatus({ range: 4095 });
+    assert.strictEqual(info.data().range, 380, 'ungültiger Wert löscht den guten');
+});
+check('Zusatzanzeigen (widgets.js): Schrift aus dem Kit, gekürzte Texte, Infokarte je Einstellung, Tempo an BMWs Stelle', () => {
+    const big = Wg.pack(Wg.FONTS.big), main = Wg.pack(Wg.FONTS.main), lab = Wg.pack(Wg.FONTS.label);
+    assert(big && main && lab, 'Schriften nicht gepackt');
+    assert(big.w * big.h <= 1024 * 256, 'Atlas der großen Ziffern zu groß: ' + big.w + 'x' + big.h);
+    assert(big.w * big.h + main.w * main.h + lab.w * lab.h <= 300 * 1024, 'Schriften zusammen zu groß');
+    assert.strictEqual(big.pixels.length, big.w * big.h);
+    // Tabelle wie der Renderer sie nimmt: code:x,y,w,h,left,top,advance, nach Code sortiert, alles ganze Zahlen
+    const rows = big.glyphs.split(' ');
+    assert.strictEqual(rows.length, Wg.FONTS.big.chars.length);
+    let prev = -1;
+    rows.forEach((r) => { const m = /^(\d+):(-?\d+(,-?\d+){6})$/.exec(r); assert(m, 'Eintrag ' + r); assert(Number(m[1]) > prev); prev = Number(m[1]); });
+    // jede Glyphe liegt mit ihren Pixeln im Atlas
+    const zero = rows.filter((r) => r.indexOf('48:') === 0)[0].split(':')[1].split(',').map(Number);
+    let ink = 0; for (let y = 0; y < zero[3]; y++) for (let x = 0; x < zero[2]; x++) ink += big.pixels[(zero[1] + y) * big.w + zero[0] + x] > 128 ? 1 : 0;
+    assert(ink > zero[2] * zero[3] * 0.15, 'die 0 ist leer');
+    // fehlende Zeichen ohne Akzent, zu lange Texte mit …
+    assert.strictEqual(Wg.prep(main, 'Beyoncé Mötley'), 'Beyonce Mötley');
+    const long = Wg.fit(main, 'Ein sehr langer Titel, der niemals in die Karte passt, auch nicht klein', 36, 220);
+    assert(/…$/.test(long) && Wg.width(main, long, 36) <= 220, long);
+    // Spielzeit
+    assert.strictEqual(Wg.clock(65000), '1:05'); assert.strictEqual(Wg.clock(3723000), '1:02:03'); assert.strictEqual(Wg.clock(0), '0:00');
+    // Infokarte: automatisch Musik (spielt), sonst kaltes Öl, sonst Fahrt
+    const x = { oil: 92, coolant: 88, info: { range: 410, consumption: 6.3, avgSpeed: 54, outside: 12.5, tyres: { fl: 2.4, fr: 2.4, rl: 2.3, rr: 1.6 }, media: { title: 'Song', artist: 'Band', playing: true, elapsed: 60000, total: 240000 } } };
+    const mc = Wg.card('auto', x);
+    assert.strictEqual(mc.kind, 'media'); assert.strictEqual(mc.bar.p, 0.25); assert.strictEqual(mc.foot, '1:00  /  4:00'); assert.strictEqual(mc.l3, '');
+    x.info.media.src = 'cp'; assert.strictEqual(Wg.card('media', x).l3, 'über CarPlay'); delete x.info.media.src;
+    x.info.media.playing = false;
+    assert.strictEqual(Wg.card('auto', x).kind, 'trip');
+    assert.strictEqual(Wg.card('auto', Object.assign({}, x, { oil: 60 })).kind, 'temps', 'kaltes Öl');
+    assert.strictEqual(Wg.card('media', x).head, 'MUSIK  ·  PAUSE');
+    const t = Wg.card('trip', x);
+    assert.deepStrictEqual([t.head, t.l1, t.l2, t.l3, t.foot], ['REICHWEITE', '410 km', '6,3 l/100 km', 'Schnitt 54 km/h', 'außen 12,5 °C']);
+    const tc = Wg.card('temps', Object.assign({}, x, { oil: 60 }));
+    assert.deepStrictEqual([tc.l1, tc.l2, tc.l3], ['Öl 60 °C', 'Wasser 88 °C', 'Öl noch kalt']); assert.deepStrictEqual(tc.c1, [0.45, 0.72, 1, 1]);
+    // alles passt ungekürzt in die Karte (innen 220 px)
+    ['trip', 'temps', 'tpms'].forEach((kk) => {
+        const c = Wg.card(kk, Object.assign({}, x, { oil: 60 }));
+        assert(Wg.width(main, c.l1, Wg.PX.main) <= 220, kk + ' zu breit: ' + c.l1);
+        [c.l2, c.l3].forEach((s) => assert(Wg.width(lab, s, Wg.PX.sub) <= 220, kk + ' zu breit: ' + s));
+        assert(Wg.width(lab, c.foot, Wg.PX.foot) <= 220, kk + ' zu breit: ' + c.foot);
+    });
+    const p = Wg.card('tpms', x);
+    assert(/VL 2,4/.test(p.l2) && /HR 1,6/.test(p.l3)); assert.strictEqual(p.l1, 'Druck prüfen');
+    assert.deepStrictEqual(p.c3, [1, 0.69, 0.13, 1], 'niedriger Druck hinten nicht gelb'); assert.notDeepStrictEqual(p.c2, p.c3, 'vorn gelb, obwohl nur hinten zu wenig');
+    x.info.tyres.rr = 2.3; assert.strictEqual(Wg.card('tpms', x).l1, 'In Ordnung');
+    assert.strictEqual(Wg.card('off', x), null); assert.strictEqual(Wg.card('auto', {}), null);
+    // Tempo: genau oder wie BMWs Tacho; 0 bleibt 0
+    assert.strictEqual(Wg.shownSpeed(100, 'car'), 100); assert(Math.abs(Wg.shownSpeed(100, 'oem') - 104) < 1e-9); assert.strictEqual(Wg.shownSpeed(0, 'oem'), 0);
+    // Lage: in den Instrumenten, ganz im Kartenfenster (8 px Rand), nie über Kontrollleuchten, der freien Mitte oder den
+    // Streifen, in die Waze seine Hinweise legt, auch bei verschobener Einpassung
+    const inPoly = (pt, poly) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a[1] > pt[1]) !== (b[1] > pt[1]) && pt[0] < (b[0] - a[0]) * (pt[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+    [{ scale: 116, x: 0, y: 0 }, { scale: 110, x: 12, y: -12 }, { scale: 122, x: -12, y: 12 }].forEach((fit) => {
+        const o = { fit }, L = Wg.layout(o), win = Gm.mapWindow(o);
+        ['plateS', 'plateK'].forEach((k) => {
+            const r = L[k];
+            zonesNow().forEach((z) => assert(!overlap(r, z), k + ' über ' + z.name + ': ' + JSON.stringify(r)));
+            Wg.WAZE_KEEP.forEach((z) => assert(!overlap(r, z), k + ' über den Hinweisen von Waze: ' + JSON.stringify(r) + ' ' + JSON.stringify(fit)));
+            [[r.x - 8, r.y - 8], [r.x + r.w + 8, r.y - 8], [r.x - 8, r.y + r.h + 8], [r.x + r.w + 8, r.y + r.h + 8]].forEach((pt) => assert(inPoly(pt, win), k + ' ragt aus dem Kartenfenster (' + pt + ', ' + JSON.stringify(fit) + ')'));
+        });
+        ['speed', 'unit', 'head', 'main', 'sub', 'sub2', 'foot', 'bar'].forEach((k) => {
+            const r = L[k], pl = r === L.speed || r === L.unit ? L.plateS : L.plateK;
+            assert(r.x >= pl.x && r.x + r.w <= pl.x + pl.w, k + ' breiter als seine Platte');
+            if (pl === L.plateK) assert(r.y >= pl.y + 8 && r.y + r.h <= pl.y + pl.h - 8, k + ' ragt aus der Karte');
+        });
+        // Ziffern (Oberlänge 140, 109 hoch von 169) ganz auf der Platte; km/h auf derselben Grundlinie
+        const base = L.speed.y + 140 * Wg.PX.speed / 169;
+        assert(base - 109 * Wg.PX.speed / 169 >= L.plateS.y + 4 && base <= L.plateS.y + L.plateS.h - 8, 'Ziffern nicht auf der Platte');
+        assert(Math.abs(L.unit.y + 23 * Wg.PX.unit / 28 - base) <= 1, 'km/h nicht auf der Grundlinie');
+        assert(L.sub2.y >= L.sub.y + L.sub.h && L.foot.y >= L.sub2.y + L.sub2.h && L.bar.y >= L.foot.y + L.foot.h, 'Zeilen der Karte überlappen');
+    });
+    // Standard: Tempo dort, wo BMW (und Cockpit+) es zeigt (334-630 x 318-426, Ziffern rechtsbündig, km/h rechts daneben),
+    // die Karte spiegelgleich gegenüber
+    const L0 = Wg.layout({ fit: { scale: 116, x: 0, y: 0 } });
+    assert(L0.unit.x + L0.unit.w <= 632 && L0.unit.x >= 540 && L0.speed.x + L0.speed.w >= 530 && L0.speed.x <= 400, 'Tempo nicht an BMWs Stelle: ' + JSON.stringify([L0.speed, L0.unit]));
+    assert(Math.abs(L0.plateK.x - (1920 - (L0.plateS.x + L0.plateS.w))) <= 20, 'Karte nicht gegenüber dem Tempo');
+    // Platte des Tempos je Zahl der Ziffern: rechts fest, links 24 px vor der ersten Ziffer; 3 Ziffern = größte Platte
+    assert.deepStrictEqual(Wg.plateFor(L0, 3), { x: L0.plateS.x, y: L0.plateS.y, w: L0.plateS.w, h: L0.plateS.h });
+    const p1 = Wg.plateFor(L0, 1), p2 = Wg.plateFor(L0, 2);
+    assert(p1.x > p2.x && p2.x > L0.plateS.x && p1.x + p1.w === L0.plateS.x + L0.plateS.w, 'Platte wächst nicht mit den Ziffern');
+    // Infokarte so hoch wie ihr Inhalt (keine Lücke), höchstens so hoch wie in layout; Zeilen ohne Überlappung
+    x.info.media.playing = true; x.info.media.src = 'cp';
+    const forms = ['media', 'trip', 'temps', 'tpms'].map((kk) => Wg.shape(Wg.card(kk, Object.assign({}, x, { oil: 60 }))));
+    forms.forEach((sh) => {
+        assert(sh.h <= L0.plateK.h, 'Karte höher als ihr Platz: ' + sh.h);
+        const ys = Object.keys(sh.rows).map((n) => [sh.rows[n], sh.rows[n] + (n === 'bar' ? 5 : Wg.PX[n === 'sub2' ? 'sub' : n])]).sort((a, b) => a[0] - b[0]);
+        ys.forEach((r, j) => { if (j) assert(r[0] >= ys[j - 1][1], 'Zeilen überlappen: ' + JSON.stringify(sh)); });
+        assert(ys[ys.length - 1][1] <= sh.h - 12, 'unten kein Rand: ' + JSON.stringify(sh));
+    });
+    delete x.info.media.src;
+    const shM = Wg.shape(Wg.card('media', x)), shT = Wg.shape(Wg.card('trip', x));
+    assert(shM.h < shT.h && shM.rows.sub2 === undefined && shM.rows.foot === shM.rows.sub + Wg.PX.sub + 12, 'Lücke in der Musikkarte: ' + JSON.stringify(shM));
+});
+check('Kombi: Zusatzanzeigen nur mit Karte (Standard), Tempo höchstens alle 100 ms ohne Flackern, Balken je Pixel', () => {
+    const clk = { t: 7e6 };
+    const x = { speed: 87, oil: 95, coolant: 90, info: { media: { title: 'Song', artist: 'Band', playing: true, elapsed: 60000, total: 240000 } } };
+    const wo = { map: 'full', widgets: 'map', wSpeed: 'on', wRight: 'auto', wPlate: 'glass' };
+    const { k, run } = kombiWith(wo, clk, { extra: () => x });
+    k.show(true);
+    const cr = ClientMod.ClusterRender.last;
+    cr.hello(Object.assign({ hostLayers: true }, HELLO));
+    const by = (op) => cr.msgs.filter((m) => m.op === op);
+    assert.strictEqual(by('font').length, 3, 'Schriften: ' + by('font').length);
+    by('font').forEach((m) => { assert.strictEqual(m.o.target, 'panel'); assert(Buffer.isBuffer(m.o.pixels) && m.o.pixels.length === m.o.w * m.o.h); assert(m.o.line > 0 && m.o.glyphs); });
+    assert.strictEqual(by('text').length, 7, 'Textebenen: ' + by('text').length);
+    assert(by('text').every((m) => m.o.visible === false), 'Text sichtbar, bevor die Karte da ist');
+    const textRef = (name) => { const s = k.wg.el[name]; return s && s.ref; };
+    assert.strictEqual(k.widgetState().on, false, 'ohne Karte an');
+    // Karte da: Tempo, Musik mit Spielzeit und Balken; kein eigener Gang mehr (zeigt BMW unten)
+    cr.emit('hosting', 'map', { state: 'live' });
+    let st = k.widgetState();
+    assert.strictEqual(st.on, true, 'mit Karte nicht an');
+    assert.strictEqual(st.texts.speed, '87'); assert.strictEqual(st.texts.unit, 'km/h'); assert.strictEqual(st.texts.main, 'Song'); assert.strictEqual(st.card, 'media');
+    assert.strictEqual(st.texts.foot, '1:00  /  4:00'); assert(!('gear' in st.texts) && !k.wg.el.gear, 'eigener Gang');
+    // Platte des Tempos für zwei Ziffern, Karte so hoch wie die Musik, mittig neben dem Tempo
+    const L = Wg.layout(k.opts()), lastSet = (ref) => by('set').filter((m) => m.ref === ref && m.o.y !== undefined).pop();
+    assert.strictEqual(k.wg.fx.plateS.r.x, Wg.plateFor(L, 2).x, 'Platte nicht auf zwei Ziffern');
+    const shM = Wg.shape(Wg.card('media', x)), pk = k.wg.fx.plateK.r;
+    assert.strictEqual(pk.h, shM.h); assert(Math.abs(pk.y + pk.h / 2 - L.plateK.cy) <= 1, 'Karte nicht mittig');
+    assert.strictEqual(lastSet(k.wg.fx.plateK.ref).o.h, shM.h);
+    assert.strictEqual(k.wg.el.foot.r.y, pk.y + shM.rows.foot, 'Spielzeit nicht an ihrer Zeile');
+    // Balken: u_p (keine Dauer-Animation im Renderer), neu nur je Pixel
+    const bars = () => by('uniform').filter((m) => m.name === 'u_p' && m.ref === k.wg.fx.bar.ref);
+    assert.strictEqual(by('animate').filter((m) => m.o.name === 'u_p').length, 0, 'Balken als Dauer-Animation');
+    assert.strictEqual(bars().pop().v[0], 0.25);
+    // Tempo: viele Meldungen -> höchstens eine neue Zahl je 100 ms
+    const spTexts = () => by('setText').filter((m) => m.ref === textRef('speed'));
+    const n0 = spTexts().length;
+    for (let i = 0; i < 20; i++) { clk.t += 10; k.update({ speed: 88 + i, rpm: 2000 }, 'live'); }
+    const n1 = spTexts().length;
+    assert(n1 - n0 >= 1 && n1 - n0 <= 3, 'Tempo ' + (n1 - n0) + 'x in 200 ms geschrieben');
+    // über 100 km/h: Platte für drei Ziffern
+    clk.t += 150; k.update({ speed: 123, rpm: 3000 }, 'live');
+    assert.strictEqual(k.widgetState().texts.speed, '123'); assert.strictEqual(k.wg.fx.plateS.r.x, Wg.plateFor(Wg.layout(k.opts()), 3).x);
+    // an der Grenze x,5 kein Hin und Her: 60,4 -> 60; 60,55 bleibt 60; erst 60,65 -> 61
+    const sp = (v) => { clk.t += 150; k.update({ speed: v, rpm: 2000 }, 'live'); return k.widgetState().texts.speed; };
+    assert.strictEqual(sp(60.4), '60'); assert.strictEqual(sp(60.55), '60', 'flackert an der Grenze'); assert.strictEqual(sp(60.45), '60'); assert.strictEqual(sp(60.65), '61');
+    // Takt: gleicher Text und Balken auf demselben Pixel -> nichts Neues; ein Pixel weiter -> ein u_p
+    const before = cr.msgs.length, nb = bars().length;
+    x.info.media.elapsed = 60300; run(1500);
+    assert.strictEqual(bars().length, nb, 'Balken ohne neues Pixel neu gesetzt');
+    assert(cr.msgs.slice(before).filter((m) => m.op === 'setText' && m.ref !== textRef('speed')).length === 0, 'unveränderte Texte neu geschickt');
+    x.info.media.elapsed = 64000; run(500);
+    assert.strictEqual(bars().length, nb + 1, 'Balken bleibt stehen');
+    assert.strictEqual(k.widgetState().texts.foot, '1:04  /  4:00');
+    // Pause (Karte fest auf Musik; "automatisch" zeigt dann die Fahrt)
+    wo.wRight = 'media'; x.info.media.playing = false; run(500);
+    assert.strictEqual(k.widgetState().texts.head, 'MUSIK  ·  PAUSE');
+    wo.wRight = 'auto'; run(500);
+    assert.strictEqual(k.widgetState().card, 'temps', 'automatisch in der Pause: nicht weg von der Musik');
+    assert.strictEqual(k.widgetState().bar, null, 'Balken ohne Musik');
+    assert.strictEqual(k.widgetState().texts.foot, undefined, 'Spielzeit ohne Musik');
+    // Karte weg: Zusatzanzeigen aus
+    cr.emit('hosting', 'map', { state: 'waiting', reason: 'no picture' });
+    assert.strictEqual(k.widgetState().on, false, 'ohne Karte weiter an');
+    assert(by('set').filter((m) => m.ref === textRef('speed')).pop().o.visible === false);
+    // Einstellung "immer": auch ohne Karte in der M-Anzeige, dann aber ohne eigenes Tempo (BMW zeigt seins an derselben
+    // Stelle) und mit fast deckender Platte; kommt die Karte, gleich mit Tempo
+    const wa = { map: 'full', widgets: 'always', wPlate: 'glass' };
+    const k2 = kombiWith(wa, { t: 1 }, { extra: () => x }).k; k2.show(true);
+    const c2 = ClientMod.ClusterRender.last; c2.hello(Object.assign({ hostLayers: true }, HELLO));
+    const fillK = () => c2.msgs.filter((m) => m.op === 'uniform' && m.name === 'u_fill' && m.ref === k2.wg.fx.plateK.ref).pop().v[3];
+    assert.strictEqual(k2.widgetState().on, true, '"immer" ohne Karte aus');
+    assert.strictEqual(k2.widgetState().texts.speed, undefined, 'eigenes Tempo ohne Karte (doppelt zu BMWs)');
+    assert.strictEqual(fillK(), 1, 'Platte ohne Karte durchscheinend');
+    // auch mit Einstellung "kein Hintergrund": ohne Karte deckt die Platte BMWs Inhalt darunter ab
+    wa.wPlate = 'none'; k2.reconfigure(); k2.wg.tick(x, k2.opts());
+    assert.strictEqual(k2.wg.vis.plateK, true, 'ohne Karte und ohne Hintergrund: BMWs Inhalt scheint durch'); assert.strictEqual(fillK(), 1);
+    wa.wPlate = 'glass'; k2.reconfigure();
+    c2.emit('hosting', 'map', { state: 'live' });
+    assert.strictEqual(k2.widgetState().texts.speed, '87', 'Tempo kommt mit der Karte nicht'); assert(fillK() < 0.8);
+    const k3 = kombiWith({ map: 'full', widgets: 'off' }, { t: 1 }).k; k3.show(true);
+    const cr3 = ClientMod.ClusterRender.last; cr3.hello(HELLO);
+    assert.strictEqual(cr3.msgs.filter((m) => m.op === 'text' || m.op === 'font').length, 0, '"aus" legt Text an');
+    // Renderer ohne Text: keine Zusatzanzeigen, kein Fehler
+    const k4 = kombiWith({ map: 'full', widgets: 'map' }, { t: 1 }).k; k4.show(true);
+    ClientMod.ClusterRender.last.hello(Object.assign({}, HELLO, { texts: false }));
+    assert.strictEqual(k4.widgetState(), null); assert.notStrictEqual(k4.status().kind, 'error');
+});
+check('Kombi: Waze-Karte überall – auch in BMWs Anzeige (mit unsichtbarem Halter), sonst nur in der M-Anzeige', () => {
+    const clk = { t: 9e6 }, { k } = kombiWith({ map: 'always' }, clk);
+    k.prepare();
+    const cr = ClientMod.ClusterRender.last;
+    cr.hello(Object.assign({ hostLayers: true, hostMaskAsset: true }, HELLO));
+    const hosts = () => cr.msgs.filter((m) => m.op === 'host'), unh = () => cr.msgs.filter((m) => m.op === 'unhost');
+    const keep = cr.msgs.filter((m) => m.op === 'image' && m.o.w === 4)[0];
+    assert(keep, 'kein Halter'); assert(overlap(keep.o, Gm.MAP_RECT), 'Halter nicht über dem Kartenrechteck');
+    zonesNow().forEach((z) => assert(!overlap(keep.o, z), 'Halter in ' + z.name));
+    assert.strictEqual(hosts().length, 0, 'ohne M-Anzeige und ohne "allein" gehostet');
+    // BMWs Anzeige mit Karte: gehostet (mit Maske), Halter sichtbar, M-Anzeige verborgen
+    k.mapAlone(true);
+    assert.strictEqual(hosts().length, 1, 'in BMWs Anzeige nicht gehostet');
+    assert(hosts()[0].o.mask, 'ohne Maske');
+    const keepVis = () => { const s = cr.msgs.filter((m) => m.op === 'set' && m.ref === keep.ref).pop(); return !!(s && s.o.visible); };
+    assert.strictEqual(keepVis(), true, 'Halter nicht sichtbar');
+    assert(cr.msgs.filter((m) => m.op === 'effect').every((m) => m.o.visible === false), 'M-Anzeige sichtbar');
+    cr.emit('target', 'panel', 'shown'); cr.emit('hosting', 'map', { state: 'live' });
+    assert(/BMW-Anzeige · Waze-Karte im Kombi/.test(k.status().text), JSON.stringify(k.status()));
+    // in die M-Anzeige: die Karte bleibt (kein neues Hosten), der Halter geht
+    k.show(true);
+    assert.strictEqual(hosts().length, 1, 'beim Wechsel neu gehostet'); assert.strictEqual(unh().length, 0);
+    assert.strictEqual(keepVis(), false, 'Halter in der M-Anzeige sichtbar');
+    // zurück in BMWs Anzeige (weicher Grund): Karte bleibt, Halter wieder
+    k.show(false, true); assert.strictEqual(unh().length, 0); assert.strictEqual(keepVis(), true);
+    // Sicherheit (main.js nimmt "allein" weg): Karte zurück, Halter weg
+    k.mapAlone(false); assert.strictEqual(unh().length, 1, 'Karte bleibt ohne "allein"'); assert.strictEqual(keepVis(), false);
+    // "nur M-Anzeige": allein ändert nichts
+    const k2 = kombiWith({ map: 'full' }, { t: 1 }).k; k2.prepare(); const c2 = ClientMod.ClusterRender.last;
+    c2.hello(Object.assign({ hostLayers: true }, HELLO)); k2.mapAlone(true);
+    assert.strictEqual(c2.msgs.filter((m) => m.op === 'host').length, 0, '"nur M-Anzeige" hostet in BMWs Anzeige');
+    assert.strictEqual(c2.msgs.filter((m) => m.op === 'image' && m.o.w === 4).length, 0, 'Halter ohne "überall"');
+});
+check('Kern: Karte überall nur bei weichem Grund (Fahrmodus/Einstellung), nie bei Check-Control, Auto aus, ohne Daten', () => {
+    const realNow = Date.now;
+    let now = 6e12;
+    Date.now = () => now;
+    const handlers = {}, listeners = [];
+    const vals = { mode: 'sportInd', engine: 'petrol', ccHold: 30, map: 'always', widgets: 'map', fitScale: 116, demo: 'off' };
+    const host = {
+        log: { info() {}, warn() {}, error() {}, debug() {} },
+        settings: { get: (k) => vals[k], set: (k, v) => { vals[k] = v; listeners.forEach((f) => f(k, v)); }, onChange: (f) => listeners.push(f) },
+        spec: { config: {} }, dataDir: path.join(TMP, 'nicht-da'),
+        signals: { watch: (iface, inst, h) => { handlers[iface] = Object.assign(handlers[iface] || {}, h); return Promise.resolve({ available: true }); } },
+    };
+    try {
+        const core = Main.makeCore(host);
+        const alone = () => { core.decide(); return core.state.alone; };
+        assert.strictEqual(alone(), false, 'ohne Daten allein');
+        const CDS = handlers['de.bmw.infotainment.vehicle.CDS'], V2 = handlers['de.bmw.infotainment.vehicle.Vehicle2'];
+        const rpm = (r) => CDS.statusEngineSpeed2({ actualValueRPMEngineCrankshaft: r * 4 });
+        rpm(850); V2.statusCarSpeed2({ speedVehicleCentreOfGravity: 0 });
+        // Fahrmodus noch nicht gemeldet (weicher Grund): M-Anzeige nicht, Karte in BMWs Anzeige schon
+        assert.strictEqual(core.state.show, false); assert.strictEqual(alone(), true, 'Karte überall: nicht in BMWs Anzeige (' + core.state.why + ')');
+        assert.strictEqual(core.kombi.alone, true);
+        // Öl und Wasser für die Zusatzanzeigen; den Gang zeigt BMW (kein Abo dafür)
+        CDS.statusEngineTemperature({ temperatureEngineDrive: 136, temperatureEngineOilDrive: 140 });
+        const xx = core.extra(); assert.strictEqual(xx.oil, 92); assert.strictEqual(xx.coolant, 88);
+        assert(!handlers['de.bmw.infrastructure.VehicleInformation'], 'Gang abonniert');
+        // Auto aus: nicht
+        handlers['de.bmw.infrastructure.VehicleCondition'].VehicleCondition({ statusConditionVehicle: 'PARKEN_BN_IO' });
+        assert.strictEqual(alone(), false, 'Auto aus, Karte bleibt');
+        handlers['de.bmw.infrastructure.VehicleCondition'].VehicleCondition({ statusConditionVehicle: 'FAHREN' });
+        assert.strictEqual(alone(), true);
+        // Check-Control-Pause (30 s eingestellt): nicht
+        handlers['de.bmw.infotainment.checkcontrol.CheckControlMaster'].basicList({ list: [{ ccmId: 5, activeState: 'AKTIV' }] });
+        assert.strictEqual(alone(), false, 'bei Check-Control-Pause Karte in BMWs Anzeige');
+        now += 31000; rpm(860); assert.strictEqual(alone(), true);
+        // Einstellung "nur M-Anzeige" oder "aus": nie allein
+        host.settings.set('map', 'full'); assert.strictEqual(alone(), false);
+        host.settings.set('map', 'off'); assert.strictEqual(alone(), false);
+        // M-Anzeige zu sehen: nicht "allein" (die Karte liegt dann in der M-Anzeige)
+        host.settings.set('map', 'always'); host.settings.set('mode', 'on'); now += 100; rpm(870);
+        assert.strictEqual(alone(), false, 'mit M-Anzeige "allein"'); assert.strictEqual(core.state.show, true, core.state.why);
+        // Zusatzanzeigen aus: keine Signale dafür
+        const h2 = {};
+        Main.makeCore(Object.assign({}, host, { settings: { get: (k) => (k === 'widgets' ? 'off' : vals[k]), set() {}, onChange() {} }, signals: { watch: (iface, inst, h) => { h2[iface] = h; return Promise.resolve({ available: true }); } } }));
+        assert(!h2['de.bmw.infotainment.KombiIF'] && !h2[Info.IF.hmi] && !h2[Info.IF.tpms], 'Zusatzanzeigen aus, trotzdem abonniert');
+    } finally { Date.now = realNow; }
+});
 check('Schaltblitz: Stufen je Drehzahl und Einstellung', () => {
     const S = require(path.join(APP, 'shift'));
     assert.strictEqual(S.level(3900, 5, 'flash', 0), 0);
@@ -965,10 +1266,11 @@ check('Kern: nur echte Daten, Check-Control, Modus, eingefrorene Drehzahl, Auto 
         now += 100;
         assert.strictEqual(shown(), false, 'Demo-Daten im Kombi');
         host.settings.set('demo', 'off');
-        // nur Tempo und Drehzahl; Gang, Tank, Öl, Reichweite usw. zeigt BMW
+        // Zeiger: nur Tempo und Drehzahl; Öl, Reichweite usw. nur für die Zusatzanzeigen (extra), nie die Navigation
         const s = core.snapshot();
         assert.deepStrictEqual(Object.keys(s).sort(), ['demo', 'rpm', 'speed']);
-        assert(!handlers['de.bmw.infotainment.KombiIF'] && !handlers['de.bmw.infotainment.navigation.guiding.Guidance'], 'unnötige Signale abonniert');
+        assert(!handlers['de.bmw.infotainment.navigation.guiding.Guidance'], 'unnötige Signale abonniert');
+        assert(handlers['de.bmw.infotainment.KombiIF'] && handlers['de.bmw.infotainment.KombiIF'].statusRangeTankStatus, 'Zusatzanzeigen (Standard an): KombiIF nicht abonniert');
         assert.deepStrictEqual(core.opts().fit, { scale: 116, x: 0, y: 0 });
     } finally { Date.now = realNow; }
 });

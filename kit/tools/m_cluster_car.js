@@ -9,7 +9,7 @@
  * Unit. Statt des Cluster-Renderers nimmt eine Nachbildung seines Clients alle Befehle an (Texturen, Effektebenen mit
  * den echten Fragment-Shadern, Bilder, Uniforms, Animationen, Cut-outs, host/unhost) und schickt sie an die Seite;
  * die setzt daraus mit WebGL dieselbe Fläche "panel" (1920 x 720) zusammen wie der Renderer im Kombi:
- *   - darunter BMWs eigene Anzeige (nachgestellt, je Fahrmodus: Bögen, Nadeln, Digitaltempo, Gang, Tempolimit, Tank,
+ *   - darunter BMWs eigene Anzeige (nachgestellt, je Fahrmodus: Bögen, Nadeln, Digitaltempo, Widget, Gang, Tempolimit, Tank,
  *     Öl, Reichweite, Uhr, Außentemperatur, Fahrmodus, Kontrollleuchten, Check-Control, Warnung, Auto aus);
  *   - darüber die Waze-Karte vom "Handy" (nachgemacht, fährt mit dem Tempo), im Rechteck und mit der Maske, die die App
  *     schickt (mit den Werkzeugen der M Kombi 1632 x 720 und zugeschnitten, mit denen aus dem Store 1088 x 480 ohne);
@@ -69,8 +69,15 @@ class SimClient extends EventEmitter {
     asset(o) { return this._add('asset', o); }
     effect(o) { return this._add('effect', o); }
     image(o) { return this._add('image', o); }
-    font(o) { return this._add('font', o); }
+    /** Schrift mit eigenem Atlas (r8): die Pixel gehen getrennt (base64) wie bei pixels */
+    font(o) {
+        const oo = Object.assign({}, o); delete oo.pixels;
+        const ref = this._add('font', oo), L = sim.scene.layers.get(ref);
+        if (o.pixels) { L.px = b64(o.pixels); op({ op: 'pixels', ref, px: L.px }); }
+        return ref;
+    }
     text(o) { return this._add('text', o); }
+    textStyle(ref, o) { this.set(ref, o); return true; }
     pixels(ref, rects, px) {
         const L = sim.scene.layers.get(ref);
         if (!L || !px) return false;
@@ -96,7 +103,12 @@ class SimClient extends EventEmitter {
         op({ op: 'set', ref, o });
         targetState();
     }
-    setText(ref, t) { return true; }
+    setText(ref, t) {
+        const L = sim.scene.layers.get(ref);
+        if (!L) return false;
+        if (L.o.text !== t) { L.o.text = t; op({ op: 'set', ref, o: { text: t } }); }
+        return true;
+    }
     cutout(target, r, id) {
         if (r && r.w > 0 && r.h > 0) sim.scene.cutouts[id] = { x: r.x, y: r.y, w: r.w, h: r.h }; else delete sim.scene.cutouts[id];
         op({ op: 'cutouts', c: sim.scene.cutouts });
@@ -190,7 +202,16 @@ const car = {
     cc: [], ccNext: 101,  // aktive Check-Control-Meldungen { id, text, until }
     blinker: 0, lowBeam: true, highBeam: false, belt: true, fuel: 62, outside: 8, limit: 100,
     oil: 40, range: 540, odo: 23817,
+    // für die Zusatzanzeigen (1.7.0)
+    coolant: 60, consumption: 6.4, avgSpeed: 47, tyres: { fl: 2.5, fr: 2.5, rl: 2.4, rr: 2.4 },
+    media: { on: true, playing: true, i: 0, elapsed: 47, src: 'hmi' },
 };
+const TRACKS = [
+    { title: 'Midnight City', artist: 'M83', total: 243 },
+    { title: 'Blinding Lights', artist: 'The Weeknd', total: 200 },
+    { title: 'Café del Mar (Energy 52 Remix) – Extended Version', artist: 'Energy 52', total: 568 },
+    { title: 'Bohemian Rhapsody', artist: 'Queen', total: 354 },
+];
 const CC_TEXTS = ['Reifendruck prüfen', 'Waschwasser nachfüllen', 'Motoröl nachfüllen bei nächstem Tankstopp', 'Service fällig', 'Tür hinten links offen'];
 const sig = (iface) => handlers[iface] || {};
 const driveSim = new Sim();
@@ -198,6 +219,31 @@ function sendFes() { const h = sig('de.bmw.infotainment.drivingexcitement.FES').
 function sendEngine() { const h = sig('de.bmw.infotainment.vehicle.Vehicle2').statusVehiclePartType; if (h) h({ typeEngine: ENGINE_RAW[car.engine] }); }
 function sendCond() { const h = sig('de.bmw.infrastructure.VehicleCondition').VehicleCondition; if (h) h({ statusConditionVehicle: car.on ? 'FAHREN' : 'PARKEN_BN_IO' }); }
 function sendCc() { const h = sig('de.bmw.infotainment.checkcontrol.CheckControlMaster').basicList; if (h) h({ list: car.cc.map((c) => ({ ccmId: c.id, activeState: 'AKTIV' })) }); }
+/* Zusatzwerte wie das Auto sie meldet (Rohwerte; die App rechnet um) */
+const call = (iface, field, v) => { const h = sig(iface)[field]; if (h) h(v); };
+function sendMeta() {
+    const t = TRACKS[car.media.i % TRACKS.length];
+    if (!car.media.on) return;
+    call('de.bmw.infotainment.hmi.hmimediastate.HmiMediaState', 'playerMetadata', { firstLineText: t.title, firstLineType: 3, secondLineText: t.artist, secondLineType: 1 });
+}
+function sendSlow() {
+    if (!car.on || !car.dataOk) return;
+    call('de.bmw.infotainment.vehicle.CDS', 'statusEngineTemperature', { temperatureEngineDrive: Math.round(car.coolant + 48), temperatureEngineOilDrive: Math.round(car.oil + 48) });
+    call('de.bmw.infotainment.KombiIF', 'statusRangeTankStatus', { range: Math.round(car.range), mileageKilometre: Math.round(car.odo) });
+    call('de.bmw.infotainment.KombiIF', 'statusBordcomputerAverage', { consumptionAverage1BC1: Math.round(car.consumption * 10), statusUnitOfMeasurementConsumptionBC: 1, speedAverage1BC1: Math.round(car.avgSpeed * 10) });
+    call('de.bmw.infrastructure.EnvironmentalInformation', 'ExteriorTemperature', { temperatureExterior: Math.round((car.outside + 40) * 2) });
+    const T = car.tyres;
+    call('de.bmw.infotainment.vehicle.TPMS', 'statusTyrePressure', { actualValuePressureTyreFLH: Math.round(T.fl * 10), actualValuePressureTyreFRH: Math.round(T.fr * 10), actualValuePressureTyreRLH: Math.round(T.rl * 10), actualValuePressureTyreRRH: Math.round(T.rr * 10) });
+    // Musik: je Sekunde eine Meldung des Fortschritts (in Sekunden, wie BMWs HMI)
+    const m = car.media, t = TRACKS[m.i % TRACKS.length];
+    if (m.on) {
+        if (m.playing) m.elapsed += 1;
+        if (m.elapsed >= t.total) { m.i++; m.elapsed = 0; sendMeta(); }
+        call('de.bmw.infotainment.hmi.hmimediastate.HmiMediaState', 'trackProgress', { elapsed: m.elapsed, total: TRACKS[m.i % TRACKS.length].total, hasProgress: true });
+    }
+    if (car.on) car.coolant = Math.min(90, car.coolant + 0.15);
+}
+setInterval(sendSlow, 1000);
 let lastSpeedAt = 0, lastRpmAt = 0;
 function carTick() {
     const now = Date.now();
@@ -218,7 +264,7 @@ function carTick() {
     if (car.speed > 0) { car.odo += car.speed / 3.6 * 0.02 / 1000; car.range = Math.max(0, car.range - car.speed / 3.6 * 0.02 / 1000); }
 }
 // die Signale melden sich erst nach dem Abonnieren (Promise), dann der Anfangszustand
-setTimeout(() => { sendCond(); sendEngine(); sendFes(); sendCc(); }, 50);
+setTimeout(() => { sendCond(); sendEngine(); sendFes(); sendCc(); sendMeta(); sendSlow(); }, 50);
 setInterval(carTick, 10);
 
 /* ---------- Bildschirm des Head Units (ui.js) ---------- */
@@ -255,9 +301,11 @@ function layout() {
             pts.push([].concat(P(r - 10), P(r - 34), P(r - 62), P(70)));
         }
         const step = Math.max(1, Math.floor(Gm.outline(s).length / 260));
+        // BMWs graue Fläche liegt genau unter unserer Seitenfläche (geometry.panel, aus den Fotos vermessen); rechts
+        // daneben (Digitaltempo, Gang) ist BMWs Anzeige schwarz
         return {
             ring: Gm.outline(s).filter((p, i) => i % step === 0).map((p) => Gm.fwd(p, s, DEF).map(Math.round)),
-            face: Gm.facePoly(s).map((p) => Gm.fwd(p, s, DEF).map(Math.round)),
+            face: Gm.panel(s).map((p) => Gm.fwd(p, s, DEF).map((v) => Math.round(v * 10) / 10)),
             c: Gm.fwd(Gm.S(Gm.C, s), s, DEF), pts,
         };
     };
@@ -271,9 +319,10 @@ function status() {
     return {
         car: { speed: car.speed, rpm: car.rpm, gear: car.gear, on: car.on, dataOk: car.dataOk, fes: car.fes, engine: car.engine, drive: car.drive,
             cc: car.cc.map((c) => c.text), blinker: car.blinker, lowBeam: car.lowBeam, highBeam: car.highBeam, belt: car.belt,
-            fuel: car.fuel, outside: car.outside, limit: car.limit, oil: car.oil, range: car.range, odo: car.odo, mspeed: car.mspeed, mrpm: car.mrpm },
+            fuel: car.fuel, outside: car.outside, limit: car.limit, oil: car.oil, range: car.range, odo: car.odo, mspeed: car.mspeed, mrpm: car.mrpm, consumption: car.consumption },
         sim: { tools: sim.tools, phone: sim.phone, blocked: sim.blocked, hosting: sim.scene.hosting },
-        app: { show: core.state.show, why: core.state.why, ks: k.status(), map: k.mapStatus(), rpmMax: core.opts().rpmMax, redline: core.opts().redline, engine: core.engineInfo() },
+        app: { show: core.state.show, why: core.state.why, alone: core.state.alone, ks: k.status(), map: k.mapStatus(), rpmMax: core.opts().rpmMax, redline: core.opts().redline, engine: core.engineInfo(), widgets: k.widgetState() },
+        media: { on: car.media.on, playing: car.media.playing, title: TRACKS[car.media.i % TRACKS.length].title, coolant: car.coolant, tyreRR: car.tyres.rr },
         settings: vals,
     };
 }
@@ -319,6 +368,14 @@ function action(a) {
         case 'fuel': car.fuel = Number(v); break;
         case 'outside': car.outside = Number(v); break;
         case 'limit': car.limit = Number(v); break;
+        case 'media':
+            if (v === 'play') { car.media.on = true; car.media.playing = true; sendMeta(); }
+            else if (v === 'pause') car.media.playing = false;
+            else if (v === 'next') { car.media.on = true; car.media.i++; car.media.elapsed = 0; sendMeta(); }
+            else if (v === 'off') { car.media.on = false; car.media.playing = false; call('de.bmw.infotainment.hmi.hmimediastate.HmiMediaState', 'trackProgress', { hasProgress: false, elapsed: 0, total: 0 }); }
+            break;
+        case 'oilCold': car.oil = 45; car.coolant = 50; break;
+        case 'tyreLow': car.tyres.rr = car.tyres.rr < 2 ? 2.4 : 1.6; break;
         case 'set': settings.set(a.key, a.v); break;
         case 'toggle': core.toggle(); say(settings.get('mode') === 'off' ? 'M-Anzeige im Kombi aus' : 'M-Anzeige im Kombi an: ' + Modes.wantedText(core.wanted())); break;
         case 'test': core.test(); say('Testbild: 10 s schwarz im Kombi'); break;
@@ -369,6 +426,18 @@ const server = http.createServer((req, res) => {
             const since = Number(u.searchParams.get('since')) || 0;
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify(logs.filter((l) => l.t > since)));
+        } else if (u.pathname === '/shot' && req.method === 'POST') {
+            // Bild des ganzen Kombis (von der Seite zusammengesetzt) als PNG ablegen
+            const parts = [];
+            req.on('data', (c) => parts.push(c));
+            req.on('end', () => {
+                const m = /^data:image\/png;base64,(.*)$/.exec(Buffer.concat(parts).toString());
+                const f = path.join(TMP, 'kombi-' + new Date().toISOString().replace(/[:.]/g, '-') + '.png');
+                if (m) fs.writeFileSync(f, Buffer.from(m[1], 'base64'));
+                res.writeHead(m ? 200 : 400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ file: m ? f : null }));
+                if (m) process.stdout.write('Bild: ' + f + '\n');
+            });
         } else if (u.pathname === '/act' && req.method === 'POST') {
             let body = '';
             req.on('data', (c) => { body += c; });

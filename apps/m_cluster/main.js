@@ -4,7 +4,9 @@
  * Ziffern wie im G42-Kombi mit M-Skala): sechseckig angeschnittener Tachobogen, Drehzahlbogen mit gelb/rotem Bereich,
  * die Drehzahlskala passend zum Motor (Diesel bis 6, Benziner bis 8; erkannt oder eingestellt), oben in der Mitte ein
  * austauschbares Emblem (emblem.png). Genau über BMWs eigenen Bögen eingepasst; alles andere bleibt durchsichtig
- * (Digitaltempo, Gang, Tank, Öl, Reichweite, Uhrzeit zeigt BMW).
+ * (Digitaltempo, Gang, Tank, Öl, Reichweite, Uhrzeit zeigt BMW). Seit 1.7.0 wahlweise eigene Zusatzanzeigen
+ * (widgets.js: Digitaltempo über der Karte, Infokarte mit Musik, Fahrt, Öl/Wasser, Reifen; Werte aus info.js), Standard nur
+ * zusammen mit der Waze-Karte.
  *
  * Wann: nur in den eingestellten Fahrmodi (modes.js), Standard nur in Sport Individual; wahlweise in allen
  * Sport-Modi, in einer eigenen Auswahl (Häkchen oder Chips auf dem Bildschirm), immer oder nie. Ein neuer Fahrmodus
@@ -18,7 +20,8 @@
  *   - im Kombi über den Cluster-Renderer aus dem Store (cluster.js), flüssig: die App rechnet die Zeiger zwischen den
  *     Meldungen des Autos selbst weich weiter (motion.js) und setzt sie im eigenen Takt (16 ms); die Bilder der
  *     Instrumente legt sie schon beim Start verborgen an (aus dem Zwischenspeicher im Datenordner), der erste Wechsel
- *     ist dann sofort da. Mit Waze on Cluster liegt dessen Karte im Vollbild hinter den Instrumenten (Einstellung "map");
+ *     ist dann sofort da. Mit Waze on Cluster liegt dessen Karte im Vollbild hinter den Instrumenten (Einstellung "map":
+ *     nur in der M-Anzeige, überall oder aus);
  *   - auf dem Bildschirm des Head Units (ui.js, 1600 x 520 wie Sound Drive): Reiter "Status" neben "Settings", links
  *     der Status, rechts die Fahrmodi als Chips und Kacheln der häufigsten Einstellungen (kein zweites Kombi).
  *
@@ -28,7 +31,10 @@
  *     Mitte (abschaltbar); die freie Mitte beginnt dann direkt darunter. Außerhalb der Instrumente ist die Fläche
  *     durchsichtig (Einstellung "Hintergrund"). Die Waze-Karte (Einstellung "map", Standard an, nur mit Waze on
  *     Cluster und einem Cluster-Renderer mit Hosting) liegt auch in der Mitte, nie über den Kontrollleuchten; bei einer
- *     neuen Check-Control-Meldung ist sie 20 s weg (Kombi.pauseMap), die Mitte frei.
+ *     neuen Check-Control-Meldung ist sie 20 s weg (Kombi.pauseMap), die Mitte frei. "Überall" (map 'always') hält
+ *     die Karte auch in BMWs Anzeige, aber nur bei weichem Grund (anderer Fahrmodus, state.alone); ohne Daten, Auto aus,
+ *     Check-Control-Pause oder stehende Drehzahl ist sie weg. Zusatzanzeigen nie über Kontrollleuchten, nie in der
+ *     freien Mitte und nicht in den Streifen oben und unten in der Karte, wo Waze seine Hinweise zeichnet.
  *   - Neue Check-Control-Meldung: sie erscheint in der freien Mitte, die M-Anzeige bleibt (Standard). Wahlweise
  *     (Einstellung "ccHold" 10-120 s) tritt die App für eine Weile ganz zurück, BMWs
  *     eigene Anzeige kommt zurück. Während einer Warnung sperrt das Kombi die Fläche ohnehin selbst.
@@ -43,8 +49,9 @@ const Engine = require('./kit/engine');
 const { Kombi } = require('./cluster');
 const Modes = require('./modes');
 const Ui = require('./ui');
+const { Info } = require('./info');
 
-const VERSION = '1.6.0';
+const VERSION = '1.7.1';
 const FES = 'de.bmw.infotainment.drivingexcitement.FES';
 const CCM = 'de.bmw.infotainment.checkcontrol.CheckControlMaster';
 const STALE_MS = 2500;
@@ -93,7 +100,15 @@ function makeCore(host) {
             smooth: settings.get('smooth') || 'anim',
             emblem: settings.get('emblem') !== 'off',
             shift: settings.get('shift') || 'flash',
-            map: settings.get('map') === 'off' ? 'off' : 'full',
+            // Waze-Karte: 'full' nur in der M-Anzeige, 'always' auch in BMWs Anzeige, 'off'
+            map: settings.get('map') === 'off' ? 'off' : settings.get('map') === 'always' ? 'always' : 'full',
+            // Zusatzanzeigen (widgets.js): 'map' mit Karte, 'always' auch in der M-Anzeige ohne Karte, 'off'
+            widgets: ['map', 'always', 'off'].indexOf(settings.get('widgets')) >= 0 ? settings.get('widgets') : 'map',
+            wSpeed: settings.get('wSpeed') === 'off' ? 'off' : 'on',
+            wRight: settings.get('wRight') || 'auto',
+            wPlate: settings.get('wPlate') || 'glass',
+            speedShow: settings.get('speedShow') === 'oem' ? 'oem' : 'car',
+            coldOil: Number(settings.get('coldOil')) || 75,
             // Feinjustage der Einpassung auf BMWs Bögen (Standard: vermessen)
             fit: { scale: Number(settings.get('fitScale')) || 116, x: Number(settings.get('fitX')) || 0, y: Number(settings.get('fitY')) || 0 },
         };
@@ -105,7 +120,8 @@ function makeCore(host) {
     let rpmAt = 0;
     const now = () => Date.now();
 
-    const car = new Car(host, ['speed', 'rpm', 'condition'], {
+    // temps nur für die Zusatzanzeigen (Öl/Wasser); den Gang zeigt BMW selbst
+    const car = new Car(host, ['speed', 'rpm', 'condition', 'temps'], {
         [FES]: { statusFESVehicleDynamicSwitchHMI: (v) => { if (drive.set(v && typeof v === 'object' ? v.actualValueModeDrivingExperience : v)) { eff.at = now(); log.info('Fahrmodus: ' + (drive.mode ? Modes.NAMES[drive.mode] : 'unbekannt')); decide(); } } },
         [CCM]: { basicList: (v) => checkControl(v) },
         [Engine.SIGNAL[0]]: engine.handlers(),
@@ -177,8 +193,18 @@ function makeCore(host) {
         return { demo: !!d.demo, speed: d.speed || 0, rpm: d.rpm || 0 };
     }
 
-    /* Ob das Kombi die M-Anzeige zeigt, und warum nicht */
-    const state = { show: false, why: 'Start', kind: '', test: 0, hiddenAt: 0 };
+    /* Musik, Fahrt, Außentemperatur, Reifendruck für die Zusatzanzeigen: abonniert erst, wenn sie an sind */
+    const info = new Info({ log, signals: host.signals });
+    if (opts().widgets !== 'off') info.start();
+    /** Werte der Zusatzanzeigen (cluster.js holt sie im eigenen Takt) */
+    function extra() {
+        const d = car.data();
+        if (d.demo) return { info: info.data() };
+        return { speed: d.speed, oil: d.oil, coolant: d.coolant, info: info.data() };
+    }
+
+    /* Ob das Kombi die M-Anzeige zeigt, und warum nicht; alone: nur die Waze-Karte in BMWs Anzeige (map "always") */
+    const state = { show: false, why: 'Start', kind: '', test: 0, hiddenAt: 0, alone: false };
     /**
      * Welche Startanimation beim Erscheinen: 'full' nur im Stand mit echten Daten, sonst 'logo'; null = keine. again:
      * auch kurz nach dem Verbergen (sonst nicht: wer zwischen Sport und Sport Individual hin- und herschaltet, sieht sie
@@ -194,17 +220,23 @@ function makeCore(host) {
         const t = now(), d = car.data(), w = Modes.wanted(settings), was = state.show;
         if (drive.mode !== eff.mode && (!eff.seen || t - eff.at >= DWELL_MS)) { eff.mode = drive.mode; eff.seen = drive.raw !== null; }
         const m = eff.mode;
-        // soft: der Grund ist Fahrmodus oder Einstellung (weich ausblenden), sonst Sicherheit (sofort)
-        let why = '', soft = false;
+        // soft: der Grund ist Fahrmodus oder Einstellung (weich ausblenden), sonst Sicherheit (hard: sofort)
+        let why = '', soft = false, hard = '';
         if (w.none || (w.modes && !w.modes.length)) { why = 'aus (Einstellung)'; soft = true; }
         else if (w.modes && w.modes.indexOf(m) < 0) {
             why = Modes.wantedText(w) + (m ? ' (jetzt ' + Modes.NAMES[m] + ')' : drive.raw !== null ? ' (Fahrmodus ' + drive.raw + ' unbekannt)' : ' (Fahrmodus noch nicht gemeldet)');
             soft = true;
-        } else if (d.demo || settings.get('demo') === 'on' || !car.carPresent()) why = 'keine Daten vom Auto';
-        else if (typeof d.condition === 'number' && d.condition <= 3) why = 'Auto aus';
-        else if (cc.holdUntil > t) why = 'Check-Control: noch ' + Math.ceil((cc.holdUntil - t) / 1000) + ' s BMW-Anzeige';
-        else if (typeof d.rpm === 'number' && d.rpm > 400 && rpmAt && t - rpmAt > STALE_MS) why = 'Drehzahl kommt nicht mehr';
+        }
+        if (d.demo || settings.get('demo') === 'on' || !car.carPresent()) hard = 'keine Daten vom Auto';
+        else if (typeof d.condition === 'number' && d.condition <= 3) hard = 'Auto aus';
+        else if (cc.holdUntil > t) hard = 'Check-Control: noch ' + Math.ceil((cc.holdUntil - t) / 1000) + ' s BMW-Anzeige';
+        else if (typeof d.rpm === 'number' && d.rpm > 400 && rpmAt && t - rpmAt > STALE_MS) hard = 'Drehzahl kommt nicht mehr';
+        if (!why) why = hard;
         const show = !why;
+        // Waze-Karte auch in BMWs Anzeige (Einstellung "Überall"): nur wenn die M-Anzeige aus weichem Grund fehlt
+        // (Fahrmodus, Einstellung), nie bei Check-Control-Pause, Auto aus oder ohne Daten
+        state.alone = !show && soft && !hard && opts().map === 'always';
+        kombi.mapAlone(state.alone);
         if (show !== state.show || why !== state.why) {
             if (show !== state.show) log.info('Kombi ' + (show ? 'zeigt die M-Anzeige' : 'an BMW: ' + why));
             if (!show && state.show) state.hiddenAt = t;
@@ -214,12 +246,12 @@ function makeCore(host) {
         kombi.show(show, show || soft, show && !was ? introKind() : null);
     }
 
-    const kombi = new Kombi({ log, app: 'm_cluster', opts, cacheDir: host.dataDir });
+    const kombi = new Kombi({ log, app: 'm_cluster', opts, cacheDir: host.dataDir, extra });
     // gleich verbinden und alles unsichtbar anlegen: der erste Wechsel in die M-Anzeige ist dann sofort da
     setTimeout(() => { try { kombi.prepare(); } catch (e) { log.warn('Kombi vorbereiten: ' + e.message); } }, 1500);
     function changed(kind) {
-        if (!state.show) return;
-        kombi.update(snapshot(), kind || 'live');
+        if (state.show) kombi.update(snapshot(), kind || 'live');
+        else if (state.alone) kombi.widgetSpeed(snapshot().speed);
     }
     // Testbild: 10 s die ganze Fläche der App schwarz (zeigt, was sie abdeckt)
     function test() {
@@ -273,14 +305,15 @@ function makeCore(host) {
         return t.title.charAt(0) + t.title.slice(1).toLowerCase() + ': ' + Ui.tileText(t, settings.get(key));
     }
     settings.onChange((k) => {
-        if (['rpmMax', 'redline', 'engine', 'background', 'smooth', 'emblem', 'fitScale', 'fitX', 'fitY', 'map'].indexOf(k) >= 0) kombi.reconfigure();
+        if (['rpmMax', 'redline', 'engine', 'background', 'smooth', 'emblem', 'fitScale', 'fitX', 'fitY', 'map', 'widgets', 'wSpeed', 'wRight', 'wPlate', 'speedShow', 'coldOil'].indexOf(k) >= 0) kombi.reconfigure();
+        if (k === 'widgets' && opts().widgets !== 'off') info.start();
         if (k === 'rpmMax' || k === 'redline' || k === 'engine') demoRedline();
         decide();
     });
     setInterval(() => { try { decide(); if (state.show) kombi.update(snapshot(), 'slow'); } catch (e) { log.warn('Takt: ' + (e && e.stack || e)); } }, 250);
     decide();
     log.info('M Kombi ' + VERSION + ' läuft');
-    return { car, kombi, state, opts, snapshot, test, decide, engine, engineInfo, scaleSub, drive, toggle, learn, chooseMode, playIntro, cycle, wanted: () => Modes.wanted(settings) };
+    return { car, kombi, state, opts, snapshot, extra, info, test, decide, engine, engineInfo, scaleSub, drive, toggle, learn, chooseMode, playIntro, cycle, wanted: () => Modes.wanted(settings) };
 }
 
 /* ---------------- Bildschirm im Head Unit: Status und Einstellungen (ui.js) ---------------- */

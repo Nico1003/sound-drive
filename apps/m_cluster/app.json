@@ -1,8 +1,8 @@
 {
   "id": "m_cluster",
   "title": "M Kombi",
-  "description": "Tacho und Drehzahlmesser im Stil der M-Modelle, standardmäßig im Fahrmodus Sport Individual (einstellbar), selbst nachgezeichnet und genau über BMWs eigenen Bögen eingepasst: sechseckiger Tachobogen bis 330 km/h, Drehzahlbogen mit gelb/rotem Bereich und Schaltblitz, Startanimation mit Logo. Innen eine eigene dunkelgraue Seitenfläche, in jedem Fahrmodus gleich. Alles andere bleibt durchsichtig (ohne Waze-Karte): Digitaltempo, Verkehrszeichen, Gang, Tank, Öl, Reichweite und Uhrzeit zeigt BMW selbst. Flüssige Zeiger (weich zwischen den Meldungen des Autos, 60 Bilder je Sekunde). Mit Waze on Cluster liegt die Karte hinter den Instrumenten in den Maßen von FullView (1632 x 540): nur im Kartenfenster innen in beiden Instrumenten und in der Mitte dazwischen, mit klarer Kante an den Ziffern und kurzem Schatten, nur Karte, keine Zusatzanzeigen (bei einer neuen Check-Control-Meldung 20 s weg; abschaltbar). Scharf 1:1 und genau zugeschnitten mit den eigenen Werkzeugen Cluster-Renderer (M Kombi) und Maps on cluster (M Kombi) aus diesem Repository. Auf dem Bildschirm: Status und die wichtigsten Einstellungen zum Antippen. BMWs Kontrollleuchten bleiben immer frei, die Mitte mit Check-Control ohne Karte ebenso; Check-Control-Meldungen erscheinen in der freien Mitte (wahlweise tritt die App dabei zurück). Braucht das Tool Cluster-Renderer aus dem Store (ab 0.8.19, separat installieren). Startet mit dem Auto.",
-  "version": "1.6.0",
+  "description": "Tacho und Drehzahlmesser im Stil der M-Modelle, standardmäßig im Fahrmodus Sport Individual (einstellbar), selbst nachgezeichnet und genau über BMWs eigenen Bögen eingepasst: sechseckiger Tachobogen bis 330 km/h, Drehzahlbogen mit gelb/rotem Bereich und Schaltblitz, Startanimation mit Logo. Innen eine eigene dunkelgraue Seitenfläche, in jedem Fahrmodus gleich. Alles andere bleibt durchsichtig (ohne Waze-Karte): Digitaltempo, Verkehrszeichen, Gang, Tank, Öl, Reichweite und Uhrzeit zeigt BMW selbst. Flüssige Zeiger (weich zwischen den Meldungen des Autos, 60 Bilder je Sekunde). Mit Waze on Cluster liegt die Karte hinter den Instrumenten in den Maßen von FullView (1632 x 540): nur im Kartenfenster innen in beiden Instrumenten und in der Mitte dazwischen, mit klarer Kante an den Ziffern und kurzem Schatten (bei einer neuen Check-Control-Meldung 20 s weg). Einstellbar: nur in der M-Anzeige, überall (auch in BMWs Anzeige, wenn ein anderer Fahrmodus gilt) oder aus. Dazu Zusatzanzeigen wie bei Cockpit+: das Digitaltempo an BMWs Stelle (über der Karte) und gegenüber eine Infokarte mit Musik (Titel, Interpret, Spielzeit), Reichweite und Verbrauch, Öl- und Wassertemperatur oder Reifendruck; standardmäßig zusammen mit der Karte, wahlweise immer oder aus. Scharf 1:1 und genau zugeschnitten mit den eigenen Werkzeugen Cluster-Renderer (M Kombi) und Maps on cluster (M Kombi) aus diesem Repository. Auf dem Bildschirm: Status und die wichtigsten Einstellungen zum Antippen. BMWs Kontrollleuchten bleiben immer frei, die Mitte mit Check-Control ohne Karte ebenso; Check-Control-Meldungen erscheinen in der freien Mitte (wahlweise tritt die App dabei zurück). Braucht das Tool Cluster-Renderer aus dem Store (ab 0.8.19, separat installieren). Startet mit dem Auto.",
+  "version": "1.7.1",
   "vendor": "custom",
   "loggingId": "MKMB",
   "iconGlyph": "gauge",
@@ -10,7 +10,8 @@
   "autostart": true,
   "signals": {
     "de.bmw.infotainment.vehicle.CDS": {
-      "statusEngineSpeed2": "rs"
+      "statusEngineSpeed2": "rs",
+      "statusEngineTemperature": "rs"
     },
     "de.bmw.infotainment.vehicle.Vehicle2": {
       "statusCarSpeed2": "rs",
@@ -27,6 +28,31 @@
     "de.bmw.infotainment.checkcontrol.CheckControlMaster": {
       "_optional": "Check-Control-Meldungen: wahlweise tritt die App bei einer neuen zurück (Standard: Meldung in der freien Mitte, M-Anzeige bleibt)",
       "basicList": "rs"
+    },
+    "de.bmw.infotainment.KombiIF": {
+      "_optional": "Reichweite und Schnitt des Bordcomputers für die Zusatzanzeigen",
+      "statusRangeTankStatus": "rs",
+      "statusBordcomputerAverage": "rs"
+    },
+    "de.bmw.infrastructure.EnvironmentalInformation": {
+      "_optional": "Außentemperatur für die Zusatzanzeigen",
+      "ExteriorTemperature": "s"
+    },
+    "de.bmw.infotainment.vehicle.TPMS": {
+      "_optional": "Reifendruck für die Zusatzanzeigen",
+      "statusTyrePressure": "rs"
+    },
+    "de.bmw.infotainment.hmi.hmimediastate.HmiMediaState": {
+      "_optional": "Titel, Interpret und Fortschritt der Musik für die Zusatzanzeigen",
+      "_instances": "HMI_CID",
+      "playerMetadata": "rs",
+      "trackProgress": "rs"
+    },
+    "de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer": {
+      "_optional": "CarPlay: spielt oder Pause, Titel für die Zusatzanzeigen",
+      "_instances": "CarPlayMedia",
+      "currentItemMetadata": "rs",
+      "playerState": "rs"
     }
   },
   "screens": [
@@ -60,7 +86,18 @@
     {"key": "emblem", "label": "Emblem oben in der Mitte", "type": "choice", "default": "on",
      "options": [["on", "An"], ["off", "Aus"]]},
     {"key": "map", "label": "Waze-Karte im Kombi", "type": "choice", "default": "full",
-     "options": [["full", "Vollbild hinter den Instrumenten (Kartenfenster)"], ["off", "Aus"]]},
+     "options": [["full", "Nur in der M-Anzeige (Kartenfenster)"], ["always", "Überall: auch in BMWs Anzeige"], ["off", "Aus (BMWs eigener Kartenbereich)"]]},
+    {"key": "widgets", "label": "Zusatzanzeigen im Kombi", "group": "Zusatzanzeigen", "type": "choice", "default": "map",
+     "options": [["map", "Mit der Waze-Karte (wie Cockpit+)"], ["always", "Immer in der M-Anzeige"], ["off", "Aus"]]},
+    {"key": "wSpeed", "label": "Digitaltempo über der Karte", "group": "Zusatzanzeigen", "type": "choice", "default": "on", "when": {"widgets": ["map", "always"]},
+     "options": [["on", "An"], ["off", "Aus"]]},
+    {"key": "wRight", "label": "Infokarte rechts", "group": "Zusatzanzeigen", "type": "choice", "default": "auto", "when": {"widgets": ["map", "always"]},
+     "options": [["auto", "Automatisch (Musik, kaltes Öl, Fahrt)"], ["media", "Musik"], ["trip", "Fahrt (Reichweite, Schnitt)"], ["temps", "Öl und Wasser"], ["tpms", "Reifendruck"], ["off", "Aus"]]},
+    {"key": "wPlate", "label": "Hintergrund der Anzeigen", "group": "Zusatzanzeigen", "type": "choice", "default": "glass", "when": {"widgets": ["map", "always"]},
+     "options": [["glass", "Dunkles Glas"], ["outline", "Nur Rand"], ["none", "Keiner"]]},
+    {"key": "speedShow", "label": "Tempo (Zeiger und Zahl)", "group": "Zusatzanzeigen", "type": "choice", "default": "car",
+     "options": [["car", "Genau (Signal des Autos)"], ["oem", "Wie BMWs Tacho (+2,5 % +1,5 km/h)"]]},
+    {"key": "coldOil", "label": "Öl gilt als kalt unter", "group": "Zusatzanzeigen", "type": "number", "unit": "°C", "default": 75, "steps": [60, 65, 70, 75, 80, 85, 90], "when": {"widgets": ["map", "always"]}},
     {"key": "shift", "label": "Schaltblitz", "type": "choice", "default": "flash", "options": [["flash", "Band rot, blinkt am Schaltpunkt"], ["glow", "Band rot, ohne Blinken"], ["off", "Aus"]]},
     {"key": "intro", "label": "Startanimation beim Erscheinen", "type": "choice", "default": "full", "options": [["full", "M-Logo und Zeigerausschlag (im Stand)"], ["logo", "Nur M-Logo"], ["off", "Aus"]]},
     {"key": "fitScale", "label": "Größe", "group": "Einpassung auf BMWs Bögen", "type": "number", "unit": "%", "default": 116, "steps": [110, 112, 113, 114, 115, 116, 117, 118, 119, 120, 122]},

@@ -222,7 +222,7 @@ einem Fahrlehrer auf dem Beifahrersitz:
   <img src="docs/screens/m_cluster_drive.png" alt="M Kombi: Tacho und Drehzahl im Stil der M-Modelle" width="100%">
 </p>
 
-Die dritte App (Version 1.3.0) legt Tacho und Drehzahlmesser im Stil der M-Modelle direkt ins Kombi, genau über
+Die dritte App (Version 1.7.1) legt Tacho und Drehzahlmesser im Stil der M-Modelle direkt ins Kombi, genau über
 BMWs eigene Bögen eingepasst und im Layout dem G42-Kombi mit M-Skala nachgemessen: sechseckiger Tachobogen bis
 330 km/h, Drehzahlbogen mit gelb/rotem Bereich, der sich dem Motor anpasst (Diesel erkannt: bis 6, rot ab 5000 U/min;
 Benziner: bis 8, rot ab 7000; einstellbar), dazu ein Emblem oben in der Mitte
@@ -230,29 +230,15 @@ Benziner: bis 8, rot ab 7000; einstellbar), dazu ein Emblem oben in der Mitte
 Individual (einstellbar: alle Sport-Modi, eigene Auswahl, immer; jeder Modus lässt sich anlernen) und blendet beim Wechsel weich
 über, mit einer Startanimation (M-Logo, im Stand dazu ein Zeigerausschlag); am Schaltpunkt blinkt das Drehzahlband rot. Der Bildschirm im Head Unit zeigt Status,
 Fahrmodus, Auswahl der Fahrmodi und Drehzahlskala. Alles andere
-bleibt durchsichtig: Digitaltempo, Gang, Tank, Öl, Reichweite und Uhrzeit zeigt BMW selbst. Die Zeiger laufen
-flüssig, weil der Renderer des Kombis zwischen den Meldungen des Autos animiert. BMWs Kontrollleuchten und die Mitte
+bleibt durchsichtig: Digitaltempo, Gang, Tank, Öl, Reichweite und Uhrzeit zeigt BMW selbst. Mit Waze on Cluster liegt
+die Karte hinter den Instrumenten (nur in der M-Anzeige, überall oder aus), dazu auf Wunsch Zusatzanzeigen wie bei
+Cockpit+: das Digitaltempo an BMWs Stelle und gegenüber eine Infokarte mit Musik, Reichweite und Verbrauch, Öl und Wasser oder Reifendruck. Die
+Zeiger laufen flüssig, weil die App sie zwischen den Meldungen des Autos weich weiterrechnet. BMWs Kontrollleuchten und die Mitte
 mit Check-Control bleiben immer frei, Check-Control-Meldungen erscheinen dort, während die M-Anzeige stehen bleibt (wahlweise
 tritt die App dabei ganz zurück). Braucht das
 Store-Werkzeug **Cluster-Renderer** (ab 0.8.19, separat im Store installieren), nur iDrive 7. **Im Auto erst
 teilweise getestet** – Details, Grenzen und was offen ist:
 [docs/m_cluster.md](docs/m_cluster.md).
-
----
-
-## Außerdem: M Badge (experimentell)
-
-<p align="center">
-  <img src="docs/screens/m_badge_anim.png" alt="M Badge: Animation beim Erscheinen" width="100%">
-</p>
-
-Die vierte App zeigt nur das M-Badge oben in der Mitte des Kombis, immer, solange das Auto an ist: gleiches Bild wie
-das Emblem von M Kombi (`apps/m_badge/badge.png`, austauschbar). Beim Erscheinen baut ein Lichtstreifen es entlang der
-M-Streifen auf, danach läuft ein Glanz darüber, wahlweise alle paar Minuten noch einmal. Standardmäßig steht es oben
-in BMWs Kartenbereich (wie Waze on Cluster, Nm/kW bleibt sichtbar), wahlweise auf dem ganzen Kombi genau an der Stelle
-des M-Kombi-Emblems (dann blendet das Kombi Nm/kW aus). Alles andere bleibt BMWs Anzeige; Kontrollleuchten und
-Check-Control bleiben frei. Braucht das Store-Werkzeug **Cluster-Renderer** (ab
-0.8.19), nur iDrive 7. **Im Auto noch nicht getestet** – Details: [docs/m_badge.md](docs/m_badge.md).
 
 ---
 
@@ -263,8 +249,7 @@ Check-Control bleiben frei. Braucht das Store-Werkzeug **Cluster-Renderer** (ab
 | `apps/iconix_sounds/` | Sound Drive: `main.js`, `ui.js`, `car_route.js` (Tonweg), `audio_link.js` (zum Dienst), `vehicle_feed.js`, `diagnose.js` |
 | `tools/iconix-audiod/` | Audio-Dienst: Klang (`synth.js`, `profiles.js`), Takt (`engine.js`), Ausgabe und Mischen (`alsa_play.py`) |
 | `apps/drive_coach/` | Fahrstil-Coach: `coach.js` (Bewertung), `goals.js` (Level, Abzeichen), `main.js` |
-| `apps/m_cluster/` | M Kombi: `meas.js`/`geometry.js` (gemessene Form), `art.js`/`view.js` (Zeichnung), `fields.js` + `shader.js` (Kombi-GPU), `cluster.js` (Cluster-Renderer), `main.js` |
-| `apps/m_badge/` | M Badge: `badge.js` (Lage, Animation), `kombi.js` (Cluster-Renderer), `ui.js`, `main.js` |
+| `apps/m_cluster/` | M Kombi: `meas.js`/`geometry.js` (gemessene Form), `art.js`/`view.js` (Zeichnung), `fields.js` + `shader.js` (Kombi-GPU), `cluster.js` (Cluster-Renderer), `widgets.js` + `info.js` (Zusatzanzeigen), `main.js`; Auto-Simulator `kit/tools/m_cluster_car.js` |
 | `kit/runtime/` | Laufzeit des Kits (Bildschirm, Signale, Einstellungen), wird in jede App gepackt |
 | `kit/tools/` | `build.py` (baut die App auf dem Head Unit), Tests und Klang-Werkzeuge |
 | `mgu-repo.json` | was der MGU Store aus diesem Repository anbietet |

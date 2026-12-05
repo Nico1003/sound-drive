@@ -40,16 +40,18 @@ const f = (font, extra) => Object.assign({ font: font }, T, extra || {});
 const LX = 28, LW = 476;                 // links: Status
 const RX = 540, RW = 1032;               // rechts: Fahrmodi und Kacheln
 const CHIP = { y: 104, h: 88, gap: 12 };
-const TILE = { y: 252, h: 112, gap: 12, cols: 3 };
+const TILE = { y: 252, h: 112, gap: 12, cols: 4 };
 
 /** Kacheln: key (Einstellung), Titel, Werte in der Reihenfolge des Weiterschaltens mit kurzem Text */
 const TILES = [
     { key: 'shift', title: 'SCHALTBLITZ', vals: [['flash', 'Blinkt'], ['glow', 'Leuchtet rot'], ['off', 'Aus']] },
     { key: 'intro', title: 'STARTANIMATION', vals: [['full', 'Logo und Zeiger'], ['logo', 'Nur Logo'], ['off', 'Aus']] },
     { key: 'emblem', title: 'M-EMBLEM OBEN', vals: [['on', 'An'], ['off', 'Aus']] },
-    { key: 'ccHold', title: 'BEI CHECK-CONTROL', vals: [[0, 'Bleibt stehen'], [10, '10 s BMW'], [20, '20 s BMW'], [30, '30 s BMW'], [60, '60 s BMW'], [120, '120 s BMW']] },
+    { key: 'ccHold', title: 'CHECK-CONTROL', vals: [[0, 'Bleibt stehen'], [10, '10 s BMW'], [20, '20 s BMW'], [30, '30 s BMW'], [60, '60 s BMW'], [120, '120 s BMW']] },
     { key: 'engine', title: 'MOTOR (SKALA)', vals: [['auto', 'Automatisch'], ['diesel', 'Diesel'], ['petrol', 'Benziner']] },
     { key: 'smooth', title: 'ZEIGER', vals: [['anim', 'Flüssig'], ['direct', 'Direkt']] },
+    { key: 'map', title: 'WAZE-KARTE', vals: [['full', 'Nur M-Anzeige'], ['always', 'Überall'], ['off', 'Aus']] },
+    { key: 'widgets', title: 'ZUSATZANZEIGEN', vals: [['map', 'Mit Karte'], ['always', 'Immer'], ['off', 'Aus']] },
 ];
 function tileText(t, v) {
     for (let i = 0; i < t.vals.length; i++) if (t.vals[i][0] === v || String(t.vals[i][0]) === String(v)) return t.vals[i][1];
@@ -177,7 +179,8 @@ function tiles(cv, m, out) {
         cv.text(fit(cv, tileText(t, v), 28, f('light'), cw - 40), x + 20, y + 74, 28, C.text, f('light'));
         // Punkte: welcher der Werte
         const k = Math.max(0, t.vals.findIndex((q) => q[0] === v || String(q[0]) === String(v)));
-        t.vals.forEach((q, j) => cv.circle(x + cw - 20 - (t.vals.length - 1 - j) * 14, y + 28, 4, j === k ? C.accent2 : C.track));
+        const dg = t.vals.length > 4 ? 9 : 14, dr = t.vals.length > 4 ? 3 : 4;      // viele Werte: enger (schmale Kacheln)
+        t.vals.forEach((q, j) => cv.circle(x + cw - 20 - (t.vals.length - 1 - j) * dg, y + 28, dr, j === k ? C.accent2 : C.track));
         if (t.key === 'engine' && m.scale && m.scale.sub) cv.text(fit(cv, m.scale.sub, 14, f('label'), cw - 40), x + 20, y + 98, 14, C.faint, f('label'));
         out.push({ key: 'tile:' + t.key, act: 'tile', arg: t.key, x, y, w: cw, h: TILE.h, r: 8 });
     });

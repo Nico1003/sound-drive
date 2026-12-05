@@ -10,7 +10,8 @@
  *   - kleine Bildebenen: der rote Drehzahlbereich und das Emblem (emblem.png, oben in der Mitte);
  *   - Cut-outs über den freien Zonen (links, rechts: Kontrollleuchten; Mitte, mit Emblem erst darunter): dort zeichnet keine Ebene des
  *     Renderers, auch keine einer anderen App.
- * Alles andere ist durchsichtig: Digitaltempo, Gang, Tank, Öl, Reichweite, Uhrzeit usw. zeigt BMW selbst.
+ * Alles andere ist durchsichtig: Digitaltempo, Gang, Tank, Öl, Reichweite, Uhrzeit usw. zeigt BMW selbst (ohne
+ * Zusatzanzeigen, siehe unten).
  * Zeiger "flüssig" (seit 1.5.0): je Meldung des Autos eine weiche Kurve (motion.js: von der jetzigen Stelle mit der
  * jetzigen Geschwindigkeit zum neuen Wert, etwas länger als der Abstand der Meldungen); die App rechnet daraus im
  * eigenen Takt (FRAME_MS, nur solange sich ein Zeiger bewegt) die Stelle und setzt u_nd. Bis 1.4.x ging je Meldung eine
@@ -26,7 +27,15 @@
  * durchsichtig (u_map über VEIL_MS, Textur u_veil aus art.veil): deutliche Stufe an den Ziffern, dahinter ein kurzer Schatten,
  * Ring, Ziffern, Band und Zeiger bleiben deckend. Seit 1.6.0 schneidet unser cluster-render (tools/, native/) die Karte
  * mit der Maske art.mapMask auf das Kartenfenster zu (innen in den Instrumenten und die Mitte); außerhalb bleibt alles,
- * wie es ist. Keine Zusatzanzeigen.
+ * wie es ist.
+ * Karte überall (seit 1.7.0, map 'always'): auch wenn die M-Anzeige aus weichem Grund verborgen ist (anderer Fahrmodus,
+ * mapAlone), bleibt die Karte gehostet und liegt dann in BMWs Anzeige. Der Renderer hält das Hosting nur, solange eine
+ * Ebene der App über dem Rechteck gezeichnet wird: dafür eine durchsichtige 4x4-Bildebene (refs.keep, _keepSync).
+ * Harte Gründe (keine Daten, Auto aus, Check-Control-Pause) geben die Karte wie bisher frei.
+ * Zusatzanzeigen (seit 1.7.0, widgets.js, Einstellung widgets): Digitaltempo und Infokarte als Textebenen, nur
+ * mit der Karte (Standard) oder immer in der M-Anzeige; außerhalb der freien Zonen und der Streifen, in die Waze
+ * seine Hinweise legt. Tempo, Temperaturen und Infowerte holt _extra() aus main.js (dazu mapLive: das Digitaltempo nur über der
+ * Karte), im Takt TICK_MS (_wTimer, _wSync).
  *
  * Sichtbar oder nicht entscheidet die App (main.js, show(on, fade)); verborgen gibt der Renderer die Fläche nach
  * kurzer Zeit frei, BMWs eigene Anzeige kommt zurück. Während einer Warnung sperrt das Kombi die Fläche ohnehin selbst.
@@ -52,6 +61,7 @@ const Emblem = require('./emblem');
 const Shift = require('./shift');
 const Intro = require('./intro');
 const Motion = require('./motion');
+const Wg = require('./widgets');
 
 const CLIENT = process.env.MK_CR_CLIENT || '/var/opt/cluster-render/current/cluster_render_client.js';
 const SOCK = process.env.MK_CR_SOCK || '/dev/shm/cluster-render/render.sock';
@@ -74,6 +84,9 @@ const MAP = Object.assign({ H: 720 }, Gm.MAP_RECT);
 const VEIL_MS = 600;       // so weich wird die Seitenfläche durchsichtig, wenn die Karte da ist (zurück: sofort)
 const MAP_CC_MS = 20000;   // so lange ist die Karte nach einer neuen Check-Control-Meldung weg (die Mitte frei für BMW)
 const STATS_MS = 60000;     // so oft: Meldungen je Sekunde ins Protokoll
+/** Waze-Karte eingeschaltet ('full': nur in der M-Anzeige, 'always': auch in BMWs Anzeige); Zusatzanzeigen ('map', 'always') */
+const mapOn = (o) => o.map === 'full' || o.map === 'always';
+const widgetsOn = (o) => o.widgets === 'map' || o.widgets === 'always';
 
 /** Root gehört die Datei und ihr Ordner, und nur root darf sie schreiben */
 function trusted(file) {
@@ -175,6 +188,11 @@ class Kombi {
         this.frameT = null; this.sent = { L: null, R: null };
         this.cache = o.cacheDir ? new FieldCache(o.cacheDir, this.log) : null;
         this.map = { hosted: false, pausedUntil: 0, timer: null, state: '', reason: '' };
+        // Karte auch in BMWs Anzeige (Einstellung map "always", main.js: nur bei weichem Grund, nie bei Check-Control,
+        // Auto aus oder ohne Daten); Zusatzanzeigen (widgets.js) mit ihrem Takt
+        this.alone = false;
+        this.extra = o.extra || (() => ({}));
+        this.wg = null; this.wgT = null;
     }
 
     /** Verbinden und alles unsichtbar anlegen, bevor es gebraucht wird (beim Start der App): der erste Wechsel in die
@@ -230,6 +248,7 @@ class Kombi {
             if (st !== this.map.state || why !== this.map.reason) this.log.info('kombi: Waze-Karte ' + (st === 'live' ? 'im Kombi' : 'wartet') + (why ? ': ' + why : ''));
             this.map.state = st; this.map.reason = why;
             this._mapVeil();
+            this._wSync();
         }));
         cr.on('refused', (op, ref, reason) => this._safe('refused', () => {
             this.refused = { op, ref, reason, at: this.clock() };
@@ -255,7 +274,7 @@ class Kombi {
         ['L', 'R'].forEach((s) => {
             const R = Gm.screenRect(s, o).scr;
             const am = asset(this._field('mask', s, o)), ab = asset(this._field('band', s, o));
-            const av = o.map === 'full' ? asset(this._field('veil', s, o)) : 0;
+            const av = mapOn(o) ? asset(this._field('veil', s, o)) : 0;
             if (!am || !ab) { this.log.warn('kombi: Texturen ' + s + ' nicht angelegt'); return; }
             const fx = cr.effect({ target: TARGET, klass: 'content', z: 0, x: R.x, y: R.y, w: R.w, h: R.h, fs: Sh.fragment(s, o), visible: vis, contend: true });
             if (!fx) { this.log.warn('kombi: Effektebene ' + s + ' nicht angelegt'); return; }
@@ -264,7 +283,7 @@ class Kombi {
             refs.fx[s] = fx;
         });
         // Maske der Karte (über ihrem Rechteck, halbe Auflösung, weich gestreckt): nur der Renderer liest sie (host mask)
-        if (o.map === 'full') refs.mapMask = asset(this._field('mapmask', 'C', o), 'bilinear') || 0;
+        if (mapOn(o)) refs.mapMask = asset(this._field('mapmask', 'C', o), 'bilinear') || 0;
         const u = Sh.uniformsFor({ speed: 0, rpm: 0 }, o);
         ['L', 'R'].forEach((s) => {
             const fx = refs.fx[s];
@@ -292,6 +311,20 @@ class Kombi {
             const er = cr.image({ target: TARGET, klass: 'content', z: 3, x: eb.x, y: eb.y, w: eb.w, h: eb.h, iw: em.w, ih: em.h, fps: 1, visible: vis, contend: true });
             if (er && cr.pixels(er, null, em.pixels)) refs.img.emblem = er;
         } else if (o.emblem) this.log.warn('kombi: emblem.png fehlt oder ist nicht lesbar');
+        // Halter der Karte in BMWs Anzeige: der Renderer zeigt eine gehostete Karte nur, solange eine Ebene der App über
+        // ihrem Rechteck gezeichnet wird; ohne M-Anzeige ist das diese winzige, ganz durchsichtige Bildebene (4 x 4)
+        if (o.map === 'always') {
+            const kr = cr.image({ target: TARGET, klass: 'content', z: 0, x: MAP.x + 40, y: MAP.y + MAP.h - 8, w: 4, h: 4, iw: 4, ih: 4, fps: 1, visible: false, contend: true });
+            if (kr && cr.pixels(kr, null, Buffer.alloc(64))) refs.keep = kr;
+        }
+        // Zusatzanzeigen (Textebenen; nur mit einem Renderer, der Text kann)
+        this.wg = null;
+        if (widgetsOn(o) && cr.texts) {
+            try {
+                const wg = new Wg.Widgets(cr, TARGET, o, this.log, this.clock);
+                if (wg.ok) this.wg = wg; else wg.drop();
+            } catch (e) { this.log.warn('kombi: Zusatzanzeigen ' + (e && e.stack || e)); }
+        } else if (widgetsOn(o)) this.log.info('kombi: Zusatzanzeigen brauchen einen Cluster-Renderer mit Text (Werkzeuge der M Kombi)');
         this.refs = refs;
         this.visible = vis;
         this.built = this._key(o);
@@ -299,6 +332,8 @@ class Kombi {
         this.map.hosted = false;
         this._zones();
         this._mapSync();
+        this._keepSync();
+        this._wSync();
         if (vis && this.introNext) this._introStart();
         this.log.info('kombi: Ebenen angelegt (' + (Date.now() - t0) + ' ms' + (this.cache ? ', ' + this.cache.summary() : '') + ')');
     }
@@ -310,7 +345,7 @@ class Kombi {
     }
 
     /** was ein neues Anlegen braucht: Skala, Einpassung, Emblem */
-    _key(o) { return JSON.stringify([o.rpmMax, o.redline, o.fit || null, !!o.emblem, o.map === 'full']); }
+    _key(o) { return JSON.stringify([o.rpmMax, o.redline, o.fit || null, !!o.emblem, mapOn(o) ? o.map : 'off', widgetsOn(o)]); }
 
     /** Cut-outs über den freien Zonen (Kontrollleuchten links und rechts, die Mitte; mit Emblem erst darunter) */
     _zones() {
@@ -326,7 +361,7 @@ class Kombi {
     /** Soll die Waze-Karte jetzt in der M-Anzeige liegen? (Einstellung, der Renderer kann es, M-Anzeige zu sehen, keine Pause) */
     _mapWanted() {
         const o = this.opts();
-        return !!(this.refs && this.cr && this.ready && this.visible && o.map === 'full' && this.cr.hostLayers && this.clock() >= this.map.pausedUntil);
+        return !!(this.refs && this.cr && this.ready && (this.visible || (this.alone && o.map === 'always')) && mapOn(o) && this.cr.hostLayers && this.clock() >= this.map.pausedUntil);
     }
     /** Karte hosten oder freigeben (sie geht dann zurück in BMWs Kartenbereich, wo Waze on Cluster sie sonst zeigt) */
     _mapSync() {
@@ -345,6 +380,8 @@ class Kombi {
         }
         this._zones();
         this._mapVeil();
+        this._keepSync();
+        this._wSync();
     }
     /** Seitenfläche durchsichtig (u_map 1), nur solange die Karte wirklich dahinter liegt (Renderer meldet "live");
      * sonst sofort wieder deckend, sonst sähe man darunter BMWs Fläche und Nadel */
@@ -386,7 +423,7 @@ class Kombi {
     _masked() { return !!(this.cr && this.cr.hostMaskAsset && this.refs && this.refs.mapMask); }
     mapStatus() {
         const o = this.opts();
-        if (o.map !== 'full') return '';
+        if (!mapOn(o)) return '';
         if (this.cr && this.ready && !this.cr.hostLayers) return 'Waze-Karte: Cluster-Renderer zu alt (Hosting fehlt)';
         if (this.clock() < this.map.pausedUntil) return 'Waze-Karte: Pause (Check-Control)';
         if (!this.map.hosted) return '';
@@ -405,7 +442,9 @@ class Kombi {
             return;
         }
         ['L', 'R'].forEach((s) => { if (this.refs.fx[s]) this.cr.uniform(this.refs.fx[s], 'u_bg', [o.bg ? 1 : 0]); });
+        if (this.wg) this.wg.style(o);
         this._mapSync();
+        this._wSync();
     }
 
     _dropAll() {
@@ -415,9 +454,11 @@ class Kombi {
         this._introStop(false);
         this._stopFade();
         this._blink(false);
+        this._wTimer(false);
+        if (this.wg) { try { this.wg.drop(); } catch (e) { /* weg */ } this.wg = null; }
         const r = this.refs;
         if (!r) return;
-        const all = [].concat(Object.keys(r.img).map((k) => r.img[k]), Object.keys(r.fx).map((k) => r.fx[k]), r.assets);
+        const all = [].concat(Object.keys(r.img).map((k) => r.img[k]), Object.keys(r.fx).map((k) => r.fx[k]), r.assets, r.keep ? [r.keep] : []);
         all.forEach((ref) => { try { if (ref) this.cr.drop(ref); } catch (e) { /* weg */ } });
         this.refs = null;
     }
@@ -455,6 +496,8 @@ class Kombi {
         }
         this.log.info('kombi: ' + (on ? 'gezeigt' : 'verborgen, BMWs Anzeige zurück') + (fade ? ' (überblendet)' : ''));
         this._mapSync();
+        this._keepSync();
+        this._wSync();
         if (on) this._frameGo();
         if (on && this.introNext) this._introStart();
     }
@@ -611,7 +654,10 @@ class Kombi {
      */
     update(st, kind) {
         if (!this.refs || !this.cr || !this.ready) return;
-        this.lastSt = { speed: st.speed || 0, rpm: st.rpm || 0 };
+        // Tempo wie eingestellt (Signal oder wie BMWs Tacho): Zeiger und Digitaltempo gleich
+        const sp = Wg.shownSpeed(st.speed, this.opts().speedShow);
+        if (this.wg && this.wg.on) this._safe('tempo', () => this.wg.speed(sp));
+        this.lastSt = { speed: sp, rpm: st.rpm || 0 };
         // Startanimation: die Zeiger gehören ihr; fährt das Auto los, endet sie sofort
         if (this.intro && this.intro.kind === 'full') {
             if ((st.speed || 0) < 3) return;
@@ -621,7 +667,7 @@ class Kombi {
         this._safe('update', () => {
             const o = this.opts(), now = this.clock();
             // je Zeiger: neuer Wert -> weiche Bewegung dorthin, etwas länger als der Abstand der Meldungen (motion.js)
-            const f = { L: (st.speed || 0) / Gm.SPEED_MAX, R: (st.rpm || 0) / 1000 / o.rpmMax }, raw = { L: st.speed || 0, R: st.rpm || 0 };
+            const f = { L: sp / Gm.SPEED_MAX, R: (st.rpm || 0) / 1000 / o.rpmMax }, raw = { L: st.speed || 0, R: st.rpm || 0 };
             ['L', 'R'].forEach((k) => {
                 if (kind !== 'slow' && raw[k] !== this.raw[k]) { this.iv[k].add(now); if (this.stats[k].length < 5000) this.stats[k].push(now); }
                 this.raw[k] = raw[k];
@@ -638,9 +684,68 @@ class Kombi {
         });
     }
 
+    /* ---------- Karte in BMWs Anzeige und Zusatzanzeigen ---------- */
+    /** Karte auch ohne M-Anzeige (in BMWs Anzeige) liegen lassen: main.js, nur bei Einstellung "always" und weichem Grund */
+    mapAlone(on) {
+        on = !!on;
+        if (on === this.alone) return;
+        this.alone = on;
+        if (on && !this.cr) this._connect();
+        if (!this.refs) return;
+        this.log.info('kombi: Waze-Karte ' + (on ? 'auch in BMWs Anzeige' : 'nur in der M-Anzeige'));
+        this._mapSync();
+        this._keepSync();
+        this._wSync();
+    }
+    /** Tempo für die Zusatzanzeigen, solange die M-Anzeige nicht zu sehen ist (Karte in BMWs Anzeige) */
+    widgetSpeed(v) {
+        if (!this.wg || !this.wg.on || this.visible) return;
+        this._safe('tempo', () => this.wg.speed(Wg.shownSpeed(v, this.opts().speedShow)));
+    }
+    /** Halter der Karte: nur sichtbar, solange die Karte ohne M-Anzeige liegt */
+    _keepSync() {
+        const r = this.refs;
+        if (!r || !r.keep || !this.cr) return;
+        const on = this.map.hosted && !this.visible;
+        if (on === !!r.keepOn) return;
+        r.keepOn = on;
+        this.cr.set(r.keep, { visible: on });
+    }
+    /** Zusatzanzeigen an oder aus: Einstellung widgets "map" nur, solange die Karte wirklich da ist; "always" auch in der
+     * M-Anzeige ohne Karte; in BMWs Anzeige nur mit Karte */
+    _wSync() {
+        if (!this.wg) return;
+        const o = this.opts(), live = this.map.hosted && this.map.state === 'live';
+        const on = this.ready && (o.widgets === 'always' ? (this.visible || live) : o.widgets === 'map' ? live : false);
+        if (on === this.wg.on) {
+            // Karte kam oder ging, die Anzeigen bleiben: Digitaltempo und Platten gleich nachziehen
+            if (on && this.wg.live !== live) this._safe('zusatz', () => this.wg.tick(this._extra(), o));
+            return;
+        }
+        this._safe('zusatz', () => {
+            this.wg.show(on, o, on ? this._extra() : null);
+            this._wTimer(on);
+            this.log.info('kombi: Zusatzanzeigen ' + (on ? 'an' : 'aus'));
+        });
+    }
+    _extra() {
+        let x = {};
+        try { x = this.extra() || {}; } catch (e) { x = {}; }
+        if (typeof x.speed === 'number') x.speed = Wg.shownSpeed(x.speed, this.opts().speedShow);
+        x.mapLive = !!(this.map.hosted && this.map.state === 'live');
+        return x;
+    }
+    _wTimer(on) {
+        if (on && !this.wgT) this.wgT = this.timer.every(() => this._safe('zusatz', () => { if (this.wg && this.wg.on) this.wg.tick(this._extra(), this.opts()); }), Wg.TICK_MS);
+        else if (!on && this.wgT) { this.timer.stop(this.wgT); this.wgT = null; }
+    }
+    /** Für Simulator und Tests: was die Zusatzanzeigen zeigen, oder null */
+    widgetState() { return this.wg ? this.wg.state() : null; }
+
     /** Für die Statuszeile: { kind: 'on' | 'wait' | 'off' | 'error', text } */
     status() {
         if (this.err) return { kind: 'error', text: this.err.text };
+        if (!this.wantOn && this.alone && this.map.hosted) { const m = this.mapStatus(); return { kind: 'on', text: 'Kombi: BMW-Anzeige' + (m ? ' · ' + m : ' · Waze-Karte') }; }
         if (!this.wantOn) return { kind: 'off', text: 'Kombi: BMW-Anzeige' };
         if (!this.cr || !this.ready) return { kind: 'wait', text: 'Verbinde mit dem Cluster-Renderer' };
         if (this.refused && this.clock() - this.refused.at < 30000) return { kind: 'error', text: 'Abgelehnt: ' + (this.refused.reason || this.refused.op) };
@@ -655,6 +760,7 @@ class Kombi {
 
     close() {
         this._frameStop();
+        this._wTimer(false);
         if (this.map.timer) { this.timer.clear(this.map.timer); this.map.timer = null; }
         this._introStop(false);
         this._stopFade();
