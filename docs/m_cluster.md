@@ -5,6 +5,10 @@ Farben und Anordnung des Vorbilds und **genau über BMWs eigenen Bögen eingepas
 eine eigene dunkelgraue Seitenfläche, in jedem Fahrmodus gleich (sie deckt BMWs Fläche ab, die je Modus anders
 aussieht). Alles andere bleibt durchsichtig: Digitaltempo mit km/h, Verkehrszeichen, Gang, Tank, Öltemperatur,
 Reichweite, Uhrzeit, Außentemperatur, Fahrzeugbild, Fahrmodus und Check-Control zeigt BMW selbst.
+
+**Seit 1.5.0 mit Waze-Karte:** Ist [Waze on Cluster](#waze-karte-im-vollbild-seit-150) installiert (am schärfsten mit den
+Fassungen von Cockpit+), liegt die Karte im Vollbild hinter den beiden Instrumenten wie bei FullView von Cockpit+ (abschaltbar). Dann liegt BMWs Inhalt in der Mitte (Digitaltempo,
+Verkehrszeichen usw.) unter der Karte; nur bei einer neuen Check-Control-Meldung ist sie 20 s weg.
 Konturen, Skalen, die eckige Ziffernschrift (`apps/m_cluster/mfont.js`) und die Symbole sind eigene Zeichnungen.
 Einzige Ausnahme ist das Emblem: das Bild `apps/m_cluster/emblem.png` ist austauschbar. Wer dort ein BMW- oder
 M-Logo ablegt, verwendet eine Marke von BMW; das ist nur für den privaten Gebrauch gedacht und gehört nicht in ein
@@ -161,8 +165,9 @@ Die Skala richtet sich nach dem Motor:
   nach Motor) mit gelb/rotem Bereich oben, beide mit weißer Doppelkontur, Schattenband, Kerben und grauen Linien zu
   den Ziffern
 - rote Zeiger als gleichmäßig rote, weich leuchtende Linie von der Außenkontur bis an den inneren Rand des Bands, quer
-  über das Band (radial zur Mitte des Bogens, seit 1.4.5; vorher zeigte er wie die Teilstriche auf BMWs Zielpunkt und
-  lag unten am Skalenanfang flach und schräg im Band, bei stehendem Auto sah das unnatürlich aus); von
+  über das Band, seit 1.5.0 **in Richtung der grauen Linien von den großen Strichen zu ihren Ziffern** (zwischen zwei
+  Strichen gleitend übergeblendet; bei 0 wie die Linie zur „0“). 1.4.5 lag er radial zur Mitte des Bogens, im Auto
+  passte das nicht zu den Strichen; davor zeigte er auf BMWs Zielpunkt und lag unten flach im Band. Von
   dort läuft eine feine rote Linie am Rand zurück und verblasst, dazwischen schimmert das Band rot (wie in BMWs M-Kombi
   in Fahrt). Das graue Band von 0 bis zum Zeiger beginnt gleich an der Innenlinie, ist etwa halb so hell wie die
   Ziffern und wird nach innen fast gleichmäßig dunkler; es endet genau an der Linie des Zeigers. Die Zeigerspitze
@@ -207,13 +212,15 @@ BMWs gleiche Skala, Nadel und Fläche darunter nicht doppelt zu sehen sein. Die 
 - oben eng um die oberste Ziffer (330 bzw. 8) herum; bis 1.4.3 lief sie mitten durch die Ziffer, dahinter schien
   ein kleines Symbol von BMW durch die „0“;
 - innen an BMWs schräger Kante entlang nach unten;
-- unten steil auf die Unterkante, gleich hinter „km/h“. Bis 1.4.3 lief unten ein dunkler Streifen bis an die Stufe
+- unten bis auf BMWs Unterkante (4 px darunter) und dort waagerecht von der 0 bis an die Kante gleich hinter „km/h“
+  (seit 1.5.0; vorher endete sie 8 px darüber, im Auto schauten dort BMWs kleine Striche und sein roter Ruhezeiger
+  zwischen 0 und 30 heraus). Bis 1.4.3 lief unten ein dunkler Streifen bis an die Stufe
   zur Mitte und verdeckte das Verkehrszeichen (Tempolimit) zur Hälfte; jetzt ist es ganz frei, ebenso BMWs
   Unterkante mit der Stufe. Rechts steht „1/min x1000“ dafür zweizeilig unter der 0 (einzeilig reichte es bis in
   die freie Mitte).
 
-**Unten zeichnet die App seit 1.4.0 keinen Strich mehr:** die gerade Unterkante und die Stufe zur Mitte zeigt nur
-BMW. Kontur und Deckfläche der App enden 8 px darüber, dort laufen BMWs eigene Linien an derselben Stelle weiter.
+**Unten** liegt seit 1.5.0 der Ring der App genau auf BMWs Unterkante (bis hinter „km/h“); die Stufe zur Mitte und
+die Unterkante in der Mitte zeigt nur BMW.
 Zeiger, rote Linie und Schimmer zeichnet die App nur im Ring.
 
 **Nm und kW im Comfort verschwinden mit der M-Anzeige:** Das macht das Kombi selbst. Solange die Fläche „panel“ des
@@ -247,11 +254,15 @@ Fest eingebaut, nicht abschaltbar:
    (Check-Control, Fahrzeugbild, Hinweise). Dort zeichnet die App nie, auch nicht mit Feinjustage (die Ebenen werden
    an den Zonen beschnitten), und die Cut-outs halten auch Ebenen anderer Apps fern. **Ausnahme Emblem:** ist es an,
    beginnt die freie Mitte erst 4 px unter dem Emblem (mit dem jetzigen Bild: ab y 139); darüber zeichnet die App in der Mitte nur
-   das Emblem. Mit „Emblem: Aus“ ist die Mitte wieder über die ganze Höhe frei.
+   das Emblem. Mit „Emblem: Aus“ ist die Mitte wieder über die ganze Höhe frei. **Ausnahme Waze-Karte** (seit
+   1.5.0, Einstellung „Waze-Karte im Kombi“): sie liegt auch in der Mitte, der Cut-out der Mitte ist dann weg (er
+   schnitte ein Loch in die Karte). Links und rechts bleibt sie draußen.
 3. **Check-Control-Meldungen bleiben sichtbar.** BMW zeigt sie in der Mitte, und die ist frei (Cut-out, dazu
    durchsichtig): darum bleibt die M-Anzeige standardmäßig stehen („Bei Check-Control zurücktreten: Nie“).
    Wahlweise (10–120 s) gibt die App bei jeder neuen aktiven Meldung in `CheckControlMaster.basicList` (auch beim
-   Start) das Kombi so lange ganz an BMW zurück. Unabhängig davon sperrt das Kombi bei Warnungen selbst Bereiche.
+   Start) das Kombi so lange ganz an BMW zurück. Liegt die Waze-Karte in der Mitte, ist sie bei jeder neuen Meldung
+   20 s weg (die M-Anzeige bleibt), die Mitte ist frei wie ohne Karte. Unabhängig davon sperrt das Kombi bei Warnungen
+   selbst Bereiche.
 4. **Nur echte Daten im Kombi.** Demo-Daten nur auf dem Bildschirm des Head Units. Ohne Daten, bei ausgeschaltetem
    Auto oder wenn bei laufendem Motor 2,5 s keine Drehzahl mehr kommt, tritt die App zurück.
 
@@ -263,13 +274,16 @@ ganze Fläche der App 10 s lang schwarz, so dass man im Stand sieht, was sie abd
 
 ## Flüssig, ohne Ruckeln
 
-- Je Meldung des Autos schickt die App **eine Animation** je Zeiger an den Renderer des Kombis; der Renderer spielt
-  sie mit seiner eigenen Bildrate ab.
-- **Seit 1.4.0 (`motion.js`):** Die Animation ist eine weiche Kurve von der jetzigen Stelle **mit der jetzigen
+- **Seit 1.5.0 rechnet die App die Zeiger selbst:** je Meldung eine weiche Kurve (`motion.js`, unten), und im eigenen
+  Takt (alle 16 ms, nur solange sich ein Zeiger bewegt) setzt sie die Stelle darauf (`u_nd`). Bis 1.4.x ging je
+  Meldung eine Animation an den Renderer, die die laufende ersetzte. Im Auto (QR-Log 1.4.5, 4.12.2026) kam das Tempo
+  in Fahrt etwa alle 20 ms (45× je Sekunde), die Drehzahl etwa alle 110 ms: so oft ersetzt, ruckelte der Tachozeiger,
+  „Direkt“ sah ruhiger aus. Das Modell unten nahm an, der Renderer spiele jede Animation sauber ab; das stimmte im
+  Auto nicht.
+- **Kurve (seit 1.4.0, `motion.js`):** eine weiche Kurve von der jetzigen Stelle **mit der jetzigen
   Geschwindigkeit** zum neuen Wert, sanft auslaufend und ohne Überschwingen. Sie dauert das 2-Fache des Abstands der
   Meldungen (Median der letzten neun; bis 1.4.3 das 1,5-Fache), ist also noch unterwegs, wenn die nächste Meldung
-  kommt, und geht dort ohne Knick weiter. Sie geht als einige Schlüssel hinaus (höchstens 40 ms bzw. etwa 2°
-  auseinander).
+  kommt, und geht dort ohne Knick weiter.
 - **Gemessen im Auto (QR-Log 1.4.3, 3.12.2026):** die Drehzahl kommt etwa alle 115–120 ms, aber nur, wenn sie sich
   ändert (im ruhigen Leerlauf rund einmal je Sekunde); das Tempo meldete das Auto im Stand gar nicht. Bei diesem
   Abstand lief der Zeiger mit dem 1,5-Fachen spürbar ungleichmäßig: er beschleunigte zu jeder Meldung und bremste
@@ -279,18 +293,40 @@ ganze Fläche der App 10 s lang schwarz, so dass man im Stand sieht, was sie abd
 - Bis 1.3.0 war es eine gerade Strecke von höchstens 160 ms. Meldet das Auto seltener als etwa 6× je Sekunde,
   blieb der Zeiger dazwischen stehen und sprang dann schnell weiter. Genau das war im Auto zu sehen („geht
   ruckartig, dann recht schnell hoch“).
-- Zeiger und Band sind eine einzige Animation (`u_nd`): der Shader rechnet den Winkel des Bands aus dem Fuß des
+- Zeiger und Band sind ein einziger Wert (`u_nd`): der Shader rechnet den Winkel des Bands aus dem Fuß des
   Zeigers, so laufen sie nie auseinander. Bis 1.3.0 waren es zwei, die der Renderer getrennt übernehmen konnte.
 - Wie oft das Auto neue Werte meldet, schreibt die App jede Minute ins Protokoll („kombi: neue Werte Drehzahl …/s
   (Abstand … ms, längster … ms)“). Das nächste QR-Log zeigt so, wie oft der G42 wirklich meldet.
+- **Anlegen ohne Warten (seit 1.5.0):** Die Texturen zu rechnen dauerte im Auto 4–5 s, und zwar beim ersten Wechsel in
+  die M-Anzeige: der Übergang hakte, und in der Zeit kam keine Drehzahl an (einmal fälschlich „Drehzahl kommt nicht
+  mehr“). Jetzt legt die App alles 1,5 s nach dem Start verborgen an, und die Texturen liegen im Datenordner
+  (`fields/`, höchstens 12 Dateien; neu gerechnet nur nach einem Update der Zeichnung oder mit anderer Skala/Lage). Im
+  Log steht „Bilder 4 gespeichert, 0 neu gerechnet“.
 - Einmal beim Anlegen vorberechnet (`fields.js`), eingepasst und in Bildschirmauflösung: je Seite statische Zeichnung,
   Band in voller Länge als Graustufen-Texturen (je 760 × 705 Byte; seit 1.4.3 zwei statt drei je Seite). Der
   Shader (`shader.js`) gibt je Bildpunkt nur das Band bis zum Zeiger frei, zeichnet Zeiger, rote Linie am Bandrand
   (ihre Lage liest er aus dem Verlauf des Bands) und Schimmer.
 - Der rote Drehzahlbereich und das Emblem sind kleine Bildebenen (einmal hochgeladen); Texte schickt die App keine.
-- Fallback „Zeigerbewegung: Direkt“: setzt die Zeiger je Meldung ohne Animation.
+- Fallback „Zeigerbewegung: Direkt“: setzt die Zeiger je Meldung ohne weiche Kurve.
 
-**Gemessen am PC (3.12.2026, `node kit/tools/m_cluster_perf.js`).** Eine nachgestellte Fahrt (Diesel, Anfahren bis zum
+**Gemessen am PC (5.12.2026, 1.5.0, `node kit/tools/m_cluster_perf.js`).** Das Modell setzt jetzt die Takte der App
+mit ihrer eigenen Uhrzeit um; der Renderer zeigt je Bild (60/s) den zuletzt gesetzten Wert.
+
+| Meldungen vom Auto | 1.5.0 Takt: Verzug / stockt / Ruck | Direkt: Verzug / stockt / Ruck |
+|---|---|---|
+| **wie im Auto 1.4.5: Drehzahl alle 110 ms** | 190 ms / 3,2 % / **0,63** | 65 ms / 85 % / 6,8 |
+| **wie im Auto 1.4.5: Tempo alle 20 ms** | 70 ms / 0 % / **1,7** | 25 ms / 22 % / 11 |
+| 20/s (Zeitversatz, 5 % Pakete) | 95 ms / 1,6 % / 0,9 | 40 ms / 68 % / 7,8 |
+| 10/s | 175 ms / 1,6 % / 0,68 | |
+| etwa alle 120 ms, Zeitversatz 25 ms | 215 ms / 3,5 % / 0,58 | |
+| 5/s | 300 ms / 4,9 % / 0,41 | |
+| 3/s | 300 ms / 13,5 % / 0,36 | |
+
+Der Ruck des Takts kommt vom Raster (16 ms gegen 16,7 ms je Bild): ab und zu zeigt ein Bild denselben Wert wie das
+vorige. Ein zusätzliches Bild je Meldung schickt die App nicht (das ergab im Takt ungleichmäßige Schritte). Kosten:
+etwa 100 Befehle bzw. 6 KB je Sekunde an den Renderer (zwei Zeiger × ein Wert je Takt), 4–25 µs je Meldung.
+
+**Ältere Messungen (1.3.0–1.4.4, Animationen im Renderer, 3.12.2026).** Eine nachgestellte Fahrt (Diesel, Anfahren bis zum
 Schaltblitz, Zwischengas, Kickdown, Bremsen) geht wie vom Auto gemeldet in den echten Code; der Zeiger wird so
 nachgerechnet, wie der Renderer ihn abspielt (linear zwischen den Schlüsseln, 60 Bilder/s). „Stockt“: Anteil der
 Bilder, in denen der Zeiger steht, obwohl sich der Wert bewegt. „Ruck“: wie stark sich die Geschwindigkeit des
@@ -316,12 +352,54 @@ Zeigers von Bild zu Bild ändert, im Verhältnis zur echten Drehzahl (unter 1 is
   (Hänger), läuft der Zeiger sanft aus und gleitet dann ohne Sprung zum neuen Wert.
 - Ganz schnelle Sprünge (Kickdown, Zwischengas: über 2000 U/min in 0,1 s) liegen kurz hinter dem echten Wert, weil
   zwischen zwei Meldungen nichts bekannt ist.
-- Kosten: je Meldung etwa 45 µs (Node 26) im Code der App, bei 20 Meldungen/s 35 Befehle bzw. 6 KB je Sekunde an
-  den Renderer (weniger als 1.3.0, eine Animation statt zwei je Zeiger). Der Shader beider Seiten braucht auf einer
+- Kosten (1.4.x): je Meldung etwa 45 µs (Node 26) im Code der App, bei 20 Meldungen/s 35 Befehle bzw. 6 KB je
+  Sekunde an den Renderer. Der Shader beider Seiten braucht auf einer
   RTX 3060 Ti 0,033 ms je Bild. Auf der viel schwächeren GPU des Head Units sind es geschätzt 2–3 ms je Bild (von
   16,7 ms); gemessen ist das nicht.
-- Die Prüfung „Flüssig“ im Kurztest hält diese Werte fest (20/s: stockt unter 5 %; 5/s: unter 8 %, Ruck unter 0,6;
-  3/s: unter 15 %, Ruck unter 0,5; alle 120 ms: Ruck unter 0,4).
+- Die Prüfung „Flüssig“ im Kurztest hält die Werte von 1.5.0 fest (20/s: stockt unter 5 %, Ruck unter 1,2; 5/s:
+  unter 8 %, Ruck unter 0,6; 3/s: unter 15 %, Ruck unter 0,5; alle 120 ms: Ruck unter 0,7; wie im Auto: Ruck unter
+  einem Drittel von „Direkt“; unter 130 Befehle/s).
+
+## Waze-Karte im Vollbild (seit 1.5.0)
+
+Die Karte kommt vom **Handy** (CarPlay oder Android Auto, mit Waze, Google Maps oder Apple Maps), das Tool
+`waze-on-cluster` aus **Maps on cluster** (`robertn_waze_cluster`, „Waze on Cluster“) holt sie ins Kombi. Die
+M-Anzeige legt sie als Vollbild hinter ihre Instrumente, **genau wie FullView von Cockpit+**
+([Hyperionism/idrive7-cockpit-plus](https://github.com/Hyperionism/idrive7-cockpit-plus), `overlay_renderer.js`
+`_fullviewHostRect`): x 144–1776 (1632 breit, die Zonen der Kontrollleuchten bleiben frei), y 76–616 (darunter BMWs
+Leiste mit Reichweite, Uhr, Gang). Die Bögen, Ziffern und Zeiger liegen darüber, die durchsichtigen Teile zeigen die Karte.
+
+**Schärfe je nach installierten Fassungen:**
+
+| Installiert | Karte vom Handy | im Kombi |
+|---|---|---|
+| normal: Maps on cluster aus dem Store | 1088 × 480 | hochgezogen auf 1632 × 540 (Ausschnitt 1088 × 360), weicher |
+| **Cockpit+-Quelle**: Waze on Cluster 2.9.5, Cluster-Renderer 2.9.9 | **1632 × 720** | **1:1** (Ausschnitt y 76–616), scharf; dazu weicher Rand zu den Instrumenten (`mask_mode` 1, Saum 52 px) |
+
+Welche Größe kommt, liest die App aus der Antwort des Renderers (`map:WxH`); die Statuszeile zeigt sie („Waze-Karte im
+Kombi (1632x720)“).
+
+**Mit Cockpit+ einrichten:**
+
+1. Im MGU Store unter **Sources** die Quelle `Hyperionism/idrive7-cockpit-plus` hinzufügen (laut deren README dafür
+   vorübergehend nur diese Quelle für `cluster-render` / `waze-on-cluster` aktiv lassen), aktualisieren.
+2. **Cockpit+** (`id7_cockpit_plus`) installieren: der Store installiert damit Cluster-Renderer 2.9.9, Waze on Cluster
+   2.9.5 und `cockpit-fullview`. Dazu **Maps on cluster** installieren, dort **Patch**, Head Unit neu starten.
+3. In Cockpit+ den Kartenmodus **„Pure Stock (native)“** (原厂地图模式) wählen. Nur dann gibt Cockpit+ die Fläche
+   `panel` frei; in FullView oder „Center Map“ zeichnet Cockpit+ selbst auf das ganze Kombi, und nur eine App kann sie
+   haben (die Statuszeile der M-Anzeige sagt dann „Kombi belegt von Cockpit+“).
+4. M Kombi: „Waze-Karte im Kombi: Vollbild“ (Standard).
+
+- **Wie:** über die Schnittstelle des Cluster-Renderers (`host`). Die App kopiert keinen Code von Cockpit+ oder Waze
+  on Cluster (beide GPL-3; der Client des Renderers MPL-2.0), sie nimmt nur dieselbe Lage.
+- **Wann:** nur solange die M-Anzeige zu sehen ist und der Renderer Hosting kann (`hostLayers`). Verborgen (anderer
+  Fahrmodus, Check-Control mit Zurücktreten, Daten weg) gibt die App die Karte frei; sie geht zurück in BMWs
+  Kartenbereich (mit den Fassungen von Cockpit+ dort etwa 1,33-fach vergrößert).
+- **Check-Control:** bei jeder neuen Meldung ist die Karte 20 s weg, die Mitte frei (mit Cut-out); die M-Anzeige
+  bleibt. Eine weitere Meldung in der Zeit verlängert die Pause.
+- **Status:** „Waze-Karte im Kombi (Größe)“, „Waze-Karte wartet (Grund)“ (z. B. kein Bild vom Handy), „Pause
+  (Check-Control)“, „Cluster-Renderer zu alt (Hosting fehlt)“.
+- Ohne Waze on Cluster oder mit „Waze-Karte im Kombi: Aus“ ist alles wie bis 1.4.x.
 
 ## Einstellungen
 
@@ -339,7 +417,8 @@ Zeigers von Bild zu Bild ändert, im Verhältnis zur echten Drehzahl (unter 1 is
 | Startanimation beim Erscheinen | M-Logo und Zeigerausschlag (im Stand) | oder nur M-Logo, oder aus |
 | Größe (Einpassung) | 116 % | 110–122 % |
 | Lage seitlich / senkrecht | 0 / 0 px | ±12 px (seitlich + = nach außen, senkrecht + = nach unten) |
-| Zeigerbewegung | flüssig | oder direkt |
+| Waze-Karte im Kombi | Vollbild hinter den Instrumenten (wie FullView von Cockpit+) | oder aus |
+| Zeigerbewegung | flüssig (60 Bilder/s) | oder direkt |
 | Demo auf diesem Bildschirm | Auto | nur der Bildschirm des Head Units, nie das Kombi |
 
 ## Signale
@@ -356,9 +435,20 @@ WebGL im Browser. **Nicht** geprüft, weil es nur im Auto geht:
 
 - ob die Einpassung im Auto auf den Pixel sitzt (das Foto war schräg; dafür die Feinjustage);
 - ob der Shader auf der GPU des Kombis kompiliert und schnell genug ist (zwei Effektebenen über je 760 × 705 px);
-- wie flüssig die Zeiger im Auto mit dem 2-Fachen des Meldeabstands wirken (die Drehzahl kommt etwa alle 120 ms,
-  gemessen im Stand; wie oft das Tempo in Fahrt kommt, zeigt das nächste QR-Log: „kombi: neue Werte …“); ob der
-  Renderer Animationen mit mehreren Schlüsseln so gerade verbindet wie angenommen;
+- **1.5.0:** wie flüssig die Zeiger mit dem eigenen Takt der App wirken (ob `setInterval` von 16 ms im Head Unit
+  gleichmäßig läuft und der Renderer jedes gesetzte `u_nd` im nächsten Bild zeigt); was die rund 100 Befehle je
+  Sekunde den Renderer kosten;
+- **1.5.0, Waze-Karte:** ob die Karte mit den Fassungen von Cockpit+ wirklich 1:1 kommt (die Lage ist von Cockpit+
+  übernommen, dessen FullView im Auto läuft; mit unseren Instrumenten darüber nicht gesehen), ob Cockpit+ im Modus
+  „native“ die Fläche wirklich frei lässt, ob der weiche Rand (`mask_mode` 1) zu unseren Bögen passt; ob der Renderer die Karte in die Fläche `panel` holt und sie hinter den Instrumenten zeigt
+  (die Schnittstelle ist neu, `host`/`hosting` nur aus der Doku des Renderers bekannt); ob die Karte in der Mitte
+  gut lesbar ist und wie viel von BMWs Mitte (Digitaltempo, Verkehrszeichen) dann fehlt; ob die Cut-outs links und
+  rechts auch die Karte freihalten (sie liegt dort ohnehin nicht); ob die 20-s-Pause bei Check-Control zuverlässig
+  kommt;
+- **1.5.0:** ob der Zeiger in Richtung der grauen Linien im Auto gut zu den Strichen passt, und ob unten zwischen 0 und
+  30 nichts mehr von BMW herausschaut (Abdeckung bis 4 px unter die Unterkante);
+- **1.5.0:** ob der Zwischenspeicher im Datenordner geschrieben werden darf (sonst nur eine Warnung im Log, die App
+  rechnet dann bei jedem Start) und ob der erste Wechsel in die M-Anzeige jetzt ohne Haken kommt;
 - ob die neue Seitenfläche BMWs Fläche in jedem Fahrmodus ganz abdeckt (kein grauer oder oranger Saum an der
   schrägen Kante) und ob ein dreistelliges Digitaltempo die Kante berührt (BMW schreibt es auf seine Fläche, die
   App deckt dort ab);
@@ -366,20 +456,17 @@ WebGL im Browser. **Nicht** geprüft, weil es nur im Auto geht:
   der 0 gut lesbar ist;
 - was das graue Symbol rechts neben „330“ ist, das jetzt abgedeckt wird (im Foto im Stand zu sehen);
 - ob BMWs Nadel innen nicht doch ein Stück aus dem Ring herausragt (Zeigerlänge aus dem Nachtfoto);
-- ob der Zeiger quer über das Band (radial) mit der gerade abgeschnittenen Spitze im Auto so aussieht wie in der
-  Vorschau, vor allem bei ausgeschaltetem Motor (Tempo und Drehzahl 0) und oben am Skalenende, wo er jetzt deutlich
-  anders steht als die Teilstriche;
 - wie der G42 Sport Individual meldet (Comfort und Sport sind aus den Logs bekannt) und ob es am Namen erkannt wird;
   sonst den Chip einmal lang drücken. Bis das klappt, zeigt der Standard „Nur in Sport Individual“ die M-Anzeige
   nicht (dann „Immer“ wählen);
 - ob Chips und Kacheln auf dem Touchscreen und mit dem iDrive-Knopf ankommen und lang drücken klappt (sonst ganz
   unten in den Einstellungen „Fahrmodus anlernen“);
-- ob BMWs Unterkante im Auto genau dort liegt, wo die Linien der App jetzt enden (sonst ein kleiner Absatz);
+- ob BMWs Unterkante im Auto genau auf dem Ring der App liegt (sonst ein kleiner Absatz);
 - ob der Renderer des Kombis `u_fade` so animiert wie die Zeiger (Überblenden) und ob das Blinken des Schaltblitzes
   (ein Uniform alle 125 ms) gleichmäßig ankommt;
 - die Startanimation: ob der Renderer neue Bilder des Emblems 20× je Sekunde annimmt (dafür setzt die App die
   Bildrate der Bildebene kurz auf 20, unbekannt ob der Renderer das per `set` kennt) und wie flüssig der
-  Zeigerausschlag läuft (je 50 ms eine Animation);
+  Zeigerausschlag läuft;
 - ob `Vehicle2.statusVehiclePartType` im G42 den Diesel als `typeEngine` meldet (bis dahin: „Motor: Diesel“ fest
   einstellen); wie die Diesel-Skala bis 6 im Kombi wirkt;
 - ob das neue Layout (Ziffern, graue Linien, Schattenband nach dem G42-Foto) im Auto genau auf BMWs Skala liegt;
@@ -408,7 +495,7 @@ Meldung vollständig zu sehen ist, während die M-Anzeige stehen bleibt.
 | `apps/m_cluster/mfont.js` | eigene eckige Ziffernschrift der Skalen |
 | `apps/m_cluster/glow.js` | wie stark die Zeichen des Stillstands sind (gleich für Vorschau und Shader) |
 | `apps/m_cluster/emblem.js`, `png.js`, `emblem.png` | Emblem: Lage oben mittig, freie Zonen mit Emblem, PNG-Leser (Node 8, nur zlib); Vorlage für `emblem.png` erzeugt `node kit/tools/m_cluster_emblem.js` |
-| `apps/m_cluster/cluster.js` | Anbindung an den Cluster-Renderer: Ebenen, Animationen, Texte, Cut-outs, Status |
+| `apps/m_cluster/cluster.js` | Anbindung an den Cluster-Renderer: Ebenen, Takt der Zeiger, Cut-outs, Waze-Karte (`host`), Zwischenspeicher der Texturen (`FieldCache`), Status |
 | `apps/m_cluster/modes.js` | Fahrmodus erkennen (Name oder Zahl, `SIGNAL_…` = kein Wert), Auswahl der Fahrmodi, Anlernen je Modus (`drivemodes.json`) |
 | `apps/m_cluster/intro.js` | Startanimation: Ablauf des Zeigerausschlags, Bilder des Logos (Zoom, Lichtreflex) |
 | `apps/m_cluster/shift.js` | Schaltblitz: Stärke des Rots je Drehzahl, Blinken (gleich für Vorschau und Shader) |
@@ -417,6 +504,6 @@ Meldung vollständig zu sehen ist, während die M-Anzeige stehen bleibt.
 | `apps/m_cluster/main.js` | Signale, Fahrmodi, Motorart → Drehzahlskala (`scaleOf`, `kit/runtime/engine.js`), Sicherheitsregeln, Bildschirm |
 | `kit/tools/test_m_cluster.js` | Kurztest (unter 2 s, auch in `test_quick.js`) |
 | `kit/tools/m_cluster_sim.js` | Test-Simulator am PC: Regler für Tempo, Drehzahl, Größe und Lage, abspielbare Testfahrt (`node kit/tools/m_cluster_sim.js`, dann http://localhost:8792) |
-| `kit/tools/m_cluster_perf.js` | Messung: Zeigerverlauf einer Fahrt bei 60 Bildern/s (Verzug, Stocken, Sprünge, Ruck; 3–20 Meldungen/s, verspäteter Renderer) und Kosten je Meldung; `MK_PERF_APP=<Ordner>` misst eine andere Fassung |
+| `kit/tools/m_cluster_perf.js` | Messung: Zeigerverlauf einer Fahrt bei 60 Bildern/s (Takt der App mit eigener Uhrzeit) (Verzug, Stocken, Sprünge, Ruck; 3–20 Meldungen/s, verspäteter Renderer) und Kosten je Meldung; `MK_PERF_APP=<Ordner>` misst eine andere Fassung |
 | `kit/tools/m_cluster_icon.js` | erzeugt das App-Symbol `icon.png` (`--preview x.png`: groß auf dunklem und hellem Grund) |
 | `kit/tools/m_cluster_preview.js` | PC-Vorschau als PNG (`--drive`, `--diesel`, `--cid`, `--zones`, `--noEmblem`, `--rpmMax/--redline`, `--fitScale/--fitX/--fitY`, `--press eco`), `--webgl x.html [--shift 1]` führt die echten Shader im Browser aus |

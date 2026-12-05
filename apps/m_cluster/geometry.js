@@ -146,27 +146,30 @@ function outlineM(side) {
     return pts;
 }
 /**
- * Unten zeichnet die App nichts: die gerade Unterkante und die Stufe zur Mitte (Außen- und Innenlinie) zeigt BMW selbst.
- * Die Linien der App enden, wo der Ring CUT px über der Unterkante ist, die Deckfläche ebenso (dort laufen BMWs eigene
- * Linien darunter weiter, genau an derselben Stelle).
+ * Unten: Ring und Deckfläche reichen seit 1.5.0 bis auf BMWs Unterkante und CUT px darunter (bis 1.4.5 endeten sie 8 px
+ * darüber: zwischen 0 und 30 sah man dort BMWs eigene kleine Striche und seinen roten Zeiger in Ruhestellung). Außen- und
+ * Innenlinie laufen unten waagrecht bis unter "km/h" (bis zur Grenze der Deckfläche, bottomX); rechts davon, unter dem
+ * Verkehrszeichen und an der Stufe zur Mitte, zeigt die Unterkante weiter nur BMW (an derselben Stelle).
  */
-const CUT = 8;
-/** Linienzug ab der Stelle, an der er zuerst höchstens bis y0 reicht (gespiegelte Koordinaten, mit Schnittpunkt) */
-function fromAbove(pts, y0) {
+const CUT = -4;
+/** Linienzug ab der Stelle, an der er zuerst höchstens bis x0 reicht (gespiegelte Koordinaten, mit Schnittpunkt) */
+function fromLeftOf(pts, x0) {
     for (let i = 0; i < pts.length; i++) {
-        if (pts[i][1] > y0) continue;
+        if (pts[i][0] > x0) continue;
         if (!i) return pts.slice();
-        const a = pts[i - 1], b = pts[i], f = (a[1] - y0) / (a[1] - b[1]);
-        return [[a[0] + (b[0] - a[0]) * f, y0]].concat(pts.slice(i));
+        const a = pts[i - 1], b = pts[i], f = (a[0] - x0) / (a[0] - b[0]);
+        return [[x0, a[1] + (b[1] - a[1]) * f]].concat(pts.slice(i));
     }
     return [];
 }
-/** Außenlinie, die die App zeichnet (gespiegelte Koordinaten): ohne Unterkante und Stufe */
-function ringM(side) { return fromAbove(outlineM(side).slice(2), M.BOTTOM[side] - CUT); }
-/** Innenlinie, die die App zeichnet: RIM px innen, ebenso ohne Unterkante */
-function innerRingM(side) { return fromAbove(offset(outlineM(side).slice(2), RIM), M.BOTTOM[side] - CUT); }
+/** x (gespiegelt), bis zu dem unten Linien und Deckfläche der App reichen: dort trifft die Grenze zur Mitte die Unterkante */
+function bottomX(side) { const e = offset(M.PANEL_EDGE, -PANEL_MARGIN), last = e[e.length - 1]; return last[0] + 0.18 * (M.BOTTOM[side] - CUT - last[1]); }
+/** Außenlinie, die die App zeichnet (gespiegelte Koordinaten): unten bis bottomX, ohne Stufe */
+function ringM(side) { return fromLeftOf(outlineM(side).slice(2), bottomX(side)); }
+/** Innenlinie, die die App zeichnet: RIM px innen, ebenso */
+function innerRingM(side) { return fromLeftOf(offset(outlineM(side).slice(2), RIM), bottomX(side)); }
 /*
- * Deckfläche (gespiegelte Koordinaten): der Ring bis CUT px über BMWs Unterkante, dazu innen die eigene Seitenfläche
+ * Deckfläche (gespiegelte Koordinaten): der Ring bis -CUT px unter BMWs Unterkante, dazu innen die eigene Seitenfläche
  * (panelM) bis an BMWs schräge Kante (meas.PANEL_EDGE, PANEL_MARGIN px darüber hinaus: BMWs graue / orange Fläche und
  * sein Zeiger darauf verschwinden ganz). Ihre Grenze zur Mitte (edgeM): vom Endwert oben (rechts neben seiner Ziffer:
  * dahinter schiene sonst BMW durch die Ziffer) an BMWs Kante entlang nach unten und unten steil bis auf die
@@ -179,7 +182,7 @@ function edgeM(side) {
     // oben eng um die Ziffer des Endwerts herum (abgerundet, kein Kasten), dann schräg zu BMWs Kante
     return [[830, 121], [845, 135], [TOP_X, 152], [TOP_X, 170], [846, 184]].concat(e, [[last[0] + 0.18 * (b - last[1]), b]]);
 }
-function coverM(side) { return ringM(side).concat(edgeM(side)); }
+function coverM(side) { return [[bottomX(side), M.BOTTOM[side] - CUT]].concat(ringM(side), edgeM(side)); }
 /** eigene Seitenfläche (gespiegelte Koordinaten): die Zifferblattfläche, soweit sie in der Deckfläche liegt */
 function panelM(side) {
     const f = FACE_M[side === 'R' ? 'R' : 'L'], e = edgeM(side), yb = f[0][1], yt = f[f.length - 1][1];

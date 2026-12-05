@@ -15,9 +15,10 @@
  * Werte während der Fahrt).
  *
  * Wo es gezeichnet wird:
- *   - im Kombi über den Cluster-Renderer aus dem Store (cluster.js), flüssig: die Zeiger animiert der Renderer des
- *     Kombis selbst zwischen den Meldungen des Autos (motion.js: weich, auch wenn das Auto nur wenige Werte je
- *     Sekunde meldet);
+ *   - im Kombi über den Cluster-Renderer aus dem Store (cluster.js), flüssig: die App rechnet die Zeiger zwischen den
+ *     Meldungen des Autos selbst weich weiter (motion.js) und setzt sie im eigenen Takt (16 ms); die Bilder der
+ *     Instrumente legt sie schon beim Start verborgen an (aus dem Zwischenspeicher im Datenordner), der erste Wechsel
+ *     ist dann sofort da. Mit Waze on Cluster liegt dessen Karte im Vollbild hinter den Instrumenten (Einstellung "map");
  *   - auf dem Bildschirm des Head Units (ui.js, 1600 x 520 wie Sound Drive): Reiter "Status" neben "Settings", links
  *     der Status, rechts die Fahrmodi als Chips und Kacheln der häufigsten Einstellungen (kein zweites Kombi).
  *
@@ -25,7 +26,9 @@
  *   - BMWs Kontrollleuchten und die Mitte (Check-Control, Karte, Hinweise) bleiben frei: dort zeichnet die App nie,
  *     und Cut-outs des Cluster-Renderers halten auch andere Apps fern. Einzige Ausnahme: das Emblem oben in der
  *     Mitte (abschaltbar); die freie Mitte beginnt dann direkt darunter. Außerhalb der Instrumente ist die Fläche
- *     durchsichtig (Einstellung "Hintergrund").
+ *     durchsichtig (Einstellung "Hintergrund"). Die Waze-Karte (Einstellung "map", Standard an, nur mit Waze on
+ *     Cluster und einem Cluster-Renderer mit Hosting) liegt auch in der Mitte, nie über den Kontrollleuchten; bei einer
+ *     neuen Check-Control-Meldung ist sie 20 s weg (Kombi.pauseMap), die Mitte frei.
  *   - Neue Check-Control-Meldung: sie erscheint in der freien Mitte, die M-Anzeige bleibt (Standard). Wahlweise
  *     (Einstellung "ccHold" 10-120 s) tritt die App für eine Weile ganz zurück, BMWs
  *     eigene Anzeige kommt zurück. Während einer Warnung sperrt das Kombi die Fläche ohnehin selbst.
@@ -41,7 +44,7 @@ const { Kombi } = require('./cluster');
 const Modes = require('./modes');
 const Ui = require('./ui');
 
-const VERSION = '1.4.5';
+const VERSION = '1.5.0';
 const FES = 'de.bmw.infotainment.drivingexcitement.FES';
 const CCM = 'de.bmw.infotainment.checkcontrol.CheckControlMaster';
 const STALE_MS = 2500;
@@ -90,6 +93,7 @@ function makeCore(host) {
             smooth: settings.get('smooth') || 'anim',
             emblem: settings.get('emblem') !== 'off',
             shift: settings.get('shift') || 'flash',
+            map: settings.get('map') === 'off' ? 'off' : 'full',
             // Feinjustage der Einpassung auf BMWs Bögen (Standard: vermessen)
             fit: { scale: Number(settings.get('fitScale')) || 116, x: Number(settings.get('fitX')) || 0, y: Number(settings.get('fitY')) || 0 },
         };
@@ -157,7 +161,9 @@ function makeCore(host) {
         if (fresh > 0) {
             // Standard "Nie": die Meldung erscheint in der freien Mitte (Cut-out), die M-Anzeige bleibt
             const hold = Number(settings.get('ccHold')) || 0;
-            if (hold <= 0) { log.info('Check-Control: ' + fresh + ' neue Meldung(en), sichtbar in der freien Mitte; M-Anzeige bleibt'); return; }
+            // liegt die Waze-Karte in der Mitte, geht sie für 20 s weg (die Mitte ist dann wieder frei, mit Cut-out)
+            const paused = kombi.pauseMap();
+            if (hold <= 0) { log.info('Check-Control: ' + fresh + ' neue Meldung(en), sichtbar in der freien Mitte; M-Anzeige bleibt' + (paused ? ', Waze-Karte 20 s weg' : '')); return; }
             const s = Math.max(5, hold);
             cc.holdUntil = now() + s * 1000;
             log.info('Check-Control: ' + fresh + ' neue Meldung(en)' + (first ? ' beim Start' : '') + ', Kombi für ' + s + ' s an BMW');
@@ -208,7 +214,9 @@ function makeCore(host) {
         kombi.show(show, show || soft, show && !was ? introKind() : null);
     }
 
-    const kombi = new Kombi({ log, app: 'm_cluster', opts });
+    const kombi = new Kombi({ log, app: 'm_cluster', opts, cacheDir: host.dataDir });
+    // gleich verbinden und alles unsichtbar anlegen: der erste Wechsel in die M-Anzeige ist dann sofort da
+    setTimeout(() => { try { kombi.prepare(); } catch (e) { log.warn('Kombi vorbereiten: ' + e.message); } }, 1500);
     function changed(kind) {
         if (!state.show) return;
         kombi.update(snapshot(), kind || 'live');
@@ -265,7 +273,7 @@ function makeCore(host) {
         return t.title.charAt(0) + t.title.slice(1).toLowerCase() + ': ' + Ui.tileText(t, settings.get(key));
     }
     settings.onChange((k) => {
-        if (['rpmMax', 'redline', 'engine', 'background', 'smooth', 'emblem', 'fitScale', 'fitX', 'fitY'].indexOf(k) >= 0) kombi.reconfigure();
+        if (['rpmMax', 'redline', 'engine', 'background', 'smooth', 'emblem', 'fitScale', 'fitX', 'fitY', 'map'].indexOf(k) >= 0) kombi.reconfigure();
         if (k === 'rpmMax' || k === 'redline' || k === 'engine') demoRedline();
         decide();
     });

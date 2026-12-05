@@ -11,9 +11,17 @@
  *   - Cut-outs über den freien Zonen (links, rechts: Kontrollleuchten; Mitte, mit Emblem erst darunter): dort zeichnet keine Ebene des
  *     Renderers, auch keine einer anderen App.
  * Alles andere ist durchsichtig: Digitaltempo, Gang, Tank, Öl, Reichweite, Uhrzeit usw. zeigt BMW selbst.
- * Je Meldung des Autos geht nur eine Animation je Zeiger hinaus (motion.js: eine weiche Kurve von der jetzigen Stelle
- * mit der jetzigen Geschwindigkeit zum neuen Wert, etwas länger als der Abstand der Meldungen, als wenige Schlüssel);
- * der Renderer des Kombis spielt sie mit seiner Bildrate ab. Wie oft das Auto neue Werte meldet, steht minütlich im Protokoll.
+ * Zeiger "flüssig" (seit 1.5.0): je Meldung des Autos eine weiche Kurve (motion.js: von der jetzigen Stelle mit der
+ * jetzigen Geschwindigkeit zum neuen Wert, etwas länger als der Abstand der Meldungen); die App rechnet daraus im
+ * eigenen Takt (FRAME_MS, nur solange sich ein Zeiger bewegt) die Stelle und setzt u_nd. Bis 1.4.x ging je Meldung eine
+ * Animation an den Renderer, die die laufende ersetzte; bei 45 Tempo-Meldungen je Sekunde ruckelte das im Auto.
+ * Wie oft das Auto neue Werte meldet, steht minütlich im Protokoll.
+ * Die Texturen sind teuer zu rechnen (im Auto 4-5 s): prepare() legt alles schon beim Start der App verborgen an, und
+ * FieldCache hält sie im Datenordner (beim nächsten Start nur Lesen).
+ * Waze-Karte (Waze on Cluster, Einstellung map): mit cr.host holt sich die App deren Bild in die Fläche, im Vollbild
+ * (MAP, ohne die Zonen der Kontrollleuchten) hinter den Instrumenten; der Cut-out der Mitte ist dann weg (er schnitte
+ * ein Loch in die Karte). Neue Check-Control-Meldung (pauseMap): Karte MAP_CC_MS weg, Mitte frei. Verborgen oder neu
+ * angelegt: freigegeben, sie geht zurück in BMWs Kartenbereich.
  *
  * Sichtbar oder nicht entscheidet die App (main.js, show(on, fade)); verborgen gibt der Renderer die Fläche nach
  * kurzer Zeit frei, BMWs eigene Anzeige kommt zurück. Während einer Warnung sperrt das Kombi die Fläche ohnehin selbst.
@@ -21,7 +29,7 @@
  * (roter Bereich, Emblem) wechseln in der Mitte davon. Ohne fade (Sicherheit: Check-Control, Daten weg) sofort.
  * Schaltblitz (shift.js): u_shift der Drehzahl, im Blinken mit eigenem Takt.
  * Startanimation (intro.js, show(true, fade, intro)): beim Erscheinen ein eigener Takt (je T.frame ms): neue Bilder des
- * Emblems und (nur 'full') Zeigeranimationen von der jetzigen Stelle zum Ausschlag; Meldungen des Autos warten so lang.
+ * Emblems und (nur 'full') Zeigerbewegungen von der jetzigen Stelle zum Ausschlag; Meldungen des Autos warten so lang.
  * Fährt das Auto los oder kommt verborgen, endet sie sofort.
  *
  * Der Client ist nicht Teil der App: er wird zur Laufzeit von dort geladen, wohin das Werkzeug ihn installiert, und
@@ -48,6 +56,18 @@ const RETRY_MS = 30000;
 const FADE_MS = 400;
 const BLINK_MS = 1000 / Shift.HZ / 2;
 const KEY_MS = 40;          // höchstens so weit liegen die Schlüssel einer Zeigerbewegung auseinander
+// Zeiger "flüssig": die App rechnet die weiche Bewegung (motion.js) selbst und setzt u_nd alle FRAME_MS direkt (bis 1.4.5
+// schickte sie je Meldung eine Animation; im Auto kam das Tempo 45x je Sekunde, jede Meldung ersetzte die laufende
+// Animation, und "direkt" sah ruhiger aus als "flüssig")
+const FRAME_MS = 16;
+// Waze-Karte (Waze on Cluster) im Vollbild hinter den Instrumenten, genau wie FullView von Cockpit+ (Hyperionism/
+// idrive7-cockpit-plus, overlay_renderer.js _fullviewHostRect): 1632 breit in der Mitte (x 144-1776, die Zonen der
+// Kontrollleuchten bleiben frei), y 76-616 (darunter BMWs Leiste mit Reichweite, Uhr, Gang). Mit den Fassungen von
+// Cockpit+ (Waze on Cluster 2.9.5, tex_size 1632x720) ist das Bild 1:1, mit dem normalen Waze on Cluster (1088x480)
+// hochgezogen. Kann der Renderer die Karte weich ausblenden (host_mask, Fassung von Cockpit+), mit mask_mode 1 und
+// FEATHER px Saum wie dort.
+const MAP = { x: 144, y: 76, w: 1632, h: 540, H: 720, feather: 52 };
+const MAP_CC_MS = 20000;   // so lange ist die Karte nach einer neuen Check-Control-Meldung weg (die Mitte frei für BMW)
 const STATS_MS = 60000;     // so oft: Meldungen je Sekunde ins Protokoll
 
 /** Root gehört die Datei und ihr Ordner, und nur root darf sie schreiben */
@@ -80,6 +100,50 @@ class Tween {
     go(t, to, dur) { this.from = this.now(t); this.to = to; this.t0 = t; this.dur = dur; return this.from; }
 }
 
+/**
+ * Zwischenspeicher der vorberechneten Bilder (fields.js) im Datenordner der App: Rechnen kostet im Head Unit einige
+ * Sekunden (im Auto 4-5 s für alle vier), Lesen nur Millisekunden. Schlüssel: Skala, Einpassung, Emblem und ein
+ * Fingerabdruck der Zeichen-Dateien (ändert sich die Zeichnung mit einem Update, wird neu gerechnet). Höchstens KEEP
+ * Dateien; das Schreiben (wenige ms) fällt neben dem Rechnen nicht ins Gewicht.
+ */
+const crypto = require('crypto');
+const DRAW_FILES = ['art.js', 'view.js', 'geometry.js', 'meas.js', 'fields.js', 'mfont.js', 'glow.js'];
+class FieldCache {
+    constructor(dir, log) {
+        this.dir = path.join(dir, 'fields'); this.log = log; this.hits = 0; this.made = 0; this.KEEP = 12;
+        const h = crypto.createHash('md5');
+        DRAW_FILES.forEach((f) => { try { h.update(fs.readFileSync(path.join(__dirname, f))); } catch (e) { h.update(f); } });
+        this.print = h.digest('hex').slice(0, 10);
+    }
+    file(kind, side, o) {
+        const k = JSON.stringify([this.print, kind, side, o.rpmMax, o.redline, o.fit || null, !!o.emblem]);
+        return path.join(this.dir, kind + '_' + side + '_' + crypto.createHash('md5').update(k).digest('hex').slice(0, 16) + '.r8');
+    }
+    get(kind, side, o, make) {
+        const f = this.file(kind, side, o);
+        try {
+            const b = fs.readFileSync(f), w = b.readUInt32LE(0), h = b.readUInt32LE(4);
+            if (b.length === 8 + w * h && w > 0 && h > 0) { this.hits++; return { w, h, pixels: b.slice(8) }; }
+        } catch (e) { /* nicht da */ }
+        const r = make();
+        this.made++;
+        try {
+            if (!exists(this.dir)) fs.mkdirSync(this.dir);
+            const head = Buffer.alloc(8); head.writeUInt32LE(r.w, 0); head.writeUInt32LE(r.h, 4);
+            fs.writeFileSync(f, Buffer.concat([head, Buffer.from(r.pixels.buffer, r.pixels.byteOffset, r.pixels.length)]));
+            this._trim();
+        } catch (e) { this.log.warn('kombi: Zwischenspeicher ' + e.message); }
+        return r;
+    }
+    _trim() {
+        try {
+            const list = fs.readdirSync(this.dir).filter((n) => /\.r8$/.test(n)).map((n) => ({ n, t: fs.statSync(path.join(this.dir, n)).mtime.getTime() }));
+            list.sort((a, b) => b.t - a.t).slice(this.KEEP).forEach((x) => { try { fs.unlinkSync(path.join(this.dir, x.n)); } catch (e) { /* weg */ } });
+        } catch (e) { /* egal */ }
+    }
+    summary() { return 'Bilder ' + this.hits + ' gespeichert, ' + this.made + ' neu gerechnet'; }
+}
+
 class Kombi {
     /** o: log, app (Name für den Renderer), opts() -> { rpmMax, redline, bg, smooth, emblem, fit: { scale, x, y } } */
     constructor(o) {
@@ -103,7 +167,14 @@ class Kombi {
         this.fadeT = []; this.fxOn = false;
         this.shift = { v: 0, rpm: 0, blink: null };
         this.intro = null; this.introNext = null; this.lastSt = { speed: 0, rpm: 0 };
+        this.frameT = null; this.sent = { L: null, R: null };
+        this.cache = o.cacheDir ? new FieldCache(o.cacheDir, this.log) : null;
+        this.map = { hosted: false, pausedUntil: 0, timer: null, state: '', reason: '' };
     }
+
+    /** Verbinden und alles unsichtbar anlegen, bevor es gebraucht wird (beim Start der App): der erste Wechsel in die
+     * M-Anzeige ist dann sofort da (im Auto dauerte das Anlegen beim ersten Wechsel 4-5 s) */
+    prepare() { if (!this.cr) this._connect(); }
 
     /** Zeigen (true) oder BMW die Fläche lassen (false); fade: weich über- statt sofort umblenden */
     show(on, fade, intro) {
@@ -148,6 +219,12 @@ class Kombi {
             if (state !== was) this.log.info('kombi: Fläche ' + state + (holder ? ' (' + holder + ')' : '') + (reason ? ': ' + reason : ''));
         }));
         cr.on('layer', (ref, state, reason) => { this.layerState[ref] = { state, reason }; });
+        cr.on('hosting', (target, ev) => this._safe('hosting', () => {
+            if (target !== 'map' || !ev) return;
+            const st = ev.state || '', why = ev.reason || '';
+            if (st !== this.map.state || why !== this.map.reason) this.log.info('kombi: Waze-Karte ' + (st === 'live' ? 'im Kombi' : 'wartet') + (why ? ': ' + why : ''));
+            this.map.state = st; this.map.reason = why;
+        }));
         cr.on('refused', (op, ref, reason) => this._safe('refused', () => {
             this.refused = { op, ref, reason, at: this.clock() };
             this.log.warn('kombi: abgelehnt ' + (op || '?') + (ref ? ' (' + ref + ')' : '') + ': ' + (reason || '?'));
@@ -171,7 +248,7 @@ class Kombi {
         // je Seite: zwei Texturen und eine Effektebene, eingepasst auf BMWs Bögen (screenRect)
         ['L', 'R'].forEach((s) => {
             const R = Gm.screenRect(s, o).scr;
-            const am = asset(F.mask(s, o)), ab = asset(F.band(s, o));
+            const am = asset(this._field('mask', s, o)), ab = asset(this._field('band', s, o));
             if (!am || !ab) { this.log.warn('kombi: Texturen ' + s + ' nicht angelegt'); return; }
             const fx = cr.effect({ target: TARGET, klass: 'content', z: 0, x: R.x, y: R.y, w: R.w, h: R.h, fs: Sh.fragment(s, o), visible: vis, contend: true });
             if (!fx) { this.log.warn('kombi: Effektebene ' + s + ' nicht angelegt'); return; }
@@ -207,9 +284,18 @@ class Kombi {
         this.refs = refs;
         this.visible = vis;
         this.built = this._key(o);
+        this.sent = { L: null, R: null };
+        this.map.hosted = false;
         this._zones();
+        this._mapSync();
         if (vis && this.introNext) this._introStart();
-        this.log.info('kombi: Ebenen angelegt (' + (Date.now() - t0) + ' ms)');
+        this.log.info('kombi: Ebenen angelegt (' + (Date.now() - t0) + ' ms' + (this.cache ? ', ' + this.cache.summary() : '') + ')');
+    }
+
+    /** vorberechnetes Bild (fields.js), aus dem Zwischenspeicher im Datenordner, sonst gerechnet und dort abgelegt */
+    _field(kind, side, o) {
+        const make = () => (kind === 'mask' ? F.mask(side, o) : F.band(side, o));
+        return this.cache ? this.cache.get(kind, side, o, make) : make();
     }
 
     /** was ein neues Anlegen braucht: Skala, Einpassung, Emblem */
@@ -218,7 +304,71 @@ class Kombi {
     /** Cut-outs über den freien Zonen (Kontrollleuchten links und rechts, die Mitte; mit Emblem erst darunter) */
     _zones() {
         if (!this.cr) return;
-        Emblem.zones(this.opts()).forEach((z) => this.cr.cutout(TARGET, { x: z.x, y: z.y, w: z.w, h: z.h }, z.id));
+        // liegt die Waze-Karte in der Mitte, schnitte der Cut-out der Mitte ein Loch hinein: dann ist er weg (neue
+        // Check-Control-Meldung: die Karte geht für MAP_CC_MS, der Cut-out kommt zurück, pauseMap)
+        Emblem.zones(this.opts()).forEach((z) => {
+            if (z.name === 'Mitte' && this.map.hosted) this.cr.cutout(TARGET, { w: 0, h: 0 }, z.id);
+            else this.cr.cutout(TARGET, { x: z.x, y: z.y, w: z.w, h: z.h }, z.id);
+        });
+    }
+
+    /** Soll die Waze-Karte jetzt in der M-Anzeige liegen? (Einstellung, der Renderer kann es, M-Anzeige zu sehen, keine Pause) */
+    _mapWanted() {
+        const o = this.opts();
+        return !!(this.refs && this.cr && this.ready && this.visible && o.map === 'full' && this.cr.hostLayers && this.clock() >= this.map.pausedUntil);
+    }
+    /** Karte hosten oder freigeben (sie geht dann zurück in BMWs Kartenbereich, wo Waze on Cluster sie sonst zeigt) */
+    _mapSync() {
+        if (!this.cr) return;
+        const want = this._mapWanted();
+        if (want === this.map.hosted) return;
+        if (want) {
+            const ok = this.cr.host(TARGET, this._mapRect());
+            if (ok === false) return;
+            this.map.hosted = true;
+            this.log.info('kombi: Waze-Karte im Vollbild angefordert');
+        } else {
+            this.cr.unhost('map');
+            this.map.hosted = false; this.map.state = '';
+            this.log.info('kombi: Waze-Karte zurück in BMWs Kartenbereich');
+        }
+        this._zones();
+    }
+    /** Größe der Karte, wie der Renderer sie meldet (targets "map:WxH"; normal 1088x480, mit Cockpit+ größer) */
+    _mapSource() {
+        const m = /(?:^|,)\s*map\s*:\s*(\d+)x(\d+)/i.exec(String((this.cr && this.cr.targets) || ''));
+        const w = m ? parseInt(m[1], 10) : 0, h = m ? parseInt(m[2], 10) : 0;
+        return w >= 64 && h >= 32 ? { w, h } : { w: 1088, h: 480 };
+    }
+    /** Auftrag an den Renderer: wo die Karte liegt und welcher Teil davon (wie Cockpit+: das Bild steht für die Höhe
+     * 0-720 des Kombis, gezeigt wird y 76-616, die Breite ganz; so bleibt das Seitenverhältnis) */
+    _mapRect() {
+        const ms = this._mapSource();
+        const sy = Math.max(0, Math.min(ms.h - 32, Math.floor(ms.h * MAP.y / MAP.H) & ~1));
+        const sh = Math.max(32, Math.min(ms.h - sy, Math.floor(ms.h * MAP.h / MAP.H) & ~1));
+        const r = { target: 'map', x: MAP.x, y: MAP.y, w: MAP.w, h: MAP.h, src_x: 0, src_y: sy, src_w: ms.w, src_h: sh, shown: 1 };
+        if (this.cr && this.cr.hostMask) { r.mask_mode = 1; r.mask_feather = MAP.feather; }
+        return r;
+    }
+    /** Neue Check-Control-Meldung: die Karte für ms weg (die Mitte ist wieder frei, mit Cut-out), danach wieder da */
+    pauseMap(ms) {
+        if (!this.cr) return false;
+        const was = this.map.hosted;
+        this.map.pausedUntil = this.clock() + (ms || MAP_CC_MS);
+        if (this.map.timer) this.timer.clear(this.map.timer);
+        this.map.timer = this.timer.set(() => this._safe('karte', () => { this.map.timer = null; this._mapSync(); }), (ms || MAP_CC_MS) + 20);
+        this._mapSync();
+        return was;
+    }
+    /** Für die Statuszeile: Zustand der Waze-Karte oder '' */
+    mapStatus() {
+        const o = this.opts();
+        if (o.map !== 'full') return '';
+        if (this.cr && this.ready && !this.cr.hostLayers) return 'Waze-Karte: Cluster-Renderer zu alt (Hosting fehlt)';
+        if (this.clock() < this.map.pausedUntil) return 'Waze-Karte: Pause (Check-Control)';
+        if (!this.map.hosted) return '';
+        const ms = this._mapSource();
+        return this.map.state === 'live' ? 'Waze-Karte im Kombi (' + ms.w + 'x' + ms.h + ')' : 'Waze-Karte wartet' + (this.map.reason ? ' (' + this.map.reason + ')' : '');
     }
 
     /** Einstellungen geändert: Skala oder Einpassung -> alles neu, sonst nur Uniforms */
@@ -232,9 +382,13 @@ class Kombi {
             return;
         }
         ['L', 'R'].forEach((s) => { if (this.refs.fx[s]) this.cr.uniform(this.refs.fx[s], 'u_bg', [o.bg ? 1 : 0]); });
+        this._mapSync();
     }
 
     _dropAll() {
+        this._frameStop();
+        if (this.map.hosted && this.cr) { try { this.cr.unhost('map'); } catch (e) { /* weg */ } }
+        this.map.hosted = false;
         this._introStop(false);
         this._stopFade();
         this._blink(false);
@@ -262,7 +416,7 @@ class Kombi {
         if (on === this.visible || !this.refs) return;
         this.visible = on;
         this._stopFade();
-        if (!on) { this._blink(false); this._introStop(true); }
+        if (!on) { this._blink(false); this._introStop(true); this._frameStop(); }
         if (!fade || this.opts().smooth === 'direct') {
             this._fade(1, 0);
             this._setFx(on);
@@ -277,6 +431,8 @@ class Kombi {
             this._later(FADE_MS + 30, () => this._setFx(false));
         }
         this.log.info('kombi: ' + (on ? 'gezeigt' : 'verborgen, BMWs Anzeige zurück') + (fade ? ' (überblendet)' : ''));
+        this._mapSync();
+        if (on) this._frameGo();
         if (on && this.introNext) this._introStart();
     }
 
@@ -377,17 +533,39 @@ class Kombi {
         return v;
     }
 
-    /** Zeiger side ('L' / 'R') weich zum Skalenanteil f, in dur ms (motion.js); eine Animation von u_nd */
+    /** Zeiger side ('L' / 'R') weich zum Skalenanteil f, in dur ms (motion.js); die Stellen dazwischen rechnet der Takt
+     * (_frame) und setzt u_nd selbst: Animationen im Renderer, je Meldung ersetzt, ruckelten im Auto (bis 1.4.x) */
     _move(side, f, dur) {
         const fx = this.refs && this.refs.fx[side], g = this.gl[side];
         if (!fx || !g) return;
         const o = this.opts(), now = this.clock(), r2 = (x) => Math.round(x * 100) / 100;
         f = Math.max(0, Math.min(1, f));
-        if (o.smooth === 'direct') { g.jump(now, f); this.cr.uniform(fx, 'u_nd', this._nd(side, f, o).map(r2)); return; }
-        const keys = g.go(now, f, dur, KEY_MS).map((k) => [Math.round(k[0])].concat(this._nd(side, k[1], o).map(r2)));
-        const id = side + 'nd';
-        this.anim[id] = this.cr.animate(fx, { property: 'uniform', name: 'u_nd', anim: this.anim[id], keys });
+        if (o.smooth === 'direct') { g.jump(now, f); this.sent[side] = f; this.cr.uniform(fx, 'u_nd', this._nd(side, f, o).map(r2)); return; }
+        g.go(now, f, dur, KEY_MS);
+        this._frameGo();
     }
+    /** Takt starten, solange sich ein Zeiger bewegt (läuft er schon, setzt das nächste Bild die neue Bewegung fort: ein Bild
+     * zusätzlich je Meldung brächte nur mehr Befehle, der Renderer zeigt ohnehin das letzte je Bild) */
+    _frameGo() { if (!this.frameT && this._frame()) this.frameT = this.timer.every(() => this._safe('takt', () => this._frame()), FRAME_MS); }
+    /** ein Bild der Zeiger: beide auf ihre Stelle der weichen Bewegung zur jetzigen Zeit (nur, wenn sie sich bewegt haben);
+     * true, solange einer noch unterwegs ist */
+    _frame() {
+        if (!this.refs || !this.cr || !this.visible) { this._frameStop(); return false; }
+        const o = this.opts(), now = this.clock(), r2 = (x) => Math.round(x * 100) / 100;
+        let moving = false;
+        ['L', 'R'].forEach((s) => {
+            const fx = this.refs.fx[s], g = this.gl[s];
+            if (!fx || !g) return;
+            if (now < g.t0 + g.D) moving = true;
+            const p = g.pos(now);
+            if (this.sent[s] !== null && Math.abs(p - this.sent[s]) < 0.00005) return;
+            this.sent[s] = p;
+            this.cr.uniform(fx, 'u_nd', this._nd(s, p, o).map(r2));
+        });
+        if (!moving) this._frameStop();
+        return moving;
+    }
+    _frameStop() { if (this.frameT) { this.timer.stop(this.frameT); this.frameT = null; } }
 
     /** neue Werte je Sekunde (geänderte Meldungen) und ihr Abstand (Median, längster) ins Protokoll, solange die M-Anzeige zu sehen ist */
     _stats(now) {
@@ -445,12 +623,16 @@ class Kombi {
         if (this.refused && this.clock() - this.refused.at < 30000) return { kind: 'error', text: 'Abgelehnt: ' + (this.refused.reason || this.refused.op) };
         const t = this.target.state;
         if (this.old) return { kind: 'wait', text: 'Cluster-Renderer veraltet: im Store auf 0.8.19 oder neuer aktualisieren' };
-        if (t === 'shown' || t === 'lingering') return { kind: 'on', text: 'Kombi: M-Anzeige aktiv' };
+        if (t === 'shown' || t === 'lingering') { const m = this.mapStatus(); return { kind: 'on', text: 'Kombi: M-Anzeige aktiv' + (m ? ' · ' + m : '') }; }
+        // Cockpit+ (außer im Kartenmodus "native") zeichnet selbst auf die ganze Fläche: nur eine App kann sie haben
+        if ((t === 'waiting' || t === 'parked') && /cockpit/i.test(this.target.holder)) return { kind: 'wait', text: 'Kombi belegt von Cockpit+: dort den Kartenmodus "Pure Stock (native)" wählen' };
         if (t === 'waiting' || t === 'parked') return { kind: 'wait', text: 'Kombi wartet' + (this.target.holder ? ' (Fläche belegt: ' + this.target.holder + ')' : '') + (this.target.reason ? ': ' + this.target.reason : '') };
         return { kind: 'wait', text: 'Kombi: ' + (t || 'warte auf Fläche') };
     }
 
     close() {
+        this._frameStop();
+        if (this.map.timer) { this.timer.clear(this.map.timer); this.map.timer = null; }
         this._introStop(false);
         this._stopFade();
         this._blink(false);
@@ -459,4 +641,4 @@ class Kombi {
     }
 }
 
-module.exports = { Kombi, Tween, loadClient, trusted, TARGET };
+module.exports = { Kombi, Tween, FieldCache, loadClient, trusted, TARGET, FRAME_MS, MAP };

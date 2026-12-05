@@ -4,7 +4,8 @@
  * Kits) und die PC-Vorschau (Software-Wiedergabe in ein PNG). Im Kombi zeichnet sie der Shader nach denselben Formeln.
  *
  * Nach dem Referenzfoto:
- *   - Zeiger: rote Leiste quer über das Band (radial zur Mitte C), mit Lichthof, die Spitze gerade abgeschnitten;
+ *   - Zeiger: rote Leiste quer über das Band (in Richtung der grauen Linien von den Strichen zu ihren Ziffern), mit
+ *     Lichthof, die Spitze gerade abgeschnitten;
  *   - zwischen Skalenanfang und Zeiger ein glänzend graues Band innen an der Kontur;
  *   - das rote Punktraster-Glühen liegt in der (sonst unsichtbaren) Zifferblattfläche, am Rand am hellsten, mit einer
  *     hell leuchtenden roten Kante, seitlich um den Zeiger herum auslaufend.
@@ -18,9 +19,9 @@ const Art = require('./art');
 const Glow = require('./glow');
 
 const add = (p, u, d) => [p[0] + u[0] * d, p[1] + u[1] * d];
-// vom Fuß an der Außenkontur radial zur Mitte C, quer über das Band bis an seinen inneren Rand (needleGeom); höchstens so
-// lang, die Ziffern und die durchsichtige Fläche kürzen ihn (needleLen). Bis 1.4.4 zeigte er wie die Teilstriche auf den
-// Zielpunkt (meas.PIVOT): unten am Skalenanfang lag er dann flach und schräg im Band, das wirkte unnatürlich
+// vom Fuß an der Außenkontur quer über das Band bis an seinen inneren Rand (needleGeom), seit 1.5.0 in Richtung der grauen
+// Linien von den großen Strichen zu ihren Ziffern (tickDir; 1.4.5-1.4.x radial zur Mitte C, davor auf den Zielpunkt
+// meas.PIVOT, der unten flach im Band lag); höchstens so lang, die Ziffern und die durchsichtige Fläche kürzen ihn (needleLen)
 const NEEDLE_LEN = { L: 110, R: 116 };
 
 /* ---------- graues Band von 0 bis zum Zeiger ----------
@@ -107,11 +108,12 @@ function insidePoly(p, poly) {
     }
     return c;
 }
-function needleFoot(side, aN) {
+function needleFoot(side, aN, maxK) {
+    const u = tickDir(side, aN, maxK);
     const cover = polys(side).cover, r0 = Gm.rc(aN, side) - Gm.RIM;
     for (let d = -NEEDLE_OUT; d < NEEDLE_IN; d += 1) {
         // der Fuß und der Anfang des Zeigers liegen in der Deckfläche (am Skalenende läuft der Zeiger sonst außen am Rand)
-        const p = Gm.at(aN, r0 - d, side), u = toCenter(p, side);
+        const p = Gm.at(aN, r0 - d, side);
         if (insidePoly(Gm.at(aN, r0 - d - 2, side), cover) && insidePoly([p[0] + u[0] * 3, p[1] + u[1] * 3], cover) && insidePoly([p[0] + u[0] * 14, p[1] + u[1] * 14], cover)) return p;
     }
     return Gm.at(aN, r0 - NEEDLE_IN, side);
@@ -179,14 +181,42 @@ function rayHit(p, u, poly, minT) {
     }
     return best;
 }                         // der Fuß liegt 8 px innerhalb der Innenlinie (auf Höhe der Bandkante)
-/** Einheitsvektor vom Punkt p zur Mitte C (rechts gespiegelt): radial, quer über das Band (es ist um C gerechnet) */
-function toCenter(p, side) {
-    const c = Gm.S(Gm.C, side), dx = c[0] - p[0], dy = c[1] - p[1], l = Math.hypot(dx, dy) || 1;
-    return [dx / l, dy / l];
+/**
+ * Richtung der grauen Linien von den großen Strichen zu ihren Ziffern (art.tickLine: von der Kerbe zur Mitte der Ziffer),
+ * je großem Strich [Winkel um C, Richtung in Grad (Bildschirm)]; einmal je Seite und Skala gerechnet. Die 0 zählt mit
+ * (zu ihr läuft keine Linie, aber ihre Ziffer steht genauso daneben).
+ */
+const TDIR = {};
+function tickDirs(side, maxK) {
+    const key = side + (side === 'R' ? maxK || 8 : '');
+    if (TDIR[key]) return TDIR[key];
+    const scale = side === 'R' ? 'rpm' : 'speed', ticks = side === 'R' ? Gm.rpmTicks(maxK || 8) : Gm.speedTicks(), byLabel = {};
+    Gm.labels(scale, maxK || 8).forEach((l) => { byLabel[l.label] = l; });
+    const out = [];
+    ticks.forEach((t) => {
+        if (!t.major || !byLabel[t.label]) return;
+        const a = Gm.angleOf(t.f, scale), p = Gm.at(a, Gm.rc(a, side) - Gm.RIM, side), tip = add(p, Gm.toPivot(p, side), 6.5), c = byLabel[t.label].c;
+        out.push([a, Math.atan2(c[1] - tip[1], c[0] - tip[0]) * 180 / Math.PI]);
+    });
+    // ohne Sprung über ±180 Grad
+    for (let i = 1; i < out.length; i++) { while (out[i][1] - out[i - 1][1] > 180) out[i][1] -= 360; while (out[i][1] - out[i - 1][1] < -180) out[i][1] += 360; }
+    return (TDIR[key] = out);
 }
-/** Zeiger zum Winkel aN: Fuß p0, Richtung u (radial zu C), Länge len (Bildschirm-px) */
+/** Einheitsvektor des Zeigers beim Winkel aN: wie die Linien der Striche zu ihren Ziffern, zwischen zwei großen Strichen
+ * gleitend übergeblendet (der Winkel fällt mit dem Skalenanteil: out[0] ist die 0) */
+function tickDir(side, aN, maxK) {
+    const T = tickDirs(side, maxK);
+    let d = T[0][1];
+    if (aN <= T[T.length - 1][0]) d = T[T.length - 1][1];
+    else for (let i = 0; i + 1 < T.length; i++) {
+        if (aN <= T[i][0] && aN >= T[i + 1][0]) { const k = (T[i][0] - aN) / (T[i][0] - T[i + 1][0]); d = T[i][1] + (T[i + 1][1] - T[i][1]) * k; break; }
+    }
+    const r = d * Math.PI / 180;
+    return [Math.cos(r), Math.sin(r)];
+}
+/** Zeiger zum Winkel aN: Fuß p0, Richtung u (wie die Linien der Striche zu ihren Ziffern), Länge len (Bildschirm-px) */
 function needleGeom(side, aN, maxK) {
-    const p0 = needleFoot(side, aN), u = toCenter(p0, side);
+    const k = side === 'R' ? maxK : 8, p0 = needleFoot(side, aN, k), u = tickDir(side, aN, k);
     // bis an den inneren Rand des Bands (dort beginnt die rote Linie zurück, wie im Foto), nicht weiter
     let toEdge = 20;
     for (let t = 20; t < 140; t += 1) {

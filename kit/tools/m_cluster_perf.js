@@ -9,7 +9,10 @@
  *    Sekunde, Zeitversatz, Pakete, Hänger der Ereignisschleife) in den echten Code (cluster.js) gegeben. Aus den
  *    Befehlen an den Cluster-Renderer (Attrappe) wird der Zeiger so nachgerechnet, wie ihn der Renderer abspielt
  *    (linear zwischen den Schlüsseln, danach stehen; wahlweise erst nach einer Verzögerung des Renderers), bei 60
- *    Bildern je Sekunde, und mit dem echten Wert verglichen (Winkel aus dem Fuß des Zeigers, u_nd, wie der Shader):
+ *    Bildern je Sekunde, und mit dem echten Wert verglichen (Winkel aus dem Fuß des Zeigers, u_nd, wie der Shader).
+ *    Modus anim (= flüssig): seit 1.5.0 rechnet die App den Zeiger selbst im Takt (FRAME_MS) und setzt u_nd; die Takte
+ *    laufen hier mit ihrer eigenen Uhrzeit. Modus direct: jede Meldung wird sofort gesetzt.
+ *    Kennzahlen:
  *      Verzug   (ms, beste Verschiebung), Fehler danach (Grad),
  *      Hänger   Bilder, in denen der Zeiger steht oder kriecht, obwohl er sich bewegen müsste (Ruckeln),
  *      Sprünge  Bilder mit einem Satz, viel größer als die Bewegung des echten Werts,
@@ -172,9 +175,17 @@ function run(sc, seed, opts) {
     const ev = messages(trip, seconds, sc, seed);
     const st = { speed: 0, rpm: 800 };
     let slow = 250, cpu = 0, calls = 0;
+    // Takte der App in zeitlicher Reihenfolge, jeder mit seiner eigenen Uhrzeit (die Zeiger rechnet die App je Takt)
     const tick = (t) => {
+        for (;;) {
+            let x = null;
+            timers.forEach((y) => { if (y.at <= t && (!x || y.at < x.at)) x = y; });
+            if (!x) break;
+            clk.t = Math.max(clk.t, x.at);
+            if (x.every) x.at += x.every; else timers.splice(timers.indexOf(x), 1);
+            x.fn();
+        }
         clk.t = t;
-        timers.slice().forEach((x) => { while (timers.indexOf(x) >= 0 && x.at <= t) { if (x.every) { x.at += x.every; x.fn(); } else { timers.splice(timers.indexOf(x), 1); x.fn(); } } });
     };
     ev.forEach((e) => {
         while (slow <= e.t) { tick(slow); k.update(st, 'slow'); slow += 250; }
