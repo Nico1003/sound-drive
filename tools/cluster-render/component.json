@@ -1,0 +1,68 @@
+{
+  "id": "cluster-render",
+  "kind": "tool",
+  "version": "0.8.1025",
+  "title": "Cluster-Renderer (M Kombi)",
+  "description": "Eigene Fassung des Cluster-Renderers für die M Kombi: Waze-Karte bis 1632 x 720 (Vollbild 1:1 scharf) und eine Maske, mit der die App die Karte genau auf ihr Innenfenster zuschneidet. Sonst wie das Original von robertnisipeanu (idrive-apps).",
+  "mguHmi": [
+    "ID7",
+    "ID8"
+  ],
+  "requires": {
+    "mgu-deploy": "0.4.0"
+  },
+  "uninstallable": true,
+  "files": [
+    {
+      "path": "cluster-render",
+      "from": "bin/cluster-render",
+      "mode": "0755"
+    },
+    {
+      "path": "cluster-render-idrive7",
+      "from": "bin/cluster-render-idrive7",
+      "mode": "0755"
+    },
+    {
+      "path": "cluster-render-idrive8",
+      "from": "bin/cluster-render-idrive8",
+      "mode": "0755"
+    },
+    {
+      "path": "cluster-render.conf",
+      "mode": "0644"
+    },
+    {
+      "path": "cluster_render_client.js",
+      "from": "js/cluster_render_client.js",
+      "mode": "0644"
+    },
+    {
+      "path": "cluster_render_text.js",
+      "from": "js/cluster_render_text.js",
+      "mode": "0644"
+    }
+  ],
+  "units": [
+    {
+      "name": "cluster-render.socket",
+      "from": "systemd/cluster-render.socket"
+    },
+    {
+      "name": "cluster-render.service",
+      "from": "systemd/cluster-render.service"
+    }
+  ],
+  "enable": [
+    {
+      "unit": "cluster-render.socket",
+      "target": "sockets.target"
+    }
+  ],
+  "recmgr": [
+    "cluster-render"
+  ],
+  "restart": [
+    "cluster-render.service"
+  ]
+}

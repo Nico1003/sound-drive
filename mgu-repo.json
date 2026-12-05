@@ -36,6 +36,28 @@
         "ID7",
         "ID8"
       ]
+    },
+    {
+      "id": "cluster-render",
+      "path": "tools/cluster-render",
+      "title": "Cluster-Renderer (M Kombi)",
+      "description": "Eigene Fassung des Cluster-Renderers für die M Kombi: Waze-Karte bis 1632 x 720 (Vollbild 1:1 scharf) und eine Maske, mit der die App die Karte genau auf ihr Innenfenster zuschneidet. Sonst wie das Original von robertnisipeanu (idrive-apps).",
+      "optional": true,
+      "uninstallable": true,
+      "mguHmi": [
+        "ID7"
+      ]
+    },
+    {
+      "id": "waze-on-cluster",
+      "path": "tools/waze-on-cluster",
+      "title": "Maps on cluster (M Kombi)",
+      "description": "Eigene Fassung von Waze on Cluster für die M Kombi: das Handy zeichnet die Karte in 1632 x 720, mit dem sicheren Bereich in der Mitte zwischen den Instrumenten. Bedient wird es mit der App Maps on cluster. Sonst wie das Original von robertnisipeanu (idrive-apps).",
+      "optional": true,
+      "uninstallable": true,
+      "mguHmi": [
+        "ID7"
+      ]
     }
   ]
 }
