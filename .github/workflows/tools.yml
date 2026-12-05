@@ -1,0 +1,37 @@
+# Baut unsere Fassung von cluster-render und waze-on-cluster (native/build.sh) und committet tools/ und
+# mgu-repo.json auf den Branch, von dem aus es läuft. Nur von Hand (Actions -> "Kombi-Werkzeuge bauen" -> Run workflow);
+# danach in GitHub Desktop "Pull origin".
+name: Kombi-Werkzeuge bauen
+
+on:
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "vorher die Tests von cluster-render laufen lassen"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Bauen
+        env:
+          MK_TEST: ${{ inputs.test && '1' || '0' }}
+          MK_WORK: ${{ runner.temp }}/mk
+        run: bash native/build.sh
+      - name: Committen
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add tools/cluster-render tools/waze-on-cluster mgu-repo.json
+          if git diff --cached --quiet; then echo "nichts geändert"; exit 0; fi
+          git commit -m "Kombi-Werkzeuge gebaut ($(node -p "require('./native/pins.json').commit.slice(0, 7)"))"
+          git push

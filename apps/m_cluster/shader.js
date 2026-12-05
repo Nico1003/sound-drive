@@ -6,14 +6,14 @@
  * Bildschirmauflösung; der Shader rechnet in Zeichenkoordinaten, alles skaliert so mit):
  *   u_mask  statische Zeichnung; Wert ab 1 = Deckfläche (schwarz, deckend), sonst durchsichtig
  *   u_band  das graue Band in voller Länge (gleichmäßig hell, nach innen dunkler)
+ *   u_veil  Deckkraft der Seitenfläche, wenn die Waze-Karte dahinter liegt (art.veil; nur gebunden mit Karte)
  * Je Bildpunkt rechnet der Shader nur (nach den Fotos von BMWs M-Kombi):
  *   - das Band bis zum Zeiger freigeben (nahe am Zeiger an seiner Linie, sonst am Winkel um C), zum Zeiger hin heller,
  *     am Anfang weich einblendend – wie view.js;
  *   - hinter dem Zeiger roten Schimmer im Band und die rote Linie am inneren Bandrand zurück (im Stand auch nach vorn);
  *   - den Zeiger: gleichmäßig rote, weich leuchtende Linie vom Fuß p0 in Richtung u bis an den Bandrand;
  *   - einen kleinen roten Schimmer an der Zeigerspitze, die gerade abgeschnitten endet.
- * Flüssig: u_nd animiert der Renderer des Kombis selbst zwischen den Meldungen des Autos (motion.js), als EINE Animation je
- * Zeiger: das Band rechnet seinen Winkel aus dem Fuß des Zeigers (u_nd.xy liegt im Winkel des Zeigers um C), so laufen
+ * Flüssig: u_nd setzt die App im eigenen Takt (cluster.js, motion.js), ein Wert je Zeiger: das Band rechnet seinen Winkel aus dem Fuß des Zeigers (u_nd.xy liegt im Winkel des Zeigers um C), so laufen
  * Zeiger und Band nie auseinander.
  * Sparsam (GPU des Head Units, 60 Bilder/s über 2 x 760 x 705 px): Winkel und Verlauf des Bands nur, wo das Band liegt
  * (u_band > 0), der Zeiger mit Lichthof und Schimmer nur im Kreis um seinen Fuß (Länge + 60 px; außerhalb sind beide
@@ -24,6 +24,7 @@
  *   u_bg    float 1: ganzes Rechteck schwarz (Testbild / Einstellung)
  *   u_fade  float 0..1 Deckkraft der ganzen Ebene (Ein- und Ausblenden beim Wechsel des Fahrmodus)
  *   u_shift float 0..1 Schaltblitz: das Band wird rot (shift.js; nur die Drehzahl nutzt es)
+ *   u_map   float 0..1 die Waze-Karte liegt dahinter: die Seitenfläche wird nach u_veil durchsichtig (0: deckend wie immer)
  *
  *   fragment(side, opts)        GLSL-Text
  *   needle(side, f, opts)       Uniform u_nd (und zur Prüfung u_na, den Winkel) zum Skalenanteil f
@@ -53,7 +54,7 @@ function fragment(side, o) {
     L.push('#ifdef GL_FRAGMENT_PRECISION_HIGH', 'precision highp float;', '#else', 'precision mediump float;', '#endif');
     L.push('varying vec2 v_uv;', 'uniform sampler2D u_mask;', 'uniform sampler2D u_band;',
         'uniform vec4 u_nd;', 'uniform float u_still;', 'uniform float u_bg;',
-        'uniform float u_fade;', 'uniform float u_shift;');
+        'uniform float u_fade;', 'uniform float u_shift;', 'uniform sampler2D u_veil;', 'uniform float u_map;');
     L.push('const vec2 C = ' + v2(Gm.C[0], Gm.C[1]) + ';');
     L.push('void main() {');
     L.push('  vec2 p = ' + v2(R.x, R.y) + ' + v_uv * ' + v2(R.w, R.h) + ';');
@@ -124,7 +125,10 @@ function fragment(side, o) {
     L.push('    col = mix(col, vec3(1.0, 0.62, 0.62), core);');
     L.push('  }');
     // deckend: Deckfläche, Zeichnung, Band, Glühen, Zeiger
-    L.push('  float alpha = max(max(step(0.5 / 255.0, art), u_bg), max(max(step(0.01, bv), edge), max(body, max(halo, blob) * 0.8)));');
+    // Kartenmodus: die Seitenfläche nach u_veil durchsichtig (Ring, Ziffern, Band, Zeiger bleiben deckend)
+    L.push('  float veil = 1.0;');
+    L.push('  if (u_map > 0.0) veil = mix(1.0, texture2D(u_veil, v_uv).r, clamp(u_map, 0.0, 1.0));');
+    L.push('  float alpha = max(max(step(0.5 / 255.0, art) * veil, u_bg), max(max(step(0.01, bv), edge), max(body, max(halo, blob) * 0.8)));');
     L.push('  gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0) * clamp(u_fade, 0.0, 1.0));');
     L.push('}');
     return L.join('\n');
@@ -136,28 +140,34 @@ function uniformsFor(st, o) {
     const still = Glow.standstill(st.speed || 0);
     const L = needle('L', (st.speed || 0) / Gm.SPEED_MAX), R = needle('R', (st.rpm || 0) / 1000 / o.rpmMax, o.rpmMax);
     return {
-        L: { u_nd: L.u_nd, u_still: [still], u_bg: [o.bg ? 1 : 0], u_fade: [1], u_shift: [0] },
-        R: { u_nd: R.u_nd, u_still: [still], u_bg: [o.bg ? 1 : 0], u_fade: [1], u_shift: [st.shift || 0] },
+        L: { u_nd: L.u_nd, u_still: [still], u_bg: [o.bg ? 1 : 0], u_fade: [1], u_shift: [0], u_map: [st.map || 0] },
+        R: { u_nd: R.u_nd, u_still: [still], u_bg: [o.bg ? 1 : 0], u_fade: [1], u_shift: [st.shift || 0], u_map: [st.map || 0] },
     };
 }
 
-/** Prüfseite: beide Seiten mit WebGL auf schwarz, wie im Kombi (ohne Text- und Bildebenen) */
-function webglPage(sides, u) {
+/** Prüfseite: beide Seiten mit WebGL auf schwarz, wie im Kombi (ohne Text- und Bildebenen); bg { src, x, y, w, h }: ein
+ * Bild darunter (Waze-Karte im Kartenmodus, oben und unten weich auslaufend wie der Rand des Renderers, angenähert) */
+function webglPage(sides, u, bg) {
+    // bg.mask (Bild, Deckkraft als Alpha): so schneidet unser Renderer die Karte zu (host mask); ohne: nur angenähert
+    const mk = bg && bg.mask ? 'url(' + bg.mask + ')' : 'linear-gradient(#0000,#000 9%,#000 91%,#0000)';
+    const under = bg ? '<img src="' + bg.src + '" style="position:absolute;left:' + bg.x + 'px;top:' + bg.y + 'px;width:' + bg.w + 'px;height:' + bg.h +
+        'px;-webkit-mask-image:' + mk + ';mask-image:' + mk + ';-webkit-mask-size:100% 100%;mask-size:100% 100%">' : '';
     return '<!doctype html><html><head><meta charset="utf-8"><title>M Kombi – Shader-Prüfung</title></head>' +
-        '<body style="margin:0;background:#000"><canvas id="c" width="1920" height="720"></canvas><pre id="log" style="color:#f66"></pre><script>\n' +
+        '<body style="margin:0;background:#000"><div style="position:relative;width:1920px;height:720px">' + under +
+        '<canvas id="c" width="1920" height="720" style="position:absolute;left:0;top:0"></canvas></div><pre id="log" style="color:#f66"></pre><script>\n' +
         'const SIDES = ' + JSON.stringify(sides) + ';\nconst U = ' + JSON.stringify(u) + ';\n' +
         'const gl = document.getElementById("c").getContext("webgl", { premultipliedAlpha: true, preserveDrawingBuffer: true });\n' +
         'const VS = "attribute vec2 a_position; varying vec2 v_uv; uniform vec4 u_rect; void main(){ v_uv = a_position; vec2 px = u_rect.xy + a_position * u_rect.zw; gl_Position = vec4(px.x / 960.0 - 1.0, 1.0 - px.y / 360.0, 0.0, 1.0); }";\n' +
         'function sh(t, s){ const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) { document.getElementById("log").textContent += gl.getShaderInfoLog(o) + "\\n"; window.SHADER_ERROR = gl.getShaderInfoLog(o); } return o; }\n' +
-        'gl.clearColor(0,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);\n' +
+        'gl.clearColor(0,0,0,' + (bg ? 0 : 1) + '); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);\n' +
         'const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0,0,1,0,0,1,1,1]), gl.STATIC_DRAW);\n' +
         'function tex(unit, S, b64){ const tx = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tx); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);\n' +
         '  gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, S.w, S.h, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0)));\n' +
         '  [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach((k) => gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST)); [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach((k) => gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE)); }\n' +
         'SIDES.forEach((S) => {\n' +
         '  const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, S.fs)); gl.linkProgram(p); gl.useProgram(p);\n' +
-        '  tex(0, S, S.mask); tex(1, S, S.band);\n' +
-        '  gl.uniform1i(gl.getUniformLocation(p, "u_mask"), 0); gl.uniform1i(gl.getUniformLocation(p, "u_band"), 1);\n' +
+        '  tex(0, S, S.mask); tex(1, S, S.band); if (S.veil) tex(2, S, S.veil);\n' +
+        '  gl.uniform1i(gl.getUniformLocation(p, "u_mask"), 0); gl.uniform1i(gl.getUniformLocation(p, "u_band"), 1); gl.uniform1i(gl.getUniformLocation(p, "u_veil"), 2);\n' +
         '  const loc = gl.getAttribLocation(p, "a_position"); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);\n' +
         '  gl.uniform4f(gl.getUniformLocation(p, "u_rect"), S.rect.x, S.rect.y, S.rect.w, S.rect.h);\n' +
         '  const uu = U[S.side]; Object.keys(uu).forEach((k) => { const l = gl.getUniformLocation(p, k), v = uu[k]; if (!l) return; [null, gl.uniform1fv, gl.uniform2fv, gl.uniform3fv, gl.uniform4fv][v.length].call(gl, l, v); });\n' +

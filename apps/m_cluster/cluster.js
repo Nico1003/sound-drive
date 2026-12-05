@@ -22,6 +22,11 @@
  * (MAP, ohne die Zonen der Kontrollleuchten) hinter den Instrumenten; der Cut-out der Mitte ist dann weg (er schnitte
  * ein Loch in die Karte). Neue Check-Control-Meldung (pauseMap): Karte MAP_CC_MS weg, Mitte frei. Verborgen oder neu
  * angelegt: freigegeben, sie geht zurück in BMWs Kartenbereich.
+ * Kartenmodus (seit 1.5.1): sobald die Karte wirklich läuft (hosting live), wird die dunkle Seitenfläche innen
+ * durchsichtig (u_map über VEIL_MS, Textur u_veil aus art.veil): deutliche Stufe an den Ziffern, dahinter ein kurzer Schatten,
+ * Ring, Ziffern, Band und Zeiger bleiben deckend. Seit 1.6.0 schneidet unser cluster-render (tools/, native/) die Karte
+ * mit der Maske art.mapMask auf das Kartenfenster zu (innen in den Instrumenten und die Mitte); außerhalb bleibt alles,
+ * wie es ist. Keine Zusatzanzeigen.
  *
  * Sichtbar oder nicht entscheidet die App (main.js, show(on, fade)); verborgen gibt der Renderer die Fläche nach
  * kurzer Zeit frei, BMWs eigene Anzeige kommt zurück. Während einer Warnung sperrt das Kombi die Fläche ohnehin selbst.
@@ -60,13 +65,13 @@ const KEY_MS = 40;          // höchstens so weit liegen die Schlüssel einer Ze
 // schickte sie je Meldung eine Animation; im Auto kam das Tempo 45x je Sekunde, jede Meldung ersetzte die laufende
 // Animation, und "direkt" sah ruhiger aus als "flüssig")
 const FRAME_MS = 16;
-// Waze-Karte (Waze on Cluster) im Vollbild hinter den Instrumenten, genau wie FullView von Cockpit+ (Hyperionism/
-// idrive7-cockpit-plus, overlay_renderer.js _fullviewHostRect): 1632 breit in der Mitte (x 144-1776, die Zonen der
-// Kontrollleuchten bleiben frei), y 76-616 (darunter BMWs Leiste mit Reichweite, Uhr, Gang). Mit den Fassungen von
-// Cockpit+ (Waze on Cluster 2.9.5, tex_size 1632x720) ist das Bild 1:1, mit dem normalen Waze on Cluster (1088x480)
-// hochgezogen. Kann der Renderer die Karte weich ausblenden (host_mask, Fassung von Cockpit+), mit mask_mode 1 und
-// FEATHER px Saum wie dort.
-const MAP = { x: 144, y: 76, w: 1632, h: 540, H: 720, feather: 52 };
+// Waze-Karte (Waze on Cluster) im Vollbild hinter den Instrumenten, in den Maßen von FullView aus Cockpit+:
+// 1632 breit in der Mitte (x 144-1776, die Zonen der Kontrollleuchten bleiben frei), y 76-616 (darunter BMWs Leiste mit
+// Reichweite, Uhr, Gang). Mit unseren Werkzeugen (tools/, native/: Waze on Cluster mit tex_size 1632x720) ist das Bild
+// 1:1, mit dem normalen Waze on Cluster (1088x480) hochgezogen. Kann der Renderer eine Maske (host_mask_asset, unser
+// cluster-render), schneidet er die Karte auf das Kartenfenster zu (art.mapMask: innen in den Instrumenten und die Mitte).
+const MAP = Object.assign({ H: 720 }, Gm.MAP_RECT);
+const VEIL_MS = 600;       // so weich wird die Seitenfläche durchsichtig, wenn die Karte da ist (zurück: sofort)
 const MAP_CC_MS = 20000;   // so lange ist die Karte nach einer neuen Check-Control-Meldung weg (die Mitte frei für BMW)
 const STATS_MS = 60000;     // so oft: Meldungen je Sekunde ins Protokoll
 
@@ -110,7 +115,7 @@ const crypto = require('crypto');
 const DRAW_FILES = ['art.js', 'view.js', 'geometry.js', 'meas.js', 'fields.js', 'mfont.js', 'glow.js'];
 class FieldCache {
     constructor(dir, log) {
-        this.dir = path.join(dir, 'fields'); this.log = log; this.hits = 0; this.made = 0; this.KEEP = 12;
+        this.dir = path.join(dir, 'fields'); this.log = log; this.hits = 0; this.made = 0; this.KEEP = 16;
         const h = crypto.createHash('md5');
         DRAW_FILES.forEach((f) => { try { h.update(fs.readFileSync(path.join(__dirname, f))); } catch (e) { h.update(f); } });
         this.print = h.digest('hex').slice(0, 10);
@@ -155,7 +160,7 @@ class Kombi {
         this.target = { state: '', holder: '', reason: '' };
         this.layerState = {};
         this.refused = null;
-        this.tw = { still: null, fade: null };
+        this.tw = { still: null, fade: null, map: null };
         this.gl = { L: null, R: null };      // Zeiger: Skalenanteil 0..1 (motion.js)
         this.dir = { L: null, R: null };     // zuletzt gesendete Richtung (Grad), damit sie nicht über ±180 springt
         this.anim = {};
@@ -224,6 +229,7 @@ class Kombi {
             const st = ev.state || '', why = ev.reason || '';
             if (st !== this.map.state || why !== this.map.reason) this.log.info('kombi: Waze-Karte ' + (st === 'live' ? 'im Kombi' : 'wartet') + (why ? ': ' + why : ''));
             this.map.state = st; this.map.reason = why;
+            this._mapVeil();
         }));
         cr.on('refused', (op, ref, reason) => this._safe('refused', () => {
             this.refused = { op, ref, reason, at: this.clock() };
@@ -239,22 +245,26 @@ class Kombi {
         const cr = this.cr, o = this.opts(), vis = this.wantOn;
         const t0 = Date.now();
         const refs = { assets: [], fx: {}, img: {} };
-        const asset = (f) => {
-            const a = cr.asset({ target: TARGET, format: 'r8', w: f.w, h: f.h, sampling: 'nearest' });
+        const asset = (f, sampling) => {
+            const a = cr.asset({ target: TARGET, format: 'r8', w: f.w, h: f.h, sampling: sampling || 'nearest' });
             if (!a || !cr.pixels(a, null, f.pixels)) return 0;
             refs.assets.push(a);
             return a;
         };
-        // je Seite: zwei Texturen und eine Effektebene, eingepasst auf BMWs Bögen (screenRect)
+        // je Seite: zwei Texturen (mit Waze-Karte drei) und eine Effektebene, eingepasst auf BMWs Bögen (screenRect)
         ['L', 'R'].forEach((s) => {
             const R = Gm.screenRect(s, o).scr;
             const am = asset(this._field('mask', s, o)), ab = asset(this._field('band', s, o));
+            const av = o.map === 'full' ? asset(this._field('veil', s, o)) : 0;
             if (!am || !ab) { this.log.warn('kombi: Texturen ' + s + ' nicht angelegt'); return; }
             const fx = cr.effect({ target: TARGET, klass: 'content', z: 0, x: R.x, y: R.y, w: R.w, h: R.h, fs: Sh.fragment(s, o), visible: vis, contend: true });
             if (!fx) { this.log.warn('kombi: Effektebene ' + s + ' nicht angelegt'); return; }
             cr.bind(fx, 'u_mask', am); cr.bind(fx, 'u_band', ab);
+            if (av) { cr.bind(fx, 'u_veil', av); refs.veil = true; }
             refs.fx[s] = fx;
         });
+        // Maske der Karte (über ihrem Rechteck, halbe Auflösung, weich gestreckt): nur der Renderer liest sie (host mask)
+        if (o.map === 'full') refs.mapMask = asset(this._field('mapmask', 'C', o), 'bilinear') || 0;
         const u = Sh.uniformsFor({ speed: 0, rpm: 0 }, o);
         ['L', 'R'].forEach((s) => {
             const fx = refs.fx[s];
@@ -267,6 +277,7 @@ class Kombi {
         this.dir = { L: u.L.u_nd[2], R: u.R.u_nd[2] };
         this.tw.still = new Tween([u.L.u_still[0]]);
         this.tw.fade = new Tween([1]);
+        this.tw.map = new Tween([0]);
         this.fxOn = vis;
         this.shift.v = 0;
         this.anim = {};
@@ -294,12 +305,12 @@ class Kombi {
 
     /** vorberechnetes Bild (fields.js), aus dem Zwischenspeicher im Datenordner, sonst gerechnet und dort abgelegt */
     _field(kind, side, o) {
-        const make = () => (kind === 'mask' ? F.mask(side, o) : F.band(side, o));
+        const make = () => (kind === 'mask' ? F.mask(side, o) : kind === 'veil' ? F.veil(side, o) : kind === 'mapmask' ? F.mapMask(o) : F.band(side, o));
         return this.cache ? this.cache.get(kind, side, o, make) : make();
     }
 
     /** was ein neues Anlegen braucht: Skala, Einpassung, Emblem */
-    _key(o) { return JSON.stringify([o.rpmMax, o.redline, o.fit || null, !!o.emblem]); }
+    _key(o) { return JSON.stringify([o.rpmMax, o.redline, o.fit || null, !!o.emblem, o.map === 'full']); }
 
     /** Cut-outs über den freien Zonen (Kontrollleuchten links und rechts, die Mitte; mit Emblem erst darunter) */
     _zones() {
@@ -333,21 +344,31 @@ class Kombi {
             this.log.info('kombi: Waze-Karte zurück in BMWs Kartenbereich');
         }
         this._zones();
+        this._mapVeil();
     }
-    /** Größe der Karte, wie der Renderer sie meldet (targets "map:WxH"; normal 1088x480, mit Cockpit+ größer) */
+    /** Seitenfläche durchsichtig (u_map 1), nur solange die Karte wirklich dahinter liegt (Renderer meldet "live");
+     * sonst sofort wieder deckend, sonst sähe man darunter BMWs Fläche und Nadel */
+    _mapVeil() {
+        if (!this.refs || !this.cr || !this.tw.map) return;
+        const want = this.map.hosted && this.map.state === 'live' && this.refs.veil ? 1 : 0;
+        if (want === this.tw.map.to[0]) return;
+        // zurück: dieselbe Animation ersetzt (eine laufende zum Durchsichtigen endet damit), in 1 ms auf 0
+        this._animate('map', [want], want ? VEIL_MS : 1);
+    }
+    /** Größe der Karte, wie der Renderer sie meldet (targets "map:WxH"; normal 1088x480, mit unseren Werkzeugen 1632x720) */
     _mapSource() {
         const m = /(?:^|,)\s*map\s*:\s*(\d+)x(\d+)/i.exec(String((this.cr && this.cr.targets) || ''));
         const w = m ? parseInt(m[1], 10) : 0, h = m ? parseInt(m[2], 10) : 0;
         return w >= 64 && h >= 32 ? { w, h } : { w: 1088, h: 480 };
     }
-    /** Auftrag an den Renderer: wo die Karte liegt und welcher Teil davon (wie Cockpit+: das Bild steht für die Höhe
+    /** Auftrag an den Renderer: wo die Karte liegt und welcher Teil davon (wie FullView: das Bild steht für die Höhe
      * 0-720 des Kombis, gezeigt wird y 76-616, die Breite ganz; so bleibt das Seitenverhältnis) */
     _mapRect() {
         const ms = this._mapSource();
         const sy = Math.max(0, Math.min(ms.h - 32, Math.floor(ms.h * MAP.y / MAP.H) & ~1));
         const sh = Math.max(32, Math.min(ms.h - sy, Math.floor(ms.h * MAP.h / MAP.H) & ~1));
         const r = { target: 'map', x: MAP.x, y: MAP.y, w: MAP.w, h: MAP.h, src_x: 0, src_y: sy, src_w: ms.w, src_h: sh, shown: 1 };
-        if (this.cr && this.cr.hostMask) { r.mask_mode = 1; r.mask_feather = MAP.feather; }
+        if (this._masked()) r.mask = this.refs.mapMask;
         return r;
     }
     /** Neue Check-Control-Meldung: die Karte für ms weg (die Mitte ist wieder frei, mit Cut-out), danach wieder da */
@@ -361,6 +382,8 @@ class Kombi {
         return was;
     }
     /** Für die Statuszeile: Zustand der Waze-Karte oder '' */
+    /** die Karte wird auf das Kartenfenster zugeschnitten (unser cluster-render, Maske angelegt) */
+    _masked() { return !!(this.cr && this.cr.hostMaskAsset && this.refs && this.refs.mapMask); }
     mapStatus() {
         const o = this.opts();
         if (o.map !== 'full') return '';
@@ -368,7 +391,7 @@ class Kombi {
         if (this.clock() < this.map.pausedUntil) return 'Waze-Karte: Pause (Check-Control)';
         if (!this.map.hosted) return '';
         const ms = this._mapSource();
-        return this.map.state === 'live' ? 'Waze-Karte im Kombi (' + ms.w + 'x' + ms.h + ')' : 'Waze-Karte wartet' + (this.map.reason ? ' (' + this.map.reason + ')' : '');
+        return this.map.state === 'live' ? 'Waze-Karte im Kombi (' + ms.w + 'x' + ms.h + (this._masked() ? '' : ', ohne Zuschnitt: Werkzeuge der M Kombi fehlen') + ')' : 'Waze-Karte wartet' + (this.map.reason ? ' (' + this.map.reason + ')' : '');
     }
 
     /** Einstellungen geändert: Skala oder Einpassung -> alles neu, sonst nur Uniforms */
@@ -624,8 +647,8 @@ class Kombi {
         const t = this.target.state;
         if (this.old) return { kind: 'wait', text: 'Cluster-Renderer veraltet: im Store auf 0.8.19 oder neuer aktualisieren' };
         if (t === 'shown' || t === 'lingering') { const m = this.mapStatus(); return { kind: 'on', text: 'Kombi: M-Anzeige aktiv' + (m ? ' · ' + m : '') }; }
-        // Cockpit+ (außer im Kartenmodus "native") zeichnet selbst auf die ganze Fläche: nur eine App kann sie haben
-        if ((t === 'waiting' || t === 'parked') && /cockpit/i.test(this.target.holder)) return { kind: 'wait', text: 'Kombi belegt von Cockpit+: dort den Kartenmodus "Pure Stock (native)" wählen' };
+        // die App Cockpit+ zeichnet selbst auf die ganze Fläche: nur eine App kann sie haben
+        if ((t === 'waiting' || t === 'parked') && /cockpit/i.test(this.target.holder)) return { kind: 'wait', text: 'Kombi belegt von der App Cockpit+: bitte deinstallieren (Werkzeuge der M Kombi nehmen)' };
         if (t === 'waiting' || t === 'parked') return { kind: 'wait', text: 'Kombi wartet' + (this.target.holder ? ' (Fläche belegt: ' + this.target.holder + ')' : '') + (this.target.reason ? ': ' + this.target.reason : '') };
         return { kind: 'wait', text: 'Kombi: ' + (t || 'warte auf Fläche') };
     }

@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>M Kombi – Auto-Simulator</title>
+<style>
+ :root{--bg:#0d0e10;--panel:#17191c;--line:#2a2d32;--txt:#dfe2e6;--dim:#8b9097;--acc:#e3101c}
+ *{box-sizing:border-box}
+ body{margin:0;background:var(--bg);color:var(--txt);font:13px/1.35 system-ui,Segoe UI,sans-serif}
+ header{display:flex;align-items:baseline;gap:14px;padding:10px 16px 6px}
+ header h1{font-size:16px;margin:0;font-weight:650}
+ header span{color:var(--dim);font-size:12px}
+ #wrap{position:relative;margin:0 16px;background:#000;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+ #stage{position:absolute;left:0;top:0;width:1920px;height:720px;transform-origin:0 0}
+ #stage canvas{position:absolute;left:0;top:0;width:1920px;height:720px}
+ #grid{display:grid;grid-template-columns:minmax(520px,820px) 1fr;gap:14px;padding:14px 16px}
+ .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+ .card h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin:0 0 8px;font-weight:600}
+ #hu{width:100%;aspect-ratio:1600/520;display:block;border-radius:6px;background:#000;cursor:pointer;user-select:none;-webkit-user-drag:none}
+ .row{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin:4px 0}
+ .row label.t{min-width:118px;color:var(--dim)}
+ button{background:#24272b;color:var(--txt);border:1px solid #383c42;border-radius:6px;padding:5px 10px;cursor:pointer;font:inherit}
+ button:hover{border-color:#555}
+ button.on{background:#5a0f14;border-color:var(--acc);color:#fff}
+ select,input[type=number]{background:#202327;color:var(--txt);border:1px solid #383c42;border-radius:6px;padding:4px 6px;font:inherit}
+ input[type=range]{width:170px;accent-color:var(--acc)}
+ .ctl{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px}
+ #status div{margin:2px 0}
+ #status b{font-weight:600}
+ .ok{color:#7bd88f}.wait{color:#f0c060}.err{color:#ff6b6b}
+ #log{height:180px;overflow:auto;font:11px/1.4 ui-monospace,Consolas,monospace;color:#aab;background:#0f1012;border-radius:6px;padding:6px;white-space:pre-wrap}
+ #log .W{color:#f0c060}#log .E{color:#ff6b6b}
+ #sets .row label.t{min-width:200px}
+ .hint{color:var(--dim);font-size:11.5px}
+ #err{color:#ff6b6b;font:12px ui-monospace,monospace;white-space:pre-wrap;margin:6px 16px 0}
+</style>
+</head>
+<body>
+<header><h1>M Kombi – Auto-Simulator</h1><span id="ver"></span><span id="fps"></span></header>
+<div id="wrap"><div id="stage"><canvas id="bmw" width="1920" height="720"></canvas><canvas id="gl" width="1920" height="720"></canvas><canvas id="ovl" width="1920" height="720"></canvas></div></div>
+<div id="err"></div>
+<div id="grid">
+ <div>
+  <div class="card"><h2>Bildschirm im Head Unit (antippbar, Fahrmodus-Chip lang drücken = anlernen)</h2><img id="hu" alt="Head Unit" draggable="false">
+   <div class="row" style="margin-top:8px"><button data-a="toggle">Kombi an/aus</button><button data-a="test">Testbild</button><button data-a="intro">Startanimation</button><button data-a="learn">Fahrmodus anlernen</button></div>
+  </div>
+  <div class="card" style="margin-top:12px"><h2>Status der App</h2><div id="status"></div></div>
+  <div class="card" style="margin-top:12px"><h2>Protokoll der App</h2><div id="log"></div></div>
+ </div>
+ <div>
+  <div class="ctl">
+   <div class="card"><h2>Fahrt</h2>
+    <div class="row"><button data-k="drive" data-v="stand">Stand</button><button data-k="drive" data-v="test">Testfahrt</button><button data-k="drive" data-v="manual">Von Hand</button></div>
+    <div class="row"><label class="t">Tempo <b id="v_mspeed"></b></label><input type="range" id="mspeed" min="0" max="260" step="1"></div>
+    <div class="row"><label class="t">Drehzahl <b id="v_mrpm"></b></label><input type="range" id="mrpm" min="0" max="7500" step="10"></div>
+    <div class="hint">Testfahrt: Anfahren, Vollgas durch die Gänge bis an den Begrenzer, Vollbremsung, Kurven, Stand (46 s).</div>
+   </div>
+   <div class="card"><h2>Fahrmodus (Fahrerlebnisschalter)</h2>
+    <div class="row"><button data-k="fes" data-v="eco">Eco Pro</button><button data-k="fes" data-v="comfort">Comfort</button><button data-k="fes" data-v="sport">Sport</button><button data-k="fes" data-v="sportInd">Sport Individual</button><button data-k="fes" data-v="sportPlus">Sport Plus</button></div>
+    <div class="row"><label class="t">Motor</label><button data-k="engine" data-v="diesel">Diesel</button><button data-k="engine" data-v="petrol">Benziner</button></div>
+   </div>
+   <div class="card"><h2>Auto</h2>
+    <div class="row"><label><input type="checkbox" data-c="on"> Zündung an (Fahrbereit)</label></div>
+    <div class="row"><label><input type="checkbox" data-c="dataOk"> Daten vom Auto kommen (aus = Datenausfall)</label></div>
+    <div class="row"><button data-k="cc" data-v="15">Neue Check-Control-Meldung (15 s)</button><button data-k="ccClear">Meldungen weg</button></div>
+    <div class="row"><label><input type="checkbox" data-c="blocked"> Warnung: Kombi sperrt die Fläche</label></div>
+   </div>
+   <div class="card"><h2>Waze-Karte</h2>
+    <div class="row"><label><input type="checkbox" data-c="phone"> Handy verbunden (CarPlay / Android Auto)</label></div>
+    <div class="row"><label class="t">Werkzeuge</label><select id="tools"><option value="mk">M Kombi (1632×720, zugeschnitten)</option><option value="store">aus dem Store (1088×480, ohne Zuschnitt)</option><option value="none">kein Waze on Cluster</option></select></div>
+   </div>
+   <div class="card"><h2>BMW-Anzeige</h2>
+    <div class="row"><label class="t">Blinker</label><select id="blinker"><option value="0">aus</option><option value="-1">links</option><option value="1">rechts</option><option value="2">Warnblinker</option></select></div>
+    <div class="row"><label><input type="checkbox" data-c="lowBeam"> Abblendlicht</label><label><input type="checkbox" data-c="highBeam"> Fernlicht</label><label><input type="checkbox" data-c="belt"> Gurt angelegt</label></div>
+    <div class="row"><label class="t">Tank <b id="v_fuel"></b></label><input type="range" id="fuel" min="0" max="100" step="1"></div>
+    <div class="row"><label class="t">Außen <b id="v_outside"></b></label><input type="range" id="outside" min="-20" max="40" step="1"></div>
+    <div class="row"><label class="t">Tempolimit</label><select id="limit"><option value="0">keins</option><option>30</option><option>50</option><option>70</option><option>80</option><option>100</option><option>120</option><option>130</option></select></div>
+   </div>
+   <div class="card"><h2>Ansicht</h2>
+    <div class="row"><label><input type="checkbox" id="showBmw" checked> BMW-Anzeige</label><label><input type="checkbox" id="showMap" checked> Karte</label><label><input type="checkbox" id="showApp" checked> Ebenen der App</label></div>
+    <div class="row"><label><input type="checkbox" id="showZones"> freie Zonen und Cut-outs zeigen</label><label><input type="checkbox" id="showRects"> Ebenen umranden</label></div>
+    <div class="hint">BMWs Anzeige und die Karte sind nachgestellt. Was die App zeigt und wann, kommt aus ihrem echten Code.</div>
+   </div>
+  </div>
+  <div class="card" style="margin-top:12px" id="sets"><h2>Einstellungen der App (wie im Settings-Menü)</h2><div id="setlist"></div></div>
+ </div>
+</div>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const post = (o) => fetch('/act', { method: 'POST', body: JSON.stringify(o) });
+let LAY = null, ST = null;
+const errs = new Set();
+function showErr(m) { if (errs.has(m)) return; errs.add(m); $('err').textContent += m + '\n'; }
+
+/* ---------------- Bühne skalieren ---------------- */
+function fit() { const w = $('wrap').clientWidth, k = w / 1920; $('stage').style.transform = 'scale(' + k + ')'; $('wrap').style.height = Math.round(720 * k) + 'px'; }
+addEventListener('resize', fit); fit();
+
+/* ---------------- Szene des Renderers (Befehle der App) ---------------- */
+const scene = { layers: new Map(), cutouts: {}, host: null, hosting: { state: '', reason: '' } };
+function apply(o) {
+  const L = scene.layers.get(o.ref);
+  switch (o.op) {
+    case 'reset': scene.layers.forEach(dropGl); scene.layers.clear(); scene.cutouts = {}; scene.host = null; break;
+    case 'add': scene.layers.set(o.ref, { ref: o.ref, kind: o.kind, o: Object.assign({}, o.o), px: null, dirty: false, tex: null, binds: {}, uniforms: {}, anims: {}, prog: null, loc: {} }); break;
+    case 'pixels': if (L) { L.px = Uint8Array.from(atob(o.px), (c) => c.charCodeAt(0)); L.dirty = true; } break;
+    case 'bind': if (L) L.binds[o.name] = o.asset; break;
+    case 'uniform': if (L) { L.uniforms[o.name] = o.v; delete L.anims[o.name]; } break;
+    case 'animate': if (L) L.anims[o.a.name] = o.a; break;
+    case 'set': if (L) Object.assign(L.o, o.o); break;
+    case 'drop': if (L) { dropGl(L); scene.layers.delete(o.ref); } break;
+    case 'cutouts': scene.cutouts = o.c || {}; break;
+    case 'host': scene.host = o.h; if (!o.h) scene.hosting = { state: '', reason: '' }; break;
+    case 'hosting': scene.hosting = o.ev || { state: '', reason: '' }; break;
+  }
+}
+const es = new EventSource('/events');
+es.onmessage = (e) => { const m = JSON.parse(e.data); m.ops.forEach(apply); };
+es.addEventListener('st', (e) => { ST = JSON.parse(e.data); syncControls(); });
+es.onerror = () => showErr('Verbindung zum Simulator weg (läuft node kit/tools/m_cluster_car.js?)');
+
+/* ---------------- WebGL: die Fläche "panel" wie der Renderer ---------------- */
+const glc = $('gl');
+const gl = glc.getContext('webgl', { premultipliedAlpha: true, alpha: true, stencil: true, antialias: false });
+const VS = 'attribute vec2 a_position; varying vec2 v_uv; uniform vec4 u_rect; void main(){ v_uv = a_position; vec2 px = u_rect.xy + a_position * u_rect.zw; gl_Position = vec4(px.x / 960.0 - 1.0, 1.0 - px.y / 360.0, 0.0, 1.0); }';
+const FS_IMG = 'precision mediump float; varying vec2 v_uv; uniform sampler2D u_img; void main(){ gl_FragColor = texture2D(u_img, v_uv); }';
+const FS_MAP = 'precision mediump float; varying vec2 v_uv; uniform sampler2D u_img; uniform sampler2D u_hm; uniform vec4 u_src; uniform float u_has; void main(){ vec4 c = texture2D(u_img, u_src.xy + v_uv * u_src.zw); float a = u_has > 0.5 ? texture2D(u_hm, v_uv).r : 1.0; gl_FragColor = vec4(c.rgb, a); }';
+function shader(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { showErr('Shader: ' + gl.getShaderInfoLog(s)); return null; } return s; }
+function program(fs) {
+  const v = shader(gl.VERTEX_SHADER, VS), f = shader(gl.FRAGMENT_SHADER, fs);
+  if (!v || !f) return null;
+  const p = gl.createProgram(); gl.attachShader(p, v); gl.attachShader(p, f); gl.bindAttribLocation(p, 0, 'a_position'); gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { showErr('Link: ' + gl.getProgramInfoLog(p)); return null; }
+  return p;
+}
+const quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+const P_IMG = program(FS_IMG), P_MAP = program(FS_MAP);
+function newTex(linear) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  const f = linear ? gl.LINEAR : gl.NEAREST;
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, f); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+function dropGl(L) { if (L.tex) gl.deleteTexture(L.tex); if (L.prog) gl.deleteProgram(L.prog); L.tex = null; L.prog = null; }
+/** Textur einer Ebene/eines Assets aktuell halten (r8 -> LUMINANCE, Bilder RGBA) */
+function texOf(L) {
+  if (!L || !L.px) return null;
+  if (!L.tex) { L.tex = newTex(L.o.sampling === 'bilinear' || L.kind === 'image'); L.dirty = true; }
+  gl.bindTexture(gl.TEXTURE_2D, L.tex);
+  if (L.dirty) {
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    if (L.kind === 'asset') gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, L.o.w, L.o.h, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, L.px);
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, L.o.iw, L.o.ih, 0, gl.RGBA, gl.UNSIGNED_BYTE, L.px);
+    L.dirty = false;
+  }
+  return L.tex;
+}
+function uval(L, name, now) {
+  const a = L.anims[name];
+  if (!a) return L.uniforms[name];
+  const t = now - a.t0, K = a.keys;
+  if (t <= K[0][0]) return K[0].slice(1);
+  for (let i = 1; i < K.length; i++) {
+    if (t <= K[i][0]) { const k = (t - K[i - 1][0]) / Math.max(1e-6, K[i][0] - K[i - 1][0]); return K[i].slice(1).map((v, j) => K[i - 1][j + 1] + (v - K[i - 1][j + 1]) * k); }
+  }
+  return K[K.length - 1].slice(1);
+}
+function setU(p, cache, name, v) {
+  if (!(name in cache)) cache[name] = gl.getUniformLocation(p, name);
+  const l = cache[name];
+  if (!l || !v) return;
+  [null, gl.uniform1fv, gl.uniform2fv, gl.uniform3fv, gl.uniform4fv][v.length].call(gl, l, v);
+}
+const mapTex = newTex(true);
+function drawGl(now) {
+  gl.viewport(0, 0, 1920, 720);
+  gl.clearColor(0, 0, 0, 0); gl.clearStencil(0); gl.clear(gl.COLOR_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
+  if (ST && ST.sim.blocked) return;           // Warnung: das Kombi sperrt die Fläche, keine Ebene ist zu sehen
+  // Cut-outs: dort zeichnet keine Ebene (Stencil 1)
+  gl.enable(gl.SCISSOR_TEST); gl.clearStencil(1);
+  Object.keys(scene.cutouts).forEach((id) => { const c = scene.cutouts[id]; gl.scissor(c.x, 720 - c.y - c.h, c.w, c.h); gl.clear(gl.STENCIL_BUFFER_BIT); });
+  gl.disable(gl.SCISSOR_TEST);
+  gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, 0, 0xff); gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+  gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  // Waze-Karte (host): Rechteck, Ausschnitt der Quelle, Maske der App
+  const h = scene.host;
+  if (h && scene.hosting.state === 'live' && $('showMap').checked && phone.ok) {
+    gl.useProgram(P_MAP);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, mapTex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, phone.cv);
+    const M = h.mask ? scene.layers.get(h.mask) : null;
+    gl.activeTexture(gl.TEXTURE1); const mt = texOf(M);
+    const c = P_MAP.c || (P_MAP.c = {});
+    setU(P_MAP, c, 'u_rect', [h.x, h.y, h.w, h.h]);
+    setU(P_MAP, c, 'u_src', [h.src_x / phone.cv.width, h.src_y / phone.cv.height, h.src_w / phone.cv.width, h.src_h / phone.cv.height]);
+    setU(P_MAP, c, 'u_has', [mt ? 1 : 0]);
+    gl.uniform1i(gl.getUniformLocation(P_MAP, 'u_img'), 0); gl.uniform1i(gl.getUniformLocation(P_MAP, 'u_hm'), 1);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+  if (!$('showApp').checked) { gl.disable(gl.STENCIL_TEST); return; }
+  const list = [];
+  scene.layers.forEach((L) => { if ((L.kind === 'effect' || L.kind === 'image') && L.o.visible) list.push(L); });
+  list.sort((a, b) => (a.o.z || 0) - (b.o.z || 0) || a.ref - b.ref);
+  list.forEach((L) => {
+    if (L.kind === 'image') {
+      gl.useProgram(P_IMG); gl.activeTexture(gl.TEXTURE0); if (!texOf(L)) return;
+      const c = P_IMG.c || (P_IMG.c = {});
+      setU(P_IMG, c, 'u_rect', [L.o.x, L.o.y, L.o.w, L.o.h]); gl.uniform1i(gl.getUniformLocation(P_IMG, 'u_img'), 0);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      return;
+    }
+    if (!L.prog) { L.prog = program(L.o.fs); if (!L.prog) { L.o.visible = false; return; } }
+    gl.useProgram(L.prog);
+    let unit = 0;
+    Object.keys(L.binds).forEach((name) => {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      if (!texOf(scene.layers.get(L.binds[name]))) return;
+      setUi(L, name, unit); unit++;
+    });
+    setU(L.prog, L.loc, 'u_rect', [L.o.x, L.o.y, L.o.w, L.o.h]);
+    const names = new Set(Object.keys(L.uniforms).concat(Object.keys(L.anims)));
+    names.forEach((n) => setU(L.prog, L.loc, n, uval(L, n, now)));
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  });
+  gl.disable(gl.STENCIL_TEST);
+}
+function setUi(L, name, unit) { if (!(('s:' + name) in L.loc)) L.loc['s:' + name] = gl.getUniformLocation(L.prog, name); const l = L.loc['s:' + name]; if (l) gl.uniform1i(l, unit); }
+
+/* ---------------- Das "Handy": Waze-Karte (nachgemacht) ---------------- */
+const phone = { cv: document.createElement('canvas'), ok: false, s: 0, last: 0, turn: 380 };
+const STREETS = ['Lindenallee', 'Hauptstraße', 'Am Stadtpark', 'Bahnhofstraße', 'Goethestraße', 'Mühlenweg', 'Ringstraße', 'Schillerplatz'];
+function drawPhone(now) {
+  if (!ST) return;
+  const tools = ST.sim.tools;
+  phone.ok = ST.sim.phone && tools !== 'none';
+  if (!phone.ok) return;
+  const W = tools === 'mk' ? 1632 : 1088, H = tools === 'mk' ? 720 : 480, k = W / 1632;
+  if (phone.cv.width !== W) { phone.cv.width = W; phone.cv.height = H; }
+  const dt = phone.last ? Math.min(0.1, (now - phone.last) / 1000) : 0; phone.last = now;
+  const v = ST.car.speed / 3.6;
+  phone.s += v * dt; phone.turn -= v * dt; if (phone.turn < 0) phone.turn = 420 + Math.random() * 300;
+  const g = phone.cv.getContext('2d'), sf = (LAY.safe[tools] || LAY.safe.mk);
+  const ax = sf[0] + sf[2] / 2, ay = sf[1] + sf[3] * 0.78, ppm = 2.1 * k;   // Pfeil im sicheren Bereich unten, Pixel je Meter
+  const head = 0.22 * Math.sin(phone.s / 260);
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.fillStyle = '#141c26'; g.fillRect(0, 0, W, H);
+  g.save(); g.translate(ax, ay); g.rotate(head);
+  // Häuserblöcke und Straßen im Raster, laufen mit der Fahrt nach unten
+  const blk = 95, off = (phone.s % blk) * ppm, span = Math.ceil(Math.max(W, H) * 1.6 / (blk * ppm));
+  g.fillStyle = '#1b2532';
+  for (let i = -span; i <= span; i++) for (let j = -span; j <= span; j++) {
+    const x = i * blk * ppm + 9 * k, y = j * blk * ppm + off + 9 * k;
+    g.fillRect(x, y - blk * ppm, blk * ppm - 18 * k, blk * ppm - 18 * k);
+  }
+  g.strokeStyle = '#2e3b4c'; g.lineWidth = 12 * k;
+  for (let i = -span; i <= span; i++) { const x = i * blk * ppm; g.beginPath(); g.moveTo(x, -H * 2); g.lineTo(x, H * 2); g.stroke(); }
+  g.font = (16 * k) + 'px system-ui'; g.fillStyle = '#7f8ea3'; g.textAlign = 'left';
+  for (let j = -span; j <= span; j++) {
+    const y = j * blk * ppm + off;
+    g.beginPath(); g.moveTo(-W * 2, y); g.lineTo(W * 2, y); g.stroke();
+    const n = Math.floor(phone.s / blk) - j;
+    g.fillText(STREETS[((n % STREETS.length) + STREETS.length) % STREETS.length], 30 * k, y - 9 * k);
+  }
+  // Route (blau) auf der Straße des Pfeils
+  g.strokeStyle = '#3aa0ff'; g.lineWidth = 16 * k; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(0, 40 * k); g.lineTo(0, -H * 2); g.stroke();
+  g.restore();
+  // Pfeil (eigene Position)
+  g.save(); g.translate(ax, ay);
+  g.fillStyle = '#ffffff'; g.beginPath(); g.arc(0, 0, 26 * k, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#2f8cff'; g.beginPath(); g.moveTo(0, -18 * k); g.lineTo(14 * k, 14 * k); g.lineTo(0, 6 * k); g.lineTo(-14 * k, 14 * k); g.closePath(); g.fill();
+  g.restore();
+  // Abbiegehinweis und Tempo im sicheren Bereich (wie Waze ohne Zusatz von Cockpit+)
+  const bx = sf[0] + 14 * k, by = sf[1] + 12 * k;
+  g.fillStyle = 'rgba(16,20,26,.88)'; roundRect(g, bx, by, 300 * k, 74 * k, 14 * k); g.fill();
+  g.fillStyle = '#fff'; g.font = '600 ' + (30 * k) + 'px system-ui'; g.textAlign = 'left';
+  g.fillText('↱ ' + (phone.turn > 950 ? (phone.turn / 1000).toFixed(1) + ' km' : Math.round(phone.turn / 10) * 10 + ' m'), bx + 16 * k, by + 34 * k);
+  g.font = (18 * k) + 'px system-ui'; g.fillStyle = '#b8c4d4';
+  g.fillText(STREETS[Math.floor(phone.s / 700) % STREETS.length], bx + 16 * k, by + 60 * k);
+  g.fillStyle = 'rgba(16,20,26,.88)'; g.beginPath(); g.arc(sf[0] + sf[2] - 44 * k, sf[1] + sf[3] - 44 * k, 32 * k, 0, 7); g.fill();
+  g.fillStyle = '#fff'; g.font = '600 ' + (24 * k) + 'px system-ui'; g.textAlign = 'center';
+  g.fillText(String(Math.round(ST.car.speed)), sf[0] + sf[2] - 44 * k, sf[1] + sf[3] - 36 * k);
+}
+function roundRect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
+
+/* ---------------- BMWs eigene Anzeige (nachgestellt) ---------------- */
+const bmw = $('bmw').getContext('2d');
+const THEME = {
+  comfort: { acc: '#ff8a1e', face0: '#34373b', face1: '#141517', label: 'COMFORT' },
+  eco: { acc: '#2ea8ff', face0: '#26323d', face1: '#0e1318', label: 'ECO PRO' },
+  sport: { acc: '#ff2a1a', face0: '#2e2f31', face1: '#101011', label: 'SPORT', grid: true },
+  sportInd: { acc: '#ff2a1a', face0: '#2e2f31', face1: '#101011', label: 'SPORT INDIVIDUAL', grid: true },
+  sportPlus: { acc: '#ff2a1a', face0: '#331d1d', face1: '#110909', label: 'SPORT PLUS', grid: true },
+};
+function poly(g, pts) { g.beginPath(); pts.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); g.closePath(); }
+function at(S, f) { const n = S.pts.length - 1, x = Math.max(0, Math.min(1, f)) * n, i = Math.min(n - 1, Math.floor(x)), t = x - i, a = S.pts[i], b = S.pts[i + 1]; return a.map((v, j) => v + (b[j] - v) * t); }
+function dial(g, S, th, ticks, f) {
+  // Zifferblatt
+  const gr = g.createRadialGradient(S.c[0], S.c[1], 40, S.c[0], S.c[1], 380);
+  gr.addColorStop(0, th.face0); gr.addColorStop(1, th.face1);
+  g.save(); poly(g, S.face); g.fillStyle = gr; g.fill();
+  if (th.grid) { g.clip(); g.strokeStyle = 'rgba(255,255,255,.045)'; g.lineWidth = 1; for (let x = S.c[0] - 400; x < S.c[0] + 400; x += 9) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 720); g.stroke(); } }
+  g.restore();
+  // Rahmen
+  g.strokeStyle = '#8d939a'; g.lineWidth = 2; g.beginPath(); S.ring.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); g.stroke();
+  // Skala
+  g.lineCap = 'butt';
+  ticks.forEach((t) => {
+    const p = at(S, t.f);
+    g.strokeStyle = t.red ? '#ff3b30' : '#d9dde2'; g.lineWidth = t.major ? 3 : 1.5;
+    const k = t.major ? 1 : 0.45;
+    g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(p[0] + (p[2] - p[0]) * k, p[1] + (p[3] - p[1]) * k); g.stroke();
+    if (t.label) { g.fillStyle = '#e8ebee'; g.font = '500 25px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(t.label, p[4], p[5]); }
+  });
+  // Nadel
+  const q = at(S, f);
+  g.save(); g.shadowColor = th.acc; g.shadowBlur = 16; g.strokeStyle = th.acc; g.lineWidth = 6; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(q[2] + (q[6] - q[2]) * 0.35, q[3] + (q[7] - q[3]) * 0.35); g.lineTo(q[0], q[1]); g.stroke(); g.restore();
+}
+let blinkOn = false;
+function telltale(g, x, y, kind, color) {
+  g.save(); g.translate(x, y); g.fillStyle = color; g.strokeStyle = color; g.lineWidth = 3.2; g.lineJoin = 'round';
+  if (kind === 'left' || kind === 'right') { const s = kind === 'left' ? -1 : 1; g.beginPath(); g.moveTo(s * 16, 0); g.lineTo(0, -13); g.lineTo(0, -6); g.lineTo(-s * 14, -6); g.lineTo(-s * 14, 6); g.lineTo(0, 6); g.lineTo(0, 13); g.closePath(); g.fill(); }
+  else if (kind === 'low' || kind === 'high') { g.beginPath(); g.arc(-4, 0, 11, -Math.PI / 2, Math.PI / 2, true); g.closePath(); g.stroke(); for (let i = -1; i <= 1; i++) { g.beginPath(); g.moveTo(7, i * 7); g.lineTo(18, i * 7 + (kind === 'low' ? 4 : 0)); g.stroke(); } }
+  else if (kind === 'belt') { g.beginPath(); g.arc(0, -11, 5, 0, 7); g.fill(); g.beginPath(); g.moveTo(-9, 15); g.lineTo(-7, -1); g.lineTo(7, -1); g.lineTo(9, 15); g.stroke(); g.beginPath(); g.moveTo(-7, -1); g.lineTo(8, 12); g.stroke(); }
+  else if (kind === 'park') { g.beginPath(); g.arc(0, 0, 15, 0, 7); g.stroke(); g.font = '700 17px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('P', 0, 1); }
+  g.restore();
+}
+function drawBmw(now) {
+  const g = bmw; g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, 1920, 720); g.fillStyle = '#000'; g.fillRect(0, 0, 1920, 720);
+  if (!ST || !LAY || !$('showBmw').checked) return;
+  const c = ST.car;
+  if (!c.on) { g.fillStyle = '#3a3d42'; g.font = '300 30px system-ui'; g.textAlign = 'center'; g.fillText(clock(), 960, 680); return; }
+  const th = THEME[c.fes] || THEME.comfort, maxK = ST.app.rpmMax || 6, red = ST.app.redline || 5;
+  const st = [], rt = [];
+  for (let v = 0; v <= 330; v += 10) st.push({ f: v / 330, major: v % 30 === 0, label: v % 30 === 0 ? String(v) : null });
+  for (let q = 0; q <= maxK * 4; q++) rt.push({ f: q / (maxK * 4), major: q % 4 === 0, label: q % 4 === 0 ? String(q / 4) : null, red: q / 4 >= red });
+  dial(g, LAY.L, th, st, c.speed / 330);
+  dial(g, LAY.R, th, rt, c.rpm / 1000 / maxK);
+  // Digitaltempo und Gang innen rechts neben der Seitenfläche, Tempolimit unten
+  const L = LAY.L.c, R = LAY.R.c;
+  g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.fillStyle = '#fff';
+  g.font = '600 66px system-ui'; g.fillText(String(Math.round(c.speed)), L[0] + 252, L[1] + 30);
+  g.font = '400 20px system-ui'; g.fillStyle = '#aeb3b9'; g.fillText('km/h', L[0] + 252, L[1] + 58);
+  const gear = c.speed < 0.5 && c.drive === 'stand' ? 'P' : c.gear ? (c.fes.indexOf('sport') === 0 ? 'S' : 'D') + c.gear : 'D';
+  g.font = '600 52px system-ui'; g.fillStyle = '#fff'; g.fillText(gear, R[0] - 252, R[1] + 26);
+  g.font = '400 18px system-ui'; g.fillStyle = '#aeb3b9'; g.fillText('1/min ×1000', R[0] - 252, R[1] + 56);
+  if (c.limit) { const x = L[0] + 205, y = 575; g.fillStyle = '#fff'; g.beginPath(); g.arc(x, y, 30, 0, 7); g.fill(); g.lineWidth = 7; g.strokeStyle = '#e1251b'; g.beginPath(); g.arc(x, y, 26, 0, 7); g.stroke(); g.fillStyle = '#000'; g.font = '700 23px system-ui'; g.textBaseline = 'middle'; g.fillText(String(c.limit), x, y + 1); g.textBaseline = 'alphabetic'; }
+  // Leiste unten: Tank/Reichweite, Uhr/Außen, Fahrmodus, Öl/km-Stand
+  g.font = '400 22px system-ui'; g.fillStyle = '#d6dade'; g.textAlign = 'left';
+  bar(g, 190, 668, 170, c.fuel / 100, c.fuel < 12 ? '#f0a020' : '#e6e8ea'); g.fillText(Math.round(c.range * c.fuel / 62) + ' km', 372, 676);
+  g.textAlign = 'center'; g.fillText(clock() + '   ' + c.outside + ' °C', 960, 676);
+  g.font = '600 18px system-ui'; g.fillStyle = th.acc; g.fillText(th.label, 960, 645);
+  g.textAlign = 'right'; g.font = '400 22px system-ui'; g.fillStyle = '#d6dade';
+  bar(g, 1560, 668, 170, Math.max(0, Math.min(1, (c.oil - 50) / 90)), '#e6e8ea'); g.fillText(Math.round(c.oil) + ' °C', 1548, 676);
+  g.font = '400 16px system-ui'; g.fillStyle = '#8b9097'; g.fillText(Math.floor(c.odo).toLocaleString('de-DE') + ' km', 1730, 706);
+  // Mitte: Check-Control-Meldung, sonst ggf. die Karte in BMWs Kartenbereich
+  if (c.cc.length) {
+    g.fillStyle = 'rgba(30,32,36,.96)'; roundRect(g, 846, 250, 228, 200, 14); g.fill();
+    g.fillStyle = '#ffc400'; g.beginPath(); g.moveTo(960, 272); g.lineTo(994, 330); g.lineTo(926, 330); g.closePath(); g.fill();
+    g.fillStyle = '#000'; g.font = '800 34px system-ui'; g.textAlign = 'center'; g.fillText('!', 960, 324);
+    g.fillStyle = '#fff'; g.font = '500 19px system-ui'; wrap(g, c.cc[c.cc.length - 1], 960, 366, 200, 24);
+  } else if (phone.ok && !(scene.host && scene.hosting.state === 'live') && $('showMap').checked && phone.cv.width) {
+    // ohne M-Anzeige: Waze on Cluster zeigt die Karte in BMWs Kartenbereich (Lage nachgestellt)
+    g.save(); const x = 700, y = 120, w = 520, h = 440;
+    const gr = g.createRadialGradient(960, 340, 120, 960, 340, 280); gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.beginPath(); g.ellipse(960, 340, 250, 215, 0, 0, 7); g.clip();
+    const sw = phone.cv.width * 0.62, sh = sw * h / w; g.drawImage(phone.cv, (phone.cv.width - sw) / 2, (phone.cv.height - sh) / 2, sw, sh, x, y, w, h);
+    g.globalCompositeOperation = 'destination-in'; g.fillStyle = gr; g.fillRect(x, y, w, h); g.restore();
+  }
+  // Kontrollleuchten außen (die Zonen bleiben immer frei)
+  blinkOn = Math.floor(now / 380) % 2 === 0;
+  if ((c.blinker === -1 || c.blinker === 2) && blinkOn) telltale(g, 40, 70, 'left', '#2fd25a');
+  if ((c.blinker === 1 || c.blinker === 2) && blinkOn) telltale(g, 1880, 70, 'right', '#2fd25a');
+  if (c.lowBeam) telltale(g, 40, 140, 'low', '#2fd25a');
+  if (c.highBeam) telltale(g, 40, 205, 'high', '#3c7dff');
+  if (!c.belt) telltale(g, 1880, 150, 'belt', '#ff3b30');
+  if (c.speed < 0.5 && c.drive === 'stand') telltale(g, 1880, 220, 'park', '#ff3b30');
+  // Warnung: das Kombi sperrt die Fläche und zeigt sie groß
+  if (ST.sim.blocked) {
+    g.fillStyle = 'rgba(20,0,0,.92)'; roundRect(g, 700, 200, 520, 300, 18); g.fill(); g.strokeStyle = '#ff3b30'; g.lineWidth = 3; g.stroke();
+    g.fillStyle = '#ff3b30'; g.font = '700 34px system-ui'; g.textAlign = 'center'; g.fillText('Bremsflüssigkeit!', 960, 320);
+    g.fillStyle = '#fff'; g.font = '400 22px system-ui'; g.fillText('Vorsichtig anhalten', 960, 365); g.fillText('(Warnung im Simulator)', 960, 400);
+  }
+}
+function bar(g, x, y, w, f, col) { g.fillStyle = '#3a3d42'; g.fillRect(x, y - 6, w, 6); g.fillStyle = col; g.fillRect(x, y - 6, w * Math.max(0, Math.min(1, f)), 6); }
+function wrap(g, t, x, y, w, lh) { const words = t.split(' '); let line = ''; words.forEach((wd) => { const tt = line ? line + ' ' + wd : wd; if (g.measureText(tt).width > w && line) { g.fillText(line, x, y); y += lh; line = wd; } else line = tt; }); g.fillText(line, x, y); }
+function clock() { const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+
+/* ---------------- Hilfslinien ---------------- */
+const ovl = $('ovl').getContext('2d');
+function drawOvl() {
+  ovl.clearRect(0, 0, 1920, 720);
+  if (!LAY) return;
+  if ($('showZones').checked) {
+    ovl.lineWidth = 2; ovl.setLineDash([8, 6]);
+    LAY.zones.forEach((z) => { ovl.strokeStyle = 'rgba(80,200,255,.8)'; ovl.strokeRect(z.x + 1, z.y + 1, z.w - 2, z.h - 2); });
+    Object.keys(scene.cutouts).forEach((id) => { const c = scene.cutouts[id]; ovl.fillStyle = 'rgba(80,200,255,.12)'; ovl.fillRect(c.x, c.y, c.w, c.h); });
+    ovl.strokeStyle = 'rgba(255,220,80,.8)'; const m = LAY.map; ovl.strokeRect(m.x, m.y, m.w, m.h); ovl.setLineDash([]);
+    ovl.fillStyle = 'rgba(80,200,255,.9)'; ovl.font = '16px system-ui'; ovl.fillText('freie Zonen / Cut-outs (blau), Kartenrechteck (gelb)', 90, 20);
+  }
+  if ($('showRects').checked) {
+    ovl.lineWidth = 1; ovl.strokeStyle = 'rgba(255,90,90,.9)';
+    scene.layers.forEach((L) => { if (L.kind !== 'asset' && L.o.visible) ovl.strokeRect(L.o.x + 0.5, L.o.y + 0.5, L.o.w, L.o.h); });
+  }
+}
+
+/* ---------------- Takt ---------------- */
+let frames = 0, fpsAt = performance.now();
+function frame() {
+  const now = Date.now();
+  try { drawPhone(now); drawBmw(now); drawGl(now); drawOvl(); } catch (e) { showErr(String(e && e.stack || e)); }
+  frames++;
+  const p = performance.now(); if (p - fpsAt > 1000) { $('fps').textContent = Math.round(frames * 1000 / (p - fpsAt)) + ' Bilder/s'; frames = 0; fpsAt = p; }
+  requestAnimationFrame(frame);
+}
+
+/* ---------------- Bildschirm des Head Units ---------------- */
+const hu = $('hu');
+let huBusy = false;
+async function huLoad() {
+  if (huBusy) return; huBusy = true;
+  try { const r = await fetch('/hu.png'); const b = await r.blob(); const u = URL.createObjectURL(b); const old = hu.src; hu.src = u; if (old && old.startsWith('blob:')) setTimeout(() => URL.revokeObjectURL(old), 500); } catch (e) { /* weg */ }
+  huBusy = false;
+}
+setInterval(huLoad, 150);
+let huPress = null;
+const huXY = (e) => { const r = hu.getBoundingClientRect(); return { x: (e.clientX - r.left) * 1600 / r.width, y: (e.clientY - r.top) * 520 / r.height }; };
+hu.addEventListener('pointerdown', (e) => { const p = huXY(e); huPress = { p, long: false }; post({ k: 'press', x: p.x, y: p.y }); huPress.t = setTimeout(() => { if (huPress) { huPress.long = true; post({ k: 'tap', x: p.x, y: p.y, long: true }); } }, 700); });
+addEventListener('pointerup', () => { if (!huPress) return; clearTimeout(huPress.t); if (!huPress.long) post({ k: 'tap', x: huPress.p.x, y: huPress.p.y }); post({ k: 'release' }); huPress = null; });
+
+/* ---------------- Bedienung ---------------- */
+document.querySelectorAll('button[data-k]').forEach((b) => b.onclick = () => post({ k: b.dataset.k, v: b.dataset.v }));
+document.querySelectorAll('button[data-a]').forEach((b) => b.onclick = () => post({ k: b.dataset.a }));
+document.querySelectorAll('input[data-c]').forEach((i) => i.onchange = () => post({ k: i.dataset.c, v: i.checked }));
+['mspeed', 'mrpm', 'fuel', 'outside'].forEach((k) => { $(k).oninput = () => { post({ k, v: Number($(k).value) }); }; });
+['blinker', 'limit', 'tools'].forEach((k) => { $(k).onchange = () => post({ k, v: k === 'tools' ? $(k).value : Number($(k).value) }); });
+function syncControls() {
+  const c = ST.car, s = ST.sim;
+  document.querySelectorAll('button[data-k=drive]').forEach((b) => b.classList.toggle('on', b.dataset.v === c.drive));
+  document.querySelectorAll('button[data-k=fes]').forEach((b) => b.classList.toggle('on', b.dataset.v === c.fes));
+  document.querySelectorAll('button[data-k=engine]').forEach((b) => b.classList.toggle('on', b.dataset.v === c.engine));
+  const cb = { on: c.on, dataOk: c.dataOk, blocked: s.blocked, phone: s.phone, lowBeam: c.lowBeam, highBeam: c.highBeam, belt: c.belt };
+  document.querySelectorAll('input[data-c]').forEach((i) => { if (document.activeElement !== i) i.checked = !!cb[i.dataset.c]; });
+  const rng = { mspeed: [c.mspeed, Math.round(c.speed) + ' km/h'], mrpm: [c.mrpm, Math.round(c.rpm) + ' U/min'], fuel: [c.fuel, c.fuel + ' %'], outside: [c.outside, c.outside + ' °C'] };
+  Object.keys(rng).forEach((k) => { if (document.activeElement !== $(k)) $(k).value = rng[k][0]; $('v_' + k).textContent = rng[k][1]; });
+  [['blinker', c.blinker], ['limit', c.limit], ['tools', s.tools]].forEach(([k, v]) => { if (document.activeElement !== $(k)) $(k).value = String(v); });
+  const a = ST.app, cls = a.ks.kind === 'on' ? 'ok' : a.ks.kind === 'error' ? 'err' : 'wait';
+  $('status').innerHTML = '<div>M-Anzeige: <b class="' + (a.show ? 'ok' : 'wait') + '">' + (a.show ? 'zu sehen' : 'BMW-Anzeige') + '</b>' + (a.why ? ' – ' + esc(a.why) : '') + '</div>' +
+    '<div>Kombi: <b class="' + cls + '">' + esc(a.ks.text) + '</b></div>' +
+    '<div>Waze-Karte: ' + esc(a.map || (scene.host ? 'angefordert' : 'nicht in der M-Anzeige')) + (s.hosting.state ? ' · Renderer: ' + esc(s.hosting.state + (s.hosting.reason ? ' (' + s.hosting.reason + ')' : '')) : '') + '</div>' +
+    '<div>Drehzahlskala: bis ' + a.rpmMax + ', rot ab ' + a.redline + ' · ' + esc(a.engine) + '</div>';
+  syncSettings();
+}
+const esc = (t) => String(t).replace(/[&<>]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[ch]);
+
+/* ---------------- Einstellungen aus app.json ---------------- */
+function buildSettings() {
+  const box = $('setlist'); let group = '';
+  LAY.settings.forEach((s) => {
+    if (s.hidden) return;
+    if (s.group && s.group !== group) { group = s.group; const h = document.createElement('div'); h.className = 'hint'; h.style.margin = '8px 0 2px'; h.textContent = group; box.appendChild(h); }
+    if (!s.group) group = '';
+    const row = document.createElement('div'); row.className = 'row'; row.dataset.key = s.key;
+    const lab = document.createElement('label'); lab.className = 't'; lab.textContent = s.label; row.appendChild(lab);
+    let el;
+    if (s.type === 'bool') { el = document.createElement('input'); el.type = 'checkbox'; el.onchange = () => post({ k: 'set', key: s.key, v: el.checked }); }
+    else {
+      el = document.createElement('select');
+      const opts = s.type === 'choice' ? s.options : (s.steps || []).map((v) => [v, (s.labels && s.labels[String(v)]) || (v + (s.unit ? ' ' + s.unit : ''))]);
+      opts.forEach(([v, t]) => { const o = document.createElement('option'); o.value = String(v); o.textContent = t; el.appendChild(o); });
+      el.onchange = () => post({ k: 'set', key: s.key, v: s.type === 'number' ? Number(el.value) : el.value });
+    }
+    el.id = 'set_' + s.key; row.appendChild(el); box.appendChild(row);
+  });
+}
+function syncSettings() {
+  if (!LAY) return;
+  LAY.settings.forEach((s) => {
+    const el = $('set_' + s.key); if (!el) return;
+    const v = ST.settings[s.key];
+    if (document.activeElement !== el) { if (s.type === 'bool') el.checked = !!v; else el.value = String(v); }
+    const row = el.parentNode, w = s.when;
+    row.style.display = !w || Object.keys(w).every((k) => ST.settings[k] === w[k]) ? '' : 'none';
+  });
+}
+
+/* ---------------- Protokoll ---------------- */
+let logSince = 0;
+async function logLoad() {
+  try {
+    const r = await (await fetch('/log?since=' + logSince)).json();
+    if (!r.length) return;
+    logSince = r[r.length - 1].t;
+    const el = $('log'), atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 8;
+    r.forEach((l) => { const d = document.createElement('div'); d.className = l.lv; d.textContent = new Date(l.t).toLocaleTimeString('de-DE') + ' ' + l.m; el.appendChild(d); });
+    while (el.childNodes.length > 400) el.removeChild(el.firstChild);
+    if (atEnd) el.scrollTop = el.scrollHeight;
+  } catch (e) { /* weg */ }
+}
+setInterval(logLoad, 700);
+
+fetch('/layout.json').then((r) => r.json()).then((l) => { LAY = l; $('ver').textContent = 'App ' + l.version + ' · echter Code der App, BMW-Anzeige und Karte nachgestellt'; buildSettings(); fit(); requestAnimationFrame(frame); });
+</script>
+</body>
+</html>

@@ -177,6 +177,98 @@ function panelDraw(S, side) {
     S.polyline(off, PANEL.bevelW, grey(PANEL.bevel));
 }
 
+/* ---------- Kartenmodus (seit 1.5.1, Fenster und Maske seit 1.6.0) ----------
+ * Liegt die Waze-Karte hinter den Instrumenten, ist sie nur im Kartenfenster zu sehen (Gm.mapWindow: innen in beiden
+ * Instrumenten und die Mitte dazwischen). Zwei Bilder machen den Übergang:
+ *   mapMask  r8 über dem Kartenrechteck (halbe Auflösung): Deckkraft der Karte, an den Ziffern ein harter Schnitt
+ *            (dort liegt unsere deckende Fläche darüber), in der Mitte oben und unten derselbe Verlauf wie der Schatten
+ *            der Seitenfläche (1 - veilAt): die Karte läuft dort ins Schwarz darunter aus und sieht genauso aus wie
+ *            unter unserer Fläche, ohne Stufe dazwischen; außerhalb des Fensters 0. Der Renderer (unsere Fassung,
+ *            host mask) schneidet die Karte damit zu.
+ *   veil     r8 je Seite: Deckkraft unserer Seitenfläche im Kartenmodus. Am Rand an den Ziffern VEIL.hold px voll
+ *            deckend (der Schnitt der Karte liegt darunter), dann eine deutliche Stufe auf VEIL.peak und ein kurzer
+ *            Schatten über VEIL.fade px, der zur Mitte hin quadratisch ausläuft: wie eine Karte unter Glas hinter dem
+ *            Ring. Ring, Striche, Ziffern und Band bleiben deckend. (Shader: u_veil, nur mit u_map.)
+ * Längen in Zeichenkoordinaten (veil) bzw. Bildschirmpixeln (mapMask). */
+const VEIL = { hold: 4, peak: 0.72, fade: 18 };
+const MASK = { aa: 1.5, scale: 2 };
+function veilAt(d) {
+    if (d <= VEIL.hold) return 1;
+    const u = Math.min(1, (d - VEIL.hold) / VEIL.fade);
+    return VEIL.peak * (1 - u) * (1 - u);
+}
+function veil(side, opts) {
+    const o = Object.assign({}, opts), R = Gm.screenRect(side, o).scr, t = Gm.place(side, o), poly = Gm.panel(side);
+    const reach = VEIL.hold + VEIL.fade + 2;
+    const px = Buffer.alloc(R.w * R.h, 255), rimS = segs(panelRim(side), reach);
+    const sy = poly.map((p) => p[1] * t.s + t.ty - R.y);
+    const y0 = Math.max(0, Math.floor(Math.min.apply(null, sy))), y1 = Math.min(R.h - 1, Math.ceil(Math.max.apply(null, sy)));
+    for (let y = y0; y <= y1; y++) {
+        const py = (y + R.y + 0.5 - t.ty) / t.s;
+        const xs = [];
+        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+            const a = poly[i], b = poly[j];
+            if ((a[1] > py) !== (b[1] > py)) xs.push(a[0] + (b[0] - a[0]) * (py - a[1]) / (b[1] - a[1]));
+        }
+        xs.sort((a, b) => a - b);
+        const rimRow = rimS.filter((q) => py >= q.y0 && py <= q.y1);
+        for (let k = 0; k + 1 < xs.length; k += 2) {
+            const xa = Math.max(0, Math.ceil(xs[k] * t.s + t.tx - R.x - 0.5)), xb = Math.min(R.w - 1, Math.floor(xs[k + 1] * t.s + t.tx - R.x - 0.5));
+            for (let x = xa; x <= xb; x++) {
+                // vier Unterabtastungen quer: die Stufe bei hold kantengeglättet
+                const xc = (x + R.x + 0.5 - t.tx) / t.s, h = 0.25 / t.s;
+                let v = 0;
+                for (let q = -1.5; q <= 1.5; q += 1) v += veilAt(distSegs([xc + q * h, py], rimRow, reach));
+                px[y * R.w + x] = Math.round(255 * v / 4);
+            }
+        }
+    }
+    return { w: R.w, h: R.h, pixels: px };
+}
+
+/** Kanten des Kartenfensters (Bildschirm), je mit hard: außen davor liegt unsere deckende Fläche (Abdeckung unter den
+ * Ziffern), dort darf der Schnitt hart sein; sonst (die Mitte oben und unten) weich */
+function mapEdges(o) {
+    const win = Gm.mapWindow(o), covers = {};
+    ['L', 'R'].forEach((side) => {
+        const t = Gm.place(side, o);
+        covers[side] = coverPolys(side).map((poly) => poly.map((p) => [p[0] * t.s + t.tx, p[1] * t.s + t.ty]));
+    });
+    const under = (p) => ['L', 'R'].some((side) => covers[side].some((poly) => insidePoly(p, poly)));
+    const out = [];
+    for (let i = 0; i < win.length; i++) {
+        const a = win[i], b = win[(i + 1) % win.length], vx = b[0] - a[0], vy = b[1] - a[1], l = Math.hypot(vx, vy);
+        if (l < 1e-6) continue;
+        const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], n = [-vy / l * 6, vx / l * 6];
+        const o1 = [m[0] + n[0], m[1] + n[1]], o2 = [m[0] - n[0], m[1] - n[1]];
+        const outer = insidePoly(o1, win) ? o2 : o1;
+        out.push({ a, b, hard: under(outer) });
+    }
+    return { win, edges: out };
+}
+/** Maske der Karte über Gm.MAP_RECT, MASK.scale-fach verkleinert: { w, h, pixels, scale } */
+function mapMask(opts) {
+    const o = Object.assign({}, opts), M = Gm.MAP_RECT, k = MASK.scale, W = Math.ceil(M.w / k), H = Math.ceil(M.h / k);
+    const E = mapEdges(o), px = Buffer.alloc(W * H), ds = Gm.place('L', o).s;   // Bildschirm -> Zeichenkoordinaten
+    for (let j = 0; j < H; j++) {
+        const sy = M.y + (j + 0.5) * k;
+        for (let i = 0; i < W; i++) {
+            const p = [M.x + (i + 0.5) * k, sy], inside = insidePoly(p, E.win);
+            let d = 1e9, hard = false;
+            for (let e = 0; e < E.edges.length; e++) {
+                const s = E.edges[e], a = s.a, b = s.b, vx = b[0] - a[0], vy = b[1] - a[1], l2 = vx * vx + vy * vy;
+                const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / l2));
+                const dd = Math.hypot(p[0] - a[0] - vx * t, p[1] - a[1] - vy * t);
+                if (dd < d) { d = dd; hard = s.hard; }
+            }
+            const v = hard ? Math.max(0, Math.min(1, 0.5 + (inside ? d : -d) / MASK.aa))
+                : (inside ? 1 - veilAt(d / ds) : 0);
+            px[j * W + i] = Math.round(255 * v);
+        }
+    }
+    return { w: W, h: H, pixels: px, scale: k };
+}
+
 /* ---------- große Striche: Kerbe und Linie zur Ziffer ----------
  * Im G42-Foto läuft von der Kerbe in der Innenlinie eine feine hellgraue Linie bis an die Ziffer (hell an der Kerbe,
  * zur Ziffer hin etwas dunkler). */
@@ -297,4 +389,4 @@ function mask(side, opts) {
     return { w: R.w, h: R.h, pixels: px };
 }
 
-module.exports = { draw, mask, scaled, sideS, rpmZone, rpmZonePts, coverPolys, FACE_INSET, WHITE, GREY, RED, YELLOW, BLUE };
+module.exports = { draw, mask, veil, VEIL, mapMask, mapEdges, MASK, scaled, sideS, rpmZone, rpmZonePts, coverPolys, FACE_INSET, WHITE, GREY, RED, YELLOW, BLUE };

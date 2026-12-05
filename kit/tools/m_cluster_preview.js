@@ -11,7 +11,9 @@
  *   node kit/tools/m_cluster_preview.js --cid                  -> der Bildschirm des Head Units (1600 x 520, ui.js) über
  *                                                                 den Kit-Recorder und seine Wiedergabe, wie im Auto ohne GPU
  *        [--modeNow sport --raw 2 --mode custom --show 0 --demo --toast "Text" --press eco]  gestellter Fahrmodus und Status
- *   node kit/tools/m_cluster_preview.js --webgl x.html [--speed .. --rpm .. --shift 0..1]   Shader-Prüfseite (Browser)
+ *   node kit/tools/m_cluster_preview.js --webgl x.html [--speed .. --rpm .. --shift 0..1] [--map]   Shader-Prüfseite (Browser);
+ *        --map: mit einer nachgestellten Waze-Karte dahinter (Kartenmodus, u_map 1), zugeschnitten wie von unserem
+ *        cluster-render (art.mapMask); --nomask: ohne Zuschnitt (so sieht es mit einem fremden Renderer aus)
  */
 const fs = require('fs');
 const path = require('path');
@@ -32,6 +34,21 @@ const { Canvas } = require(path.join(ROOT, 'kit', 'runtime', 'canvas'));
 const Gm = require(path.join(APP, 'geometry'));
 const View = require(path.join(APP, 'view'));
 
+/** nachgestellte Karte (dunkler Kartenstil wie CarPlay im Kombi: Wohngebiet blaugrau, Wiesen grün, Fluss, Straßen) */
+function fakeMap(w, h) {
+    const cv = new Canvas(w, h);
+    cv.clear([38, 52, 78, 255]);
+    let seed = 7;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    for (let i = 0; i < 900; i++) cv.fillRect(Math.floor(rnd() * w), Math.floor(rnd() * h), 8 + Math.floor(rnd() * 10), 6 + Math.floor(rnd() * 8), [62, 92, 140, 255]);
+    cv.fillPolys([[[0, 0], [w * 0.42, 0], [w * 0.36, h * 0.55], [w * 0.18, h], [0, h]], [[w * 0.45, 0], [w * 0.8, 0], [w * 0.95, h * 0.45], [w * 0.55, h * 0.62], [w * 0.4, h * 0.35]]], [34, 150, 112, 255]);
+    cv.polyline([[w * 0.26, 0], [w * 0.28, h * 0.25], [w * 0.36, h * 0.42], [w * 0.62, h * 0.68], [w, h * 0.9]], 6, [44, 110, 225, 255]);
+    [[[0, h * 0.08], [w, h * 0.42]], [[w * 0.5, h], [w * 0.62, h * 0.55], [w * 0.75, 0]], [[0, h * 0.7], [w * 0.4, h * 0.6], [w * 0.55, h * 0.75]], [[w * 0.8, h], [w * 0.86, h * 0.4]]]
+        .forEach((r) => cv.polyline(r, 5, [205, 210, 218, 255]));
+    cv.arc(w * 0.52, h * 0.62, 0, 15, 0, 360, [255, 255, 255, 255]);
+    cv.arc(w * 0.52, h * 0.62, 0, 11, 0, 360, [40, 110, 240, 255]);
+    return cv;
+}
 function arg(name, def) { const i = process.argv.indexOf('--' + name); return i >= 0 ? process.argv[i + 1] : def; }
 const has = (name) => process.argv.indexOf('--' + name) >= 0;
 
@@ -50,13 +67,22 @@ if (has('webgl')) {
     const Sh = require(path.join(APP, 'shader'));
     const F = require(path.join(APP, 'fields'));
     const out = arg('webgl');
+    const map = has('map');
     const sides = ['L', 'R'].map((s) => {
         const m = F.mask(s, opts), R = Gm.screenRect(s, opts).scr;
         return { side: s, rect: R, w: m.w, h: m.h, mask: m.pixels.toString('base64'), band: F.band(s, opts).pixels.toString('base64'),
-            fs: Sh.fragment(s, opts) };
+            veil: map ? F.veil(s, opts).pixels.toString('base64') : null, fs: Sh.fragment(s, opts) };
     });
-    const u = Sh.uniformsFor(st, opts);
-    fs.writeFileSync(out, Sh.webglPage(sides, u));
+    const u = Sh.uniformsFor(Object.assign({}, st, { map: map ? 1 : 0 }), opts);
+    const M = Gm.MAP_RECT;
+    // --map: die Karte wie mit unserem cluster-render zugeschnitten (art.mapMask als Alpha); --map --nomask: ohne Zuschnitt
+    let mask = null;
+    if (map && !has('nomask')) {
+        const mm = F.mapMask(opts), mc = new Canvas(mm.w, mm.h);
+        for (let i = 0; i < mm.w * mm.h; i++) { mc.d[i * 4] = mc.d[i * 4 + 1] = mc.d[i * 4 + 2] = 255; mc.d[i * 4 + 3] = mm.pixels[i]; }
+        mask = 'data:image/png;base64,' + mc.png(6).toString('base64');
+    }
+    fs.writeFileSync(out, Sh.webglPage(sides, u, map ? { src: 'data:image/png;base64,' + fakeMap(M.w, M.h).png(6).toString('base64'), mask, x: M.x, y: M.y, w: M.w, h: M.h } : null));
     console.log('WebGL-Seite: ' + out);
 } else if (has('cid')) {
     // der Bildschirm des Head Units (ui.js) mit einem gestellten Stand: --modeNow sportInd|sport|comfort|eco|sportPlus,

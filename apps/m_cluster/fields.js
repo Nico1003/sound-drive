@@ -7,8 +7,10 @@
  *   mask(side, o)        r8: statische Zeichnung, Deckfläche als Wert 2 (art.mask)
  *   band(side, o)        r8: das graue Band in voller Länge, gleichmäßig hell (der Shader gibt es bis zum Zeiger frei
  *                        und rechnet den Anstieg zum Zeiger hin selbst)
+ *   veil(side, o)        r8: Deckkraft der Seitenfläche, wenn die Waze-Karte dahinter liegt (art.veil, Shader u_veil)
+ *   mapMask(o)           r8: Deckkraft der Karte über Gm.MAP_RECT, halbe Auflösung (art.mapMask, für den Renderer)
  *   rpmZone(o)           rgba: roter Bereich der Drehzahl, { w, h, pixels, box } (box = Bildschirm)
- * Die r8-Bilder haben die Größe von geometry.screenRect(side).scr.
+ * Die r8-Bilder je Seite haben die Größe von geometry.screenRect(side).scr.
  */
 const Gm = require('./geometry');
 const Art = require('./art');
@@ -26,6 +28,8 @@ function r8(side, o, draw) {
 const scaleOf = (side) => (side === 'R' ? 'rpm' : 'speed');
 
 function mask(side, o) { return Art.mask(side, o); }
+function veil(side, o) { return Art.veil(side, o); }
+function mapMask(o) { const m = Art.mapMask(o); return { w: m.w, h: m.h, pixels: m.pixels }; }
 function band(side, o) { return r8(side, o, (S) => View.band(S, side, Gm.A1, scaleOf(side), true)); }
 
 /** kleines farbiges Bild: box in Zeichenkoordinaten, gezeichnet eingepasst; box der Rückgabe = Bildschirm */
@@ -44,4 +48,4 @@ function zoneBox(o) {
 }
 function rpmZone(o) { return rgba('R', zoneBox(o), o, (S) => Art.rpmZone(S, Object.assign({ rpmMax: 8, redline: 7 }, o))); }
 
-module.exports = { mask, band, rpmZone, zoneBox };
+module.exports = { mask, band, veil, mapMask, rpmZone, zoneBox };

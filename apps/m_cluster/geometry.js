@@ -239,6 +239,17 @@ const ZONES = [
     { id: 3, name: 'Mitte', x: 840, y: 0, w: 240, h: H },
 ];
 function freeZones() { return ZONES.map((z) => Object.assign({}, z)); }
+/** Rechteck der Waze-Karte im Kombi (Bildschirm), wie FullView von Cockpit+: 1632 breit in der Mitte (die Zonen der
+ * Kontrollleuchten bleiben frei), y 76-616 (darunter BMWs Leiste mit Reichweite, Uhr, Gang) */
+const MAP_RECT = { x: 144, y: 76, w: 1632, h: 540 };
+/* Kartenfenster (seit 1.6.0): wo die Waze-Karte zu sehen ist, innen in beiden Instrumenten (facePoly, an den Ziffern
+ * entlang) und dazwischen die Mitte, oben und unten gerade von Instrument zu Instrument. Ein geschlossener Linienzug in
+ * Bildschirmkoordinaten (facePoly läuft je Seite von der Mitte unten außen herum zur Mitte oben). Liegt ganz im
+ * Kartenrechteck MAP_RECT. */
+function mapWindow(o) {
+    const sc = (side) => { const t = place(side, o); return facePoly(side).map((p) => [p[0] * t.s + t.tx, p[1] * t.s + t.ty]); };
+    return sc('L').concat(sc('R').reverse());
+}
 /** Zeichenrechtecke (Zeichenkoordinaten) */
 const RECT_L = { x: 190, y: 88, w: 740, h: 612 };
 const RECT_R = { x: 2 * AXIS - (RECT_L.x + RECT_L.w), y: RECT_L.y, w: RECT_L.w, h: RECT_L.h };
@@ -261,7 +272,7 @@ function boxOn(box, side, o) {
 
 module.exports = {
     W, H, AXIS, C, PIVOT, A0, A1, RIM, SPEED_MAX, POS: M.POS, LABELS: M.LABELS, STEP: M.STEP, BOTTOM: M.BOTTOM, KNOTS: M.KNOTS,
-    RECT_L, RECT_R, FIT, ZONES,
+    RECT_L, RECT_R, FIT, ZONES, MAP_RECT,
     dir, polar, rc, at, toPivot, angleOf, fOf, mirror, mx, S, offset, outline, inline, outlineM, coverM, panel, panelEdge, CUT, speedTicks, rpmTicks,
-    facePoly, freeZones, place, fwd, screenRect, boxOn, labels,
+    facePoly, mapWindow, freeZones, place, fwd, screenRect, boxOn, labels,
 };

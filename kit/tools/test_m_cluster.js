@@ -26,7 +26,7 @@ const EventEmitter = require('events');
 class ClusterRender extends EventEmitter {
     constructor(app, sock) { super(); this.app = app; this.sock = sock; this.msgs = []; this.next = 1; this.layers = new Map(); ClusterRender.last = this; }
     connect() { this.connected = true; }
-    hello(o) { this.backend = 'id7'; this.targets = o.targets; this.cuts = o.cuts; this.texts = o.texts; this.hostLayers = o.hostLayers; this.hostMask = o.hostMask; this.emit('ready'); }
+    hello(o) { this.backend = 'id7'; this.targets = o.targets; this.cuts = o.cuts; this.texts = o.texts; this.hostLayers = o.hostLayers; this.hostMaskAsset = o.hostMaskAsset; this.emit('ready'); }
     host(target, o) { this.msgs.push({ op: 'host', target, o }); return true; }
     unhost(t) { this.msgs.push({ op: 'unhost', target: t }); }
     _add(kind, o) { const r = this.next++; this.layers.set(r, { kind, o: Object.assign({}, o) }); this.msgs.push({ op: kind, ref: r, o }); return r; }
@@ -691,6 +691,71 @@ check('Kombi: im Kombi mit Zwischenspeicher gleich wie ohne, beim zweiten Mal oh
     assert.strictEqual(c.cr.msgs.filter((m) => m.op === 'effect' || m.op === 'pixels').length, 0, 'beim Zeigen neu angelegt');
     assert(c.cr.msgs.some((m) => m.op === 'set' && m.o.visible === true), 'nicht gezeigt');
 });
+check('Kartenmodus: Seitenfläche innen durchsichtig, an den Ziffern deckend mit kurzem Schatten (art.veil)', () => {
+    const Art = require(path.join(APP, 'art')), M = Gm.MAP_RECT, V = Art.VEIL;
+    ['L', 'R'].forEach((side) => {
+        const o = { rpmMax: 6, redline: 5, fit: { scale: 116, x: 0, y: 0 }, emblem: true }, R = Gm.screenRect(side, o).scr, t = Gm.place(side, o);
+        const v = F.veil(side, o), at = (sx, sy) => v.pixels[(Math.round(sy) - R.y) * v.w + (Math.round(sx) - R.x)];
+        const scr = (p) => [p[0] * t.s + t.tx, p[1] * t.s + t.ty];
+        assert.strictEqual(v.w, R.w); assert.strictEqual(v.pixels.length, R.w * R.h);
+        // innen in der Seitenfläche (Sichel): große freie Fläche, nur im Kartenfenster
+        const win = Gm.mapWindow(o);
+        const inPoly = (q, poly) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a[1] > q[1]) !== (b[1] > q[1]) && q[0] < (b[0] - a[0]) * (q[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+        let n = 0, sx = 0, sy = 0;
+        for (let y = 0; y < v.h; y++) for (let x = 0; x < v.w; x++) if (v.pixels[y * v.w + x] === 0) {
+            const X = x + R.x + 0.5, Y = y + R.y + 0.5;
+            assert(inPoly([X, Y], win), side + ': durchsichtig außerhalb des Kartenfensters (' + X + ', ' + Y + ')');
+            n++; sx += X; sy += Y;
+        }
+        assert(n > 15000, side + ': zu wenig durchsichtig: ' + n + ' px');
+        const c = [sx / n, sy / n];
+        // Ring, Ziffern: deckend
+        assert.strictEqual(at(R.x + 2, R.y + 2), 255);
+        Gm.labels(side === 'R' ? 'rpm' : 'speed', 6).forEach((l) => { const q = scr(l.c); if (q[0] > R.x && q[0] < R.x + R.w && q[1] > R.y && q[1] < R.y + R.h) assert.strictEqual(at(q[0], q[1]), 255, side + ' Ziffer ' + l.label + ' nicht deckend'); });
+        // unter dem Rand der Karte (y > 616): deckend, dort ist keine Karte
+        for (let x = R.x; x < R.x + R.w; x += 7) for (let y = M.y + M.h; y < R.y + R.h; y += 3) assert.strictEqual(at(x, y), 255, side + ': (' + x + ', ' + y + ') unter der Karte durchsichtig');
+        // von innen zum Ring hin: nie heller werdend, Schatten höchstens hold + fade (+ Kantenglättung) breit, dann deckend
+        const y = Math.round(c[1]), dir = side === 'L' ? -1 : 1;
+        let x = Math.round(c[0]);
+        while (at(x, y) === 0) x += dir;
+        const x0 = x;
+        for (; at(x, y) < 255 && x > R.x && x < R.x + R.w - 1; x += dir) assert(at(x + dir, y) >= at(x, y), side + ': Schatten nicht stetig bei x ' + x);
+        assert(at(x0, y) < 255 * V.peak, side + ': kein Schatten');
+        assert(Math.abs(x - x0) <= Math.ceil((V.hold + V.fade) * t.s) + 3, side + ': Schatten zu breit: ' + Math.abs(x - x0) + ' px');
+    });
+    assert(V.peak < 0.9 && V.peak > 0.5 && V.fade >= 10 && V.fade <= 40, 'Schatten: ' + JSON.stringify(V));
+    // der Shader nutzt u_veil nur mit u_map (ohne Karte deckend wie immer)
+    const fs2 = Sh.fragment('L', {});
+    assert(/uniform sampler2D u_veil/.test(fs2) && /if \(u_map > 0\.0\)/.test(fs2), 'Shader ohne Kartenmodus');
+});
+check('Kartenfenster und Maske der Karte (art.mapMask): innen ganz, außen nichts, an den Ziffern hart, in der Mitte wie der Schatten', () => {
+    const Art = require(path.join(APP, 'art')), M = Gm.MAP_RECT;
+    const o = { rpmMax: 6, redline: 5, fit: { scale: 116, x: 0, y: 0 }, emblem: true };
+    const win = Gm.mapWindow(o), m = F.mapMask(o), k = Art.MASK.scale;
+    assert.deepStrictEqual([m.w, m.h], [Math.ceil(M.w / k), Math.ceil(M.h / k)]);
+    // das Fenster liegt ganz im Kartenrechteck, mit Abstand zu seinem Rand (keine gerade Kartenkante zu sehen)
+    win.forEach((p) => assert(p[0] > M.x + 20 && p[0] < M.x + M.w - 20 && p[1] > M.y + 20 && p[1] < M.y + M.h - 20, 'Fenster am Kartenrand: ' + p));
+    const at = (X, Y) => m.pixels[Math.floor((Y - M.y) / k) * m.w + Math.floor((X - M.x) / k)];
+    // Ecken des Rechtecks (außerhalb der Instrumente): keine Karte; Mitte und Mitte der Zifferblätter: ganz
+    [[M.x + 4, M.y + 4], [M.x + M.w - 4, M.y + 4], [M.x + 4, M.y + M.h - 4], [M.x + M.w - 4, M.y + M.h - 4]].forEach((p) => assert.strictEqual(at(p[0], p[1]), 0, 'Ecke ' + p));
+    assert.strictEqual(at(960, 340), 255, 'Mitte');
+    ['L', 'R'].forEach((side) => { const t = Gm.place(side, o), q = [Gm.C[0], Gm.C[1] + 40], c = side === 'R' ? Gm.mirror(q) : q; assert.strictEqual(at(c[0] * t.s + t.tx, c[1] * t.s + t.ty), 255, side + ': Zifferblatt'); });
+    // Ziffern liegen außerhalb des Fensters (die Karte nie hinter den Ziffern)
+    ['L', 'R'].forEach((side) => { const t = Gm.place(side, o); Gm.labels(side === 'R' ? 'rpm' : 'speed', 6).forEach((l) => { const X = l.c[0] * t.s + t.tx, Y = l.c[1] * t.s + t.ty; if (X > M.x && X < M.x + M.w && Y > M.y && Y < M.y + M.h) assert.strictEqual(at(X, Y), 0, side + ' Ziffer ' + l.label); }); });
+    // harte Kanten (an den Ziffern) und weiche (Mitte oben und unten)
+    const E = Art.mapEdges(o);
+    assert(E.edges.filter((e) => e.hard).length >= 20, 'zu wenig harte Kanten');
+    const soft = E.edges.filter((e) => !e.hard);
+    assert(soft.some((e) => (e.a[0] + e.b[0]) / 2 > 900 && (e.a[0] + e.b[0]) / 2 < 1020 && (e.a[1] + e.b[1]) / 2 < 200), 'oben in der Mitte nicht weich');
+    // weich in der Mitte oben: von der Kante nach unten stetig zunehmend, nach hold + fade ganz
+    const top = soft.filter((e) => Math.min(e.a[0], e.b[0]) < 960 && Math.max(e.a[0], e.b[0]) > 960)[0];
+    assert(top, 'keine Kante über der Mitte');
+    const yt = top.a[1] + (top.b[1] - top.a[1]) * (960 - top.a[0]) / (top.b[0] - top.a[0]), V = Art.VEIL, s = Gm.place('L', o).s;
+    let last = -1;
+    for (let d = -4; d < (V.hold + V.fade) * s + 4; d += k) { const v = at(960, yt + d); assert(v >= last, 'nicht stetig bei ' + d); last = v; }
+    assert.strictEqual(at(960, yt + (V.hold + V.fade) * s + 4), 255);
+    assert.strictEqual(at(960, yt - 4), 0);
+});
 check('Kombi: Waze-Karte im Vollbild hinter den Instrumenten, nie über den Kontrollleuchten, Pause bei Check-Control', () => {
     const clk = { t: 5e6 }, o = { map: 'full' }, { k, q, run } = kombiWith(o, clk);
     k.show(true);
@@ -707,16 +772,28 @@ check('Kombi: Waze-Karte im Vollbild hinter den Instrumenten, nie über den Kont
     assert.deepStrictEqual([h.x, h.y, h.w, h.h], [144, 76, 1632, 540], 'Lage ' + JSON.stringify(h));
     assert.deepStrictEqual([h.src_x, h.src_y, h.src_w, h.src_h], [0, 50, 1088, 360], 'Ausschnitt ' + JSON.stringify(h));
     assert(Math.abs(h.src_w / h.src_h - h.w / h.h) < 0.01 * h.w / h.h, 'verzerrt: ' + (h.src_w / h.src_h).toFixed(3) + ' gegen ' + (h.w / h.h).toFixed(3));
-    assert.strictEqual(h.mask_mode, undefined, 'Maske ohne host_mask');
+    assert.strictEqual(h.mask, undefined, 'Maske ohne host_mask_asset');
     // in der Mitte kein Loch in der Karte
     assert.deepStrictEqual(mid(cr.msgs).r, { w: 0, h: 0 }, 'Cut-out der Mitte schneidet in die Karte');
+    // mit Karte je Seite eine dritte Textur (u_veil); die Seitenfläche bleibt deckend, bis die Karte wirklich da ist
+    assert.strictEqual(cr.msgs.filter((m) => m.op === 'bind' && m.s === 'u_veil').length, 2, 'u_veil nicht gebunden');
+    const umap = () => cr.msgs.filter((m) => (m.op === 'animate' && m.o.name === 'u_map') || (m.op === 'uniform' && m.name === 'u_map')).pop();
+    const umapTo = () => { const m = umap(); return !m ? null : m.op === 'uniform' ? m.v[0] : m.o.keys[m.o.keys.length - 1][1]; };
+    assert.strictEqual(umapTo(), 0, 'durchsichtig, bevor die Karte da ist');
     cr.emit('target', 'panel', 'shown');
     assert(/Waze-Karte wartet/.test(k.status().text || ''), 'Status ohne Karte: ' + JSON.stringify(k.status()));
-    cr.emit('hosting', 'map', { state: 'live' }); assert(/Waze-Karte im Kombi \(1088x480\)/.test(k.status().text), JSON.stringify(k.status()));
+    cr.emit('hosting', 'map', { state: 'live' }); assert(/Waze-Karte im Kombi \(1088x480, ohne Zuschnitt/.test(k.status().text), JSON.stringify(k.status()));
+    assert.strictEqual(umapTo(), 1, 'Karte da, Seitenfläche nicht durchsichtig');
+    assert(umap().op === 'animate' && umap().o.keys[1][0] >= 300, 'nicht weich durchsichtig');
+    // Karte wartet (kein Bild vom Handy): sofort wieder deckend (sonst sähe man BMWs Nadel)
+    cr.emit('hosting', 'map', { state: 'waiting', reason: 'no picture' });
+    assert.strictEqual(umapTo(), 0); assert(umap().o.keys[1][0] <= 1, 'nicht sofort deckend');
+    cr.emit('hosting', 'map', { state: 'live' }); assert.strictEqual(umapTo(), 1);
     // neue Check-Control-Meldung: Karte weg, Mitte frei (Cut-out), nach der Pause wieder da
     cr.msgs.length = 0;
     assert.strictEqual(k.pauseMap(), true);
     assert.strictEqual(unh().length, 1, 'Karte bei Check-Control nicht weg');
+    assert.strictEqual(umapTo(), 0, 'bei Check-Control nicht sofort deckend');
     assert.strictEqual(mid(cr.msgs).r.h > 0, true, 'Mitte ohne Cut-out');
     assert(/Pause/.test(k.status().text), JSON.stringify(k.status()));
     run(10000); assert.strictEqual(hosts().length, 0, 'Karte vor dem Ende der Pause zurück');
@@ -740,18 +817,23 @@ check('Kombi: Waze-Karte im Vollbild hinter den Instrumenten, nie über den Kont
     assert(mid(cr2.msgs).r.h > 0); assert(/zu alt/.test(k2.mapStatus()));
     assert.strictEqual(k2.pauseMap(), false);
     k2.close();
-    // Fassungen von Cockpit+: Karte 1632x720 -> 1:1 (Ausschnitt y 76-616), mit weichem Saum wie dort (host_mask)
+    // unsere Werkzeuge (tools/, native/): Karte 1632x720 -> 1:1 (Ausschnitt y 76-616), zugeschnitten mit der Maske
     const k3 = kombiWith({ map: 'full' }, clk).k; k3.show(true);
     const cr3 = ClientMod.ClusterRender.last;
-    cr3.hello({ targets: 'map:1632x720,panel:1920x720,hud:800x480', cuts: true, texts: true, hostLayers: true, hostMask: true });
+    cr3.hello({ targets: 'map:1632x720,panel:1920x720,hud:800x480', cuts: true, texts: true, hostLayers: true, hostMaskAsset: true });
     const h3 = cr3.msgs.filter((m) => m.op === 'host')[0].o;
     assert.deepStrictEqual([h3.x, h3.y, h3.w, h3.h, h3.src_x, h3.src_y, h3.src_w, h3.src_h], [144, 76, 1632, 540, 0, 76, 1632, 540], 'nicht 1:1: ' + JSON.stringify(h3));
-    assert.strictEqual(h3.mask_mode, 1); assert.strictEqual(h3.mask_feather, 52);
+    const ma = cr3.msgs.filter((m) => m.op === 'asset' && m.ref === h3.mask)[0];
+    assert(ma, 'Maske kein Asset: ' + h3.mask);
+    assert.strictEqual(ma.o.target, Cl.TARGET); assert.strictEqual(ma.o.format, 'r8'); assert.strictEqual(ma.o.sampling, 'bilinear');
+    assert.deepStrictEqual([ma.o.w, ma.o.h], [816, 270]);
+    assert(cr3.msgs.some((m) => m.op === 'pixels' && m.ref === h3.mask), 'Maske ohne Pixel');
+    assert.strictEqual(cr3.msgs.filter((m) => m.op === 'bind' && m.a === h3.mask).length, 0, 'Maske an eine Ebene gebunden');
     cr3.emit('target', 'panel', 'shown'); cr3.emit('hosting', 'map', { state: 'live' });
-    assert(/1632x720/.test(k3.status().text), JSON.stringify(k3.status()));
-    // Cockpit+ hat die Fläche (nicht im Modus native): Hinweis
+    assert(/Waze-Karte im Kombi \(1632x720\)/.test(k3.status().text), JSON.stringify(k3.status()));
+    // die App Cockpit+ hat die Fläche: Hinweis
     cr3.emit('target', 'panel', 'waiting', 'id7_cockpit_plus');
-    assert(/Cockpit\+.*native/.test(k3.status().text), JSON.stringify(k3.status()));
+    assert(/Cockpit\+.*deinstallieren/.test(k3.status().text), JSON.stringify(k3.status()));
     k3.close();
 });
 check('Schaltblitz: Stufen je Drehzahl und Einstellung', () => {

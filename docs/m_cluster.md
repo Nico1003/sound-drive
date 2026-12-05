@@ -6,9 +6,12 @@ eine eigene dunkelgraue Seitenfläche, in jedem Fahrmodus gleich (sie deckt BMWs
 aussieht). Alles andere bleibt durchsichtig: Digitaltempo mit km/h, Verkehrszeichen, Gang, Tank, Öltemperatur,
 Reichweite, Uhrzeit, Außentemperatur, Fahrzeugbild, Fahrmodus und Check-Control zeigt BMW selbst.
 
-**Seit 1.5.0 mit Waze-Karte:** Ist [Waze on Cluster](#waze-karte-im-vollbild-seit-150) installiert (am schärfsten mit den
-Fassungen von Cockpit+), liegt die Karte im Vollbild hinter den beiden Instrumenten wie bei FullView von Cockpit+ (abschaltbar). Dann liegt BMWs Inhalt in der Mitte (Digitaltempo,
-Verkehrszeichen usw.) unter der Karte; nur bei einer neuen Check-Control-Meldung ist sie 20 s weg.
+**Mit Waze-Karte (seit 1.5.0, eigene Werkzeuge seit 1.6.0):** Ist [Waze on Cluster](#waze-karte-im-vollbild-seit-150) installiert, liegt die
+Karte in den Maßen von FullView (1632 × 540) hinter den Instrumenten, aber **nur im Kartenfenster**: innen in beiden
+Zifferblättern und in der Mitte dazwischen. Am Ring endet sie mit klarer Kante, oben und unten in der Mitte mit
+demselben kurzen Schatten wie die Seitenfläche (abschaltbar). Nur Karte, keine Zusatzanzeigen; bei einer neuen
+Check-Control-Meldung ist sie 20 s weg. Die nötigen Werkzeuge (Cluster-Renderer, Maps on cluster) baut dieses
+Repository selbst (`native/`), die Quelle von Cockpit+ wird nicht mehr gebraucht.
 Konturen, Skalen, die eckige Ziffernschrift (`apps/m_cluster/mfont.js`) und die Symbole sind eigene Zeichnungen.
 Einzige Ausnahme ist das Emblem: das Bild `apps/m_cluster/emblem.png` ist austauschbar. Wer dort ein BMW- oder
 M-Logo ablegt, verwendet eine Marke von BMW; das ist nur für den privaten Gebrauch gedacht und gehört nicht in ein
@@ -364,41 +367,73 @@ Zeigers von Bild zu Bild ändert, im Verhältnis zur echten Drehzahl (unter 1 is
 
 Die Karte kommt vom **Handy** (CarPlay oder Android Auto, mit Waze, Google Maps oder Apple Maps), das Tool
 `waze-on-cluster` aus **Maps on cluster** (`robertn_waze_cluster`, „Waze on Cluster“) holt sie ins Kombi. Die
-M-Anzeige legt sie als Vollbild hinter ihre Instrumente, **genau wie FullView von Cockpit+**
+M-Anzeige legt sie als Vollbild hinter ihre Instrumente, **in denselben Maßen wie FullView von Cockpit+**
 ([Hyperionism/idrive7-cockpit-plus](https://github.com/Hyperionism/idrive7-cockpit-plus), `overlay_renderer.js`
 `_fullviewHostRect`): x 144–1776 (1632 breit, die Zonen der Kontrollleuchten bleiben frei), y 76–616 (darunter BMWs
 Leiste mit Reichweite, Uhr, Gang). Die Bögen, Ziffern und Zeiger liegen darüber, die durchsichtigen Teile zeigen die Karte.
 
-**Schärfe je nach installierten Fassungen:**
+**Kartenfenster (seit 1.6.0):** Die Karte liegt nur noch dort, wo sie hingehört. Die App schickt dem Renderer
+mit der Karte eine Maske (`art.mapMask`, 816 × 270, halbe Auflösung, bilinear gestreckt, Feld `mask` beim `host`);
+der Renderer multipliziert die Karte damit. Das Fenster ist innen in beiden Seitenflächen plus die Mitte dazwischen
+(`geometry.mapWindow`):
+- **am Ring und an den Ziffern:** klare Kante (1,5 px geglättet), die genau unter der deckenden Kontur liegt; außen
+  um die Instrumente, in den Ecken und unter den Ziffern ist keine Karte;
+- **oben und unten in der Mitte**, wo nichts deckt: weicher Übergang mit genau dem Verlauf des Schattens der
+  Seitenfläche (`VEIL`: 4 px deckend, dann 72 % und auf 18 px auslaufend), so geht die Kante der Karte ohne Stufe
+  in den Saum der Instrumente über;
+- **in den Instrumenten (Kartenmodus seit 1.5.1):** läuft die Karte (`hosting` live), blendet die App die dunkle
+  Seitenfläche in 0,6 s aus und lässt am Ring nur den kurzen Schatten (`art.veil`, gleiche Kurve) stehen. Wartet die
+  Karte oder Pause bei Check-Control: sofort wieder die dunkle Fläche.
+
+Ring, Ziffern, Band, roter Bereich und Zeiger bleiben deckend. Die App zeigt nichts außer der Karte (und was Waze
+darauf zeichnet).
+
+**Schärfe und Zuschnitt je nach installierten Werkzeugen:**
 
 | Installiert | Karte vom Handy | im Kombi |
 |---|---|---|
-| normal: Maps on cluster aus dem Store | 1088 × 480 | hochgezogen auf 1632 × 540 (Ausschnitt 1088 × 360), weicher |
-| **Cockpit+-Quelle**: Waze on Cluster 2.9.5, Cluster-Renderer 2.9.9 | **1632 × 720** | **1:1** (Ausschnitt y 76–616), scharf; dazu weicher Rand zu den Instrumenten (`mask_mode` 1, Saum 52 px) |
+| normal: Maps on cluster aus dem Store | 1088 × 480 | hochgezogen auf 1632 × 540, weicher; **ohne Zuschnitt** (Statuszeile „ohne Zuschnitt: Werkzeuge der M Kombi fehlen“), die Karte liegt dann auch außen um die Instrumente |
+| **Werkzeuge der M Kombi** (Cluster-Renderer 0.8.1025, Maps on cluster 0.14.1031, aus `tools/`) | **1632 × 720** | **1:1** (Ausschnitt y 76–616), scharf, genau auf das Kartenfenster zugeschnitten |
 
 Welche Größe kommt, liest die App aus der Antwort des Renderers (`map:WxH`); die Statuszeile zeigt sie („Waze-Karte im
 Kombi (1632x720)“).
 
-**Mit Cockpit+ einrichten:**
+### Eigene Werkzeuge (seit 1.6.0)
 
-1. Im MGU Store unter **Sources** die Quelle `Hyperionism/idrive7-cockpit-plus` hinzufügen (laut deren README dafür
-   vorübergehend nur diese Quelle für `cluster-render` / `waze-on-cluster` aktiv lassen), aktualisieren.
-2. **Cockpit+** (`id7_cockpit_plus`) installieren: der Store installiert damit Cluster-Renderer 2.9.9, Waze on Cluster
-   2.9.5 und `cockpit-fullview`. Dazu **Maps on cluster** installieren, dort **Patch**, Head Unit neu starten.
-3. In Cockpit+ den Kartenmodus **„Pure Stock (native)“** (原厂地图模式) wählen. Nur dann gibt Cockpit+ die Fläche
-   `panel` frei; in FullView oder „Center Map“ zeichnet Cockpit+ selbst auf das ganze Kombi, und nur eine App kann sie
-   haben (die Statuszeile der M-Anzeige sagt dann „Kombi belegt von Cockpit+“).
-4. M Kombi: „Waze-Karte im Kombi: Vollbild“ (Standard).
+Gebaut aus dem Original [robertnisipeanu/idrive-apps](https://github.com/robertnisipeanu/idrive-apps) (Stand in
+`native/pins.json`) mit unseren Änderungen aus `native/patch_tools.js`:
+- **Cluster-Renderer:** Karte bis 1632 × 720; neues Feld `mask` beim `host` (eine r8-Textur der App, gestreckt über die
+  Fläche der Karte, gibt deren Deckkraft; Shader zur Laufzeit aus den unveränderten Original-Shadern abgeleitet);
+  meldet sich mit `host_mask_asset` 1. Version = Original + 1000 (0.8.25 → 0.8.1025).
+- **Waze on Cluster:** fordert vom Handy 1632 × 720 an, sicherer Bereich `920x414+356+136` (zwischen den
+  Instrumenten). Version 0.14.31 → 0.14.1031, braucht unseren Cluster-Renderer.
 
-- **Wie:** über die Schnittstelle des Cluster-Renderers (`host`). Die App kopiert keinen Code von Cockpit+ oder Waze
-  on Cluster (beide GPL-3; der Client des Renderers MPL-2.0), sie nimmt nur dieselbe Lage.
+Bauen (braucht Linux mit git, node und docker; die Build-Images sind die des Originals, Ubuntu 18.04 wie das Head
+Unit): **auf GitHub** unter Actions → „Kombi-Werkzeuge bauen“ → Run workflow (committet `tools/` und `mgu-repo.json`
+selbst, danach in GitHub Desktop „Pull origin“), oder lokal `bash native/build.sh` (`MK_TEST=1` mit den Tests des
+Renderers). Ergebnis: fertige Ordner `tools/cluster-render` und `tools/waze-on-cluster` mit `component.json` ohne
+Bauschritt, Lizenz (GPL-3 bzw. MPL-2.0 wie das Original) und `QUELLE.md`; `mgu-repo.json` führt sie unter `tools`.
+
+**Einrichten (Cockpit+ ganz entfernen):**
+
+1. Im MGU Store deinstallieren: die App **Cockpit+**, `cockpit-fullview` und die Werkzeuge Cluster-Renderer und
+   Waze on Cluster, die von der Quelle Cockpit+ kamen. Kam auch Maps on cluster von dort: ebenfalls deinstallieren.
+2. Unter **Sources** die Quelle `Hyperionism/idrive7-cockpit-plus` entfernen (ein installiertes Teil aktualisiert der
+   Store nur aus der Quelle, aus der es kam).
+3. Aus dieser Quelle **Cluster-Renderer (M Kombi)** und **Maps on cluster (M Kombi)** installieren; **Maps on
+   cluster** (die App) aus dem offiziellen Store, dort **Patch**, Head Unit neu starten.
+4. M Kombi: „Waze-Karte im Kombi: Vollbild“ (Standard). Die Statuszeile zeigt „Waze-Karte im Kombi (1632x720)“ ohne
+   den Zusatz „ohne Zuschnitt“.
+
+- **Wie:** über die Schnittstelle des Cluster-Renderers (`host` mit `mask`).
 - **Wann:** nur solange die M-Anzeige zu sehen ist und der Renderer Hosting kann (`hostLayers`). Verborgen (anderer
   Fahrmodus, Check-Control mit Zurücktreten, Daten weg) gibt die App die Karte frei; sie geht zurück in BMWs
-  Kartenbereich (mit den Fassungen von Cockpit+ dort etwa 1,33-fach vergrößert).
+  Kartenbereich.
 - **Check-Control:** bei jeder neuen Meldung ist die Karte 20 s weg, die Mitte frei (mit Cut-out); die M-Anzeige
   bleibt. Eine weitere Meldung in der Zeit verlängert die Pause.
 - **Status:** „Waze-Karte im Kombi (Größe)“, „Waze-Karte wartet (Grund)“ (z. B. kein Bild vom Handy), „Pause
-  (Check-Control)“, „Cluster-Renderer zu alt (Hosting fehlt)“.
+  (Check-Control)“, „Cluster-Renderer zu alt (Hosting fehlt)“; läuft noch die App Cockpit+: „Kombi belegt von der
+  App Cockpit+: bitte deinstallieren“.
 - Ohne Waze on Cluster oder mit „Waze-Karte im Kombi: Aus“ ist alles wie bis 1.4.x.
 
 ## Einstellungen
@@ -417,7 +452,7 @@ Kombi (1632x720)“).
 | Startanimation beim Erscheinen | M-Logo und Zeigerausschlag (im Stand) | oder nur M-Logo, oder aus |
 | Größe (Einpassung) | 116 % | 110–122 % |
 | Lage seitlich / senkrecht | 0 / 0 px | ±12 px (seitlich + = nach außen, senkrecht + = nach unten) |
-| Waze-Karte im Kombi | Vollbild hinter den Instrumenten (wie FullView von Cockpit+) | oder aus |
+| Waze-Karte im Kombi | Vollbild hinter den Instrumenten (Kartenfenster) | oder aus |
 | Zeigerbewegung | flüssig (60 Bilder/s) | oder direkt |
 | Demo auf diesem Bildschirm | Auto | nur der Bildschirm des Head Units, nie das Kombi |
 
@@ -445,6 +480,18 @@ WebGL im Browser. **Nicht** geprüft, weil es nur im Auto geht:
   gut lesbar ist und wie viel von BMWs Mitte (Digitaltempo, Verkehrszeichen) dann fehlt; ob die Cut-outs links und
   rechts auch die Karte freihalten (sie liegt dort ohnehin nicht); ob die 20-s-Pause bei Check-Control zuverlässig
   kommt;
+- **1.5.1, Kartenmodus:** wie die durchsichtige Seitenfläche mit echter Karte wirkt (am PC nur mit einer
+  nachgemachten Karte im Browser gesehen); ob `hosting` live im Auto zuverlässig kommt (sonst bleibt die Fläche
+  dunkel und die Karte nur außerhalb sichtbar); ob der weiche Rand des Renderers (`mask_mode` 1) mit unserem Saum
+  doppelt dunkel wirkt; ob nach dem Deinstallieren der App Cockpit+ die Werkzeuge bleiben und ob ohne `cockpit-fullview`
+  Waze wieder eigene Felder (Tempo, Abbiegehinweis) auf die Karte zeichnet;
+- **1.6.0, eigene Werkzeuge und Kartenfenster:** der Bau selbst (bisher nur der Patch gegen den Stand von upstream
+  geprüft, die geänderten C++-Dateien per `g++ -fsyntax-only`, die Shader der Maske per WebGL im Browser; die Tests
+  des Renderers und `make target` liefen noch nicht); ob die Shader der Maske auf der GPU des Head Units
+  kompilieren; ob die Maske im Auto genau auf den Ring passt; ob CarPlay/Android Auto 1632 × 720 mit dem sicheren
+  Bereich annehmen (Android Auto skaliert evtl. anders); ob Maps on cluster wegen der anderen Größe als 1088 × 480
+  „Update nötig“ meldet; wie stark die Karte im Modus von BMW (M-Anzeige verborgen) ohne den Zoom-Patch von
+  Cockpit+ verkleinert wirkt; ob der Store die Werkzeuge aus `tools/` so installiert wie erwartet;
 - **1.5.0:** ob der Zeiger in Richtung der grauen Linien im Auto gut zu den Strichen passt, und ob unten zwischen 0 und
   30 nichts mehr von BMW herausschaut (Abdeckung bis 4 px unter die Unterkante);
 - **1.5.0:** ob der Zwischenspeicher im Datenordner geschrieben werden darf (sonst nur eine Warnung im Log, die App
@@ -496,6 +543,7 @@ Meldung vollständig zu sehen ist, während die M-Anzeige stehen bleibt.
 | `apps/m_cluster/glow.js` | wie stark die Zeichen des Stillstands sind (gleich für Vorschau und Shader) |
 | `apps/m_cluster/emblem.js`, `png.js`, `emblem.png` | Emblem: Lage oben mittig, freie Zonen mit Emblem, PNG-Leser (Node 8, nur zlib); Vorlage für `emblem.png` erzeugt `node kit/tools/m_cluster_emblem.js` |
 | `apps/m_cluster/cluster.js` | Anbindung an den Cluster-Renderer: Ebenen, Takt der Zeiger, Cut-outs, Waze-Karte (`host`), Zwischenspeicher der Texturen (`FieldCache`), Status |
+| `native/patch_tools.js`, `pins.json`, `build.sh`, `assemble.js` | eigene Werkzeuge: Patch gegen das Original, Stand, Bau (docker), Ablage in `tools/` und `mgu-repo.json`; Workflow `.github/workflows/tools.yml` |
 | `apps/m_cluster/modes.js` | Fahrmodus erkennen (Name oder Zahl, `SIGNAL_…` = kein Wert), Auswahl der Fahrmodi, Anlernen je Modus (`drivemodes.json`) |
 | `apps/m_cluster/intro.js` | Startanimation: Ablauf des Zeigerausschlags, Bilder des Logos (Zoom, Lichtreflex) |
 | `apps/m_cluster/shift.js` | Schaltblitz: Stärke des Rots je Drehzahl, Blinken (gleich für Vorschau und Shader) |
