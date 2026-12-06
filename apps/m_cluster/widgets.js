@@ -16,9 +16,13 @@
  *     neu gepackt, gehen einmal als kleine r8-Atlanten hin (zusammen rund 220 KB); danach gehen nur noch Zeichenketten,
  *     die der Renderer selbst setzt. Tempo höchstens alle SPEED_MS, nur bei einer neuen Zahl und ohne Flackern an der
  *     Grenze x,5; die Karte im Takt (TICK_MS), je Zeile nur bei neuem Text (gekürzt wird nur dann).
- *   - Platten (Einstellung wPlate: Glas, nur Rand, keine) und der Fortschrittsbalken: kleine Effektebenen, die sich
- *     nur ändern, wenn etwas zu sehen ist (der Balken je Pixel, kein Dauer-Takt im Renderer).
- *   - Cover: eine Bildebene 64 x 64 (cover.js macht das Bild); Pixel gehen nur bei einem neuen Bild hin (16 KB).
+ *   - Platten (Einstellung wPlate: weicher Schatten, Glas, nur Rand, keine) und der Fortschrittsbalken: kleine
+ *     Effektebenen, die sich nur ändern, wenn etwas zu sehen ist (der Balken je Pixel, kein Dauer-Takt im Renderer).
+ *     Ihre Uniforms meiden die Namen, die der Renderer selbst belegt (u_mvp, u_mv, u_m, u_v, u_p, u_normal: auf iDrive 7
+ *     sind das Matrizen; ein float u_p ließ bis 1.7.3 den Balken im Auto nicht kompilieren).
+ *   - Musik (seit 1.7.4 wie bei den Kombi-Apps aus China): Cover groß und mittig oben, Titel und Interpret mittig
+ *     darunter, die Restzeit rechts über dem Balken, kein Kopf.
+ *   - Cover: eine Bildebene COVER x COVER (cover.js macht das Bild); Pixel gehen nur bei einem neuen Bild hin.
  *   - Übergänge (seit 1.7.3): die Anzeigen blenden weich ein (SHOW_MS); eine neue Karte, ein neuer Titel oder ein
  *     neues Cover blendet ein (SWAP_MS), die Platte nimmt dabei ihre neue Höhe weich an, die des Tempos ihre neue
  *     Breite (GROW_MS). Der Renderer animiert nur Uniforms, die Deckkraft (set opacity) setzt die App in wenigen
@@ -40,19 +44,27 @@ const SWAP_MS = 260;         // neue Karte, neuer Titel, neues Cover
 const SWAP_FROM = 0.1;       // ab dieser Deckkraft blendet der neue Inhalt ein
 const GROW_MS = 200;         // Platte des Tempos bei 9 <-> 10 <-> 100 km/h
 const CARD = ['head', 'main', 'sub', 'sub2', 'foot', 'bar', 'cover'];
+// Name der Uniform des Fortschritts (nie u_p: das ist auf iDrive 7 die Projektionsmatrix des Renderers)
+const U_PROG = 'u_prog';
+/** Uniforms, die der Renderer selbst füllt (mat4); kein Shader der App darf sie anders deklarieren */
+const RESERVED = ['u_mvp', 'u_mv', 'u_m', 'u_v', 'u_p', 'u_normal'];
 const ease = (k) => 1 - Math.pow(1 - k, 3);
 const COLD_OIL = 75;
 const LOW_BAR = 1.8;
 const COL = {
-    text: [1, 1, 1, 1], dim: [0.70, 0.75, 0.81, 1], head: [0.56, 0.62, 0.70, 1],
-    cold: [0.45, 0.72, 1, 1], warn: [1, 0.69, 0.13, 1], ok: [0.49, 0.85, 0.56, 1], bar: [0.31, 0.70, 0.91, 1], track: [1, 1, 1, 0.18],
+    text: [1, 1, 1, 1], dim: [0.78, 0.82, 0.87, 1], head: [0.56, 0.62, 0.70, 1],
+    cold: [0.45, 0.72, 1, 1], warn: [1, 0.69, 0.13, 1], ok: [0.49, 0.85, 0.56, 1], bar: [0.25, 0.82, 0.96, 1], track: [1, 1, 1, 0.22],
 };
-// Platten über der Karte nach Einstellung; ohne Karte immer deckend (SOLID), sonst schiene BMWs Inhalt darunter durch
+// Platten über der Karte nach Einstellung; ohne Karte immer deckend (SOLID), sonst schiene BMWs Inhalt darunter durch.
+// soft (Standard seit 1.7.4): keine Kante, nur ein weicher dunkler Schatten, der zum Rand hin über soft px ausläuft (der
+// Text bleibt über heller Karte lesbar, ohne Kasten; so sehen es auch die Kombi-Apps aus China)
 const PLATE = {
+    soft: { fill: [0.0, 0.01, 0.02, 0.5], line: [0, 0, 0, 0], soft: 26, r: 34 },
     glass: { fill: [0.04, 0.055, 0.075, 0.72], line: [1, 1, 1, 0.12] },
     outline: { fill: [0, 0, 0, 0], line: [1, 1, 1, 0.28] },
     none: { fill: [0, 0, 0, 0], line: [0, 0, 0, 0] },
 };
+const BAR_H = 6;
 const SOLID = [0.035, 0.045, 0.06, 1];
 // Schriften: Kit-Familie, Größe, Zeichen (leer: alle); px = Zeilenhöhe im Kombi, je Textebene (layout)
 const FONTS = {
@@ -172,16 +184,16 @@ function card(kind, x, coldOil) {
     const i = (x && x.info) || {}, m = i.media || {}, cold = coldOil || COLD_OIL;
     const has = (v) => typeof v === 'number' && isFinite(v);
     const outside = has(i.outside) ? 'außen ' + de(i.outside, 1) + ' °C' : '';
+    // Musik: Cover groß oben, Titel und Interpret mittig, Restzeit rechts über dem Balken; in Pause steht es davor
     const media = () => {
         if (!m.title) return null;
         const prog = has(m.total) && m.total > 0 && has(m.elapsed);
         const bar = prog ? { p: Math.max(0, Math.min(1, m.elapsed / m.total)), total: m.total, playing: !!m.playing } : null;
-        if (m.cover && m.cover.pixels) {
-            return { kind: 'media', head: !m.playing ? 'PAUSE' : m.src === 'cp' ? 'CARPLAY' : 'MUSIK', l1: m.title, l2: m.artist || '', l3: '',
-                foot: prog ? clock(m.elapsed) + ' / ' + clock(m.total) : '', footAlt: prog ? clock(m.elapsed) : '', c1: COL.text, bar, cover: m.cover };
-        }
-        return { kind: 'media', head: m.playing ? 'MUSIK' : 'MUSIK  ·  PAUSE', l1: m.title, l2: m.artist || '', l3: m.src === 'cp' ? 'über CarPlay' : '',
-            foot: prog ? clock(m.elapsed) + '  /  ' + clock(m.total) : '', c1: COL.text, bar };
+        // Restzeit auf ganze Sekunden aufgerundet (wie Player sie zeigen: bei 3:59,7 abgelaufen von 4:00 steht -0:01)
+        const left = prog ? '-' + clock(Math.ceil((m.total - Math.min(m.elapsed, m.total)) / 1000) * 1000) : '';
+        const foot = m.playing ? left : left ? 'Pause   ' + left : 'Pause';
+        return { kind: 'media', center: true, head: '', l1: m.title, l2: m.artist || '', l3: '', foot, c1: COL.text, bar,
+            cover: m.cover && m.cover.pixels ? m.cover : null };
     };
     const trip = () => {
         const cons = has(i.consumption) ? de(i.consumption, 1) + ' l/100 km' : '';
@@ -219,22 +231,28 @@ function card(kind, x, coldOil) {
 /* ---------- Effektebenen: Platte und Balken ---------- */
 const HEAD = ['#ifdef GL_FRAGMENT_PRECISION_HIGH', 'precision highp float;', '#else', 'precision mediump float;', '#endif', 'varying vec2 v_uv;'];
 const FS_PLATE = HEAD.concat([
-    'uniform vec4 u_fill;', 'uniform vec4 u_line;', 'uniform vec3 u_box;',
+    'uniform vec4 u_fill;', 'uniform vec4 u_line;', 'uniform vec3 u_box;', 'uniform float u_soft;',
     'void main() {',
     '  vec2 p = (v_uv - 0.5) * u_box.xy;',
     '  vec2 q = abs(p) - (0.5 * u_box.xy - vec2(u_box.z + 1.0));',
     '  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - u_box.z;',
-    '  float a = clamp(0.5 - d, 0.0, 1.0);',
+    // weich: von innen (d = -u_soft) bis zum Rand (d = 0) ausklingend; sonst eine scharfe Kante
+    '  float a = u_soft > 0.0 ? 1.0 - smoothstep(-u_soft, 0.0, d) : clamp(0.5 - d, 0.0, 1.0);',
     '  float e = clamp(1.0 - abs(d + 1.0), 0.0, 1.0) * u_line.a;',
-    // oben etwas heller (wie Glas), ohne Verlauf in der Farbe des Rands
-    '  vec3 c = u_fill.rgb + vec3(0.035) * (1.0 - v_uv.y);',
+    // oben etwas heller (wie Glas; nicht beim weichen Schatten), ohne Verlauf in der Farbe des Rands
+    '  vec3 c = u_fill.rgb + vec3(u_soft > 0.0 ? 0.0 : 0.035) * (1.0 - v_uv.y);',
     '  gl_FragColor = vec4(mix(c, u_line.rgb, e), max(a * u_fill.a, e));',
     '}']).join('\n');
+// Balken mit runden Enden (u_wh: Breite und Höhe in px), gefüllt bis u_prog (0..1)
 const FS_BAR = HEAD.concat([
-    'uniform float u_p;', 'uniform float u_w;', 'uniform vec4 u_col;', 'uniform vec4 u_bg;',
+    'uniform float ' + U_PROG + ';', 'uniform vec2 u_wh;', 'uniform vec4 u_col;', 'uniform vec4 u_bg;',
     'void main() {',
-    '  float k = clamp((u_p * u_w - v_uv.x * u_w) + 0.5, 0.0, 1.0);',
-    '  gl_FragColor = mix(u_bg, u_col, k);',
+    '  vec2 p = v_uv * u_wh; float r = 0.5 * u_wh.y;',
+    '  vec2 q = vec2(max(abs(p.x - 0.5 * u_wh.x) - (0.5 * u_wh.x - r), 0.0), p.y - r);',
+    '  float a = clamp(r + 0.5 - length(q), 0.0, 1.0);',
+    '  float k = clamp(' + U_PROG + ' * u_wh.x - p.x + 0.5, 0.0, 1.0);',
+    '  vec4 c = mix(u_bg, u_col, k);',
+    '  gl_FragColor = vec4(c.rgb, c.a * a);',
     '}']).join('\n');
 
 /** Breite von n Ziffern (die breiteste Ziffer, damit die Platte beim Zählen nicht wackelt) */
@@ -256,21 +274,23 @@ function plateFor(L, n) {
  * stehen (so viel weiter rechts und schmaler). Mit Cover höchstens 199 hoch, ohne 211.
  */
 function shape(c) {
-    if (c && c.cover) {
-        // Cover oben links, daneben Kopf und Spielzeit (ohne Spielzeit der Kopf mittig neben dem Bild)
-        const rows = { cover: 16, head: c.foot ? 22 : 16 + Math.round((COVER - PX.head) / 2), main: 16 + COVER + 12 };
-        if (c.foot) rows.foot = 16 + COVER - PX.foot - 6;
-        let cur = rows.main + PX.main;
-        if (c.l2) { rows.sub = cur + 6; cur = rows.sub + PX.sub; }
-        if (c.bar) { rows.bar = cur + 14; cur = rows.bar + 5; }
-        return { h: cur + 18, rows, side: { head: COVER + 12, foot: COVER + 12 } };
+    if (c && c.center) {
+        // Musik: Cover mittig oben, darunter Titel, Interpret, Restzeit (rechts) und Balken
+        const rows = {};
+        let cur = 12;
+        if (c.cover) { rows.cover = cur; cur += COVER + 6; }
+        rows.main = cur; cur += PX.main;
+        if (c.l2) { rows.sub = cur; cur += PX.sub; }
+        if (c.foot) { rows.foot = cur + 2; cur = rows.foot + PX.foot; }
+        if (c.bar) { rows.bar = cur + (c.foot ? 3 : 10); cur = rows.bar + BAR_H; }
+        return { h: cur + 12, rows, side: {} };
     }
     const rows = { head: 16, main: 42 };
     let cur = 42 + PX.main;
     if (c && c.l2) { rows.sub = cur + 8; cur = rows.sub + PX.sub; }
     if (c && c.l3) { rows.sub2 = cur + (c.l2 ? 2 : 8); cur = rows.sub2 + PX.sub; }
     if (c && c.foot) { rows.foot = cur + 12; cur = rows.foot + PX.foot; }
-    if (c && c.bar) { rows.bar = cur + (c.foot ? 10 : 16); cur = rows.bar + 5; }
+    if (c && c.bar) { rows.bar = cur + (c.foot ? 10 : 16); cur = rows.bar + BAR_H; }
     return { h: cur + 18, rows, side: {} };
 }
 /**
@@ -302,8 +322,8 @@ function layout(o) {
         sub: row(86, PX.sub),
         sub2: row(116, PX.sub),
         foot: row(K.h - 52, PX.foot),
-        bar: { x: K.x + 18, y: K.y + K.h - 22, w: K.w - 36, h: 5 },
-        cover: { x: K.x + 18, y: K.y + 16, w: COVER, h: COVER },
+        bar: { x: K.x + 18, y: K.y + K.h - 24, w: K.w - 36, h: BAR_H },
+        cover: { x: K.x + Math.round((K.w - COVER) / 2), y: K.y + 12, w: COVER, h: COVER },
     };
 }
 
@@ -340,10 +360,10 @@ class Widgets {
         effect('bar', P.bar, FS_BAR, 2);
         const img = cr.image({ target: T, klass: 'content', z: 2, x: P.cover.x, y: P.cover.y, w: COVER, h: COVER, iw: COVER, ih: COVER, fps: 1, visible: false, contend: true });
         if (img) { this.fx.cover = { ref: img, r: P.cover }; this.refs.push(img); this.vis.cover = false; }
-        if (this.fx.bar) { cr.uniform(this.fx.bar.ref, 'u_w', [P.bar.w]); cr.uniform(this.fx.bar.ref, 'u_col', COL.bar); cr.uniform(this.fx.bar.ref, 'u_bg', COL.track); cr.uniform(this.fx.bar.ref, 'u_p', [0]); }
+        if (this.fx.bar) { cr.uniform(this.fx.bar.ref, 'u_wh', [P.bar.w, P.bar.h]); cr.uniform(this.fx.bar.ref, 'u_col', COL.bar); cr.uniform(this.fx.bar.ref, 'u_bg', COL.track); cr.uniform(this.fx.bar.ref, U_PROG, [0]); }
         const text = (name, font, r, align, color, max, spacing) => {
             const ref = cr.text({ target: T, klass: 'content', z: 2, x: r.x, y: r.y, w: r.w, h: r.h, font: f[font].ref, max, align, spacing: spacing || 0, size: r.h, color, text: '', visible: false, contend: true });
-            if (ref) { this.el[name] = { ref, font, r, color }; this.refs.push(ref); this.vis[name] = false; this.txt[name] = ''; }
+            if (ref) { this.el[name] = { ref, font, r, color, align }; this.refs.push(ref); this.vis[name] = false; this.txt[name] = ''; }
         };
         text('speed', 'big', P.speed, 'right', COL.text, 4);
         text('unit', 'label', P.unit, 'left', COL.dim, 8);
@@ -357,26 +377,27 @@ class Widgets {
         return !!(this.el.speed && this.el.main);
     }
 
-    /** Platten nach Einstellung (Glas / nur Rand / keine); über der Karte durchscheinend, ohne fast deckend */
+    /** Platten nach Einstellung (weicher Schatten / Glas / nur Rand / keine); über der Karte durchscheinend, ohne fast deckend */
     style(o) {
-        const st = PLATE[o.wPlate] || PLATE.glass;
+        const st = PLATE[o.wPlate] || PLATE.soft;
         this.plate = st;
         ['plateS', 'plateK'].forEach((k) => {
             const p = this.fx[k];
             if (!p) return;
             this.cr.uniform(p.ref, 'u_line', st.line);
-            this.cr.uniform(p.ref, 'u_box', [p.r.w, p.r.h, 18]);
+            this.cr.uniform(p.ref, 'u_box', [p.d.w, p.d.h, st.r || 18]);
         });
         this.plates = o.wPlate !== 'none';
         this.anim = !!this.timer && o.smooth !== 'direct';
         this.fill = null;
         this._fill(this.live !== false);
     }
+    /** Füllung: über der Karte nach Einstellung; ohne Karte deckend mit scharfer Kante (sonst schiene BMWs Inhalt durch) */
     _fill(live) {
-        const st = this.plate || PLATE.glass, c = live ? st.fill : SOLID, key = c.join(',');
+        const st = this.plate || PLATE.soft, c = live ? st.fill : SOLID, soft = live ? st.soft || 0 : 0, key = c.join(',') + '/' + soft;
         if (key === this.fill) return;
         this.fill = key;
-        ['plateS', 'plateK'].forEach((k) => { if (this.fx[k]) this.cr.uniform(this.fx[k].ref, 'u_fill', c); });
+        ['plateS', 'plateK'].forEach((k) => { if (this.fx[k]) { this.cr.uniform(this.fx[k].ref, 'u_fill', c); this.cr.uniform(this.fx[k].ref, 'u_soft', [soft]); } });
     }
 
     _set(name, s) {
@@ -419,6 +440,12 @@ class Widgets {
         e.dy = Math.round(f.ascent * (e.r.h - size) / f.line);
         this.cr.textStyle(e.ref, { size });
         this.cr.set(e.ref, { y: e.r.y + e.dy });
+    }
+    _align(name, a) {
+        const e = this.el[name];
+        if (!e || e.align === a) return;
+        e.align = a;
+        this.cr.textStyle(e.ref, { align: a });
     }
     _color(name, c) {
         const e = this.el[name];
@@ -472,7 +499,7 @@ class Widgets {
         ['x', 'y', 'w', 'h'].forEach((k) => { if (d[k] !== q[k]) ch[k] = q[k]; });
         fx.d = q;
         this.cr.set(fx.ref, ch);
-        if (ch.w !== undefined || ch.h !== undefined) this.cr.uniform(fx.ref, 'u_box', [q.w, q.h, 18]);
+        if ((ch.w !== undefined || ch.h !== undefined) && name !== 'cover' && name !== 'bar') this.cr.uniform(fx.ref, 'u_box', [q.w, q.h, (this.plate && this.plate.r) || 18]);
     }
     _go() {
         if (!this.moT && Object.keys(this.mo).length) this.moT = this.timer.every(() => { try { this._step(); } catch (e) { this._stopMo(); } }, STEP_MS);
@@ -551,6 +578,7 @@ class Widgets {
             if (!e) return;
             const ch = { y };
             if (this.el[n]) { ch.x = K.x + 18 + (sh.side[n] || 0); ch.w = K.w - 36 - (sh.side[n] || 0); }
+            else if (n === 'cover') ch.x = K.x + Math.round((K.w - COVER) / 2);
             if (e.r.y === ch.y && (ch.x === undefined || (e.r.x === ch.x && e.r.w === ch.w))) return;
             e.r = Object.assign({}, e.r, ch);
             this.cr.set(e.ref, e.dy ? Object.assign({}, ch, { y: ch.y + e.dy }) : ch);
@@ -597,11 +625,13 @@ class Widgets {
         if (swap && this.anim) CARD.forEach((k) => this._opaSet(k, SWAP_FROM));
         if (c) {
             this._shape(c);
+            const mid = c.center ? 'center' : 'left';
+            this._align('main', mid); this._align('sub', mid); this._align('foot', c.center ? 'right' : 'left');
             this._line('head', c.head); if (c.kind === 'media') this._title(c.l1); else { this._size('main', PX.main); this._line('main', c.l1); } this._line('sub', c.l2); this._line('sub2', c.l3); this._line('foot', c.foot, c.footAlt);
             this._color('main', c.c1); this._color('sub', c.c2 || COL.dim); this._color('sub2', c.c3 || COL.dim);
             if (c.cover && this.fx.cover && c.cover.id !== this.coverId && this.cr.pixels(this.fx.cover.ref, null, c.cover.pixels)) this.coverId = c.cover.id;
         }
-        this._vis('head', !!c); this._vis('main', !!c);
+        this._vis('head', !!c && !!c.head); this._vis('main', !!c);
         this._vis('sub', !!c && !!c.l2); this._vis('sub2', !!c && !!c.l3); this._vis('foot', !!c && !!c.foot);
         this._vis('cover', !!c && !!c.cover && this.coverId === c.cover.id);
         this._vis('plateK', !!c && (this.plates || !live));
@@ -623,7 +653,7 @@ class Widgets {
         this.card = card(nxt, x, o.coldOil);
     }
 
-    /** Fortschrittsbalken: u_p nur, wenn er um ein Pixel weiter ist (bei 220 px und 4 min etwa jede Sekunde). Keine
+    /** Fortschrittsbalken: U_PROG nur, wenn er um ein Pixel weiter ist (bei 220 px und 4 min etwa jede Sekunde). Keine
      * Animation im Renderer: die hielte ihn auch im Stand in jedem Bild beschäftigt, für Bruchteile eines Pixels */
     _bar(b) {
         const fx = this.fx.bar;
@@ -633,7 +663,16 @@ class Widgets {
         const px = Math.round(b.p * fx.r.w);
         if (this.bar && this.bar.px === px) { this.bar.playing = b.playing; return; }
         this.bar = { p: b.p, px, playing: b.playing };
-        this.cr.uniform(fx.ref, 'u_p', [Math.round(b.p * 10000) / 10000]);
+        this.cr.uniform(fx.ref, U_PROG, [Math.round(b.p * 10000) / 10000]);
+    }
+
+    /** Namen der Ebenen (für das Log, wenn der Renderer eine meldet) */
+    names() {
+        const out = {}, nm = { speed: 'Tempo', unit: 'km/h', head: 'Kopf', main: 'Titel', sub: 'Zeile 2', sub2: 'Zeile 3', foot: 'Spielzeit', plateS: 'Platte Tempo', plateK: 'Platte Karte', bar: 'Balken', cover: 'Cover' };
+        Object.keys(this.el).forEach((k) => { out[this.el[k].ref] = nm[k] || k; });
+        Object.keys(this.fx).forEach((k) => { out[this.fx[k].ref] = nm[k] || k; });
+        Object.keys(this.fonts || {}).forEach((k) => { out[this.fonts[k].ref] = 'Schrift ' + k; });
+        return out;
     }
 
     /** für Simulator und Tests: was zu sehen ist */
@@ -651,4 +690,4 @@ class Widgets {
     }
 }
 
-module.exports = { Widgets, pack, prep, fit, tidy, width, card, clock, shownSpeed, layout, shape, plateFor, digitsW, ease, FONTS, PX, ORDER, COVER, CARD, WAZE_SAFE, WAZE_KEEP, SPEED_MS, TICK_MS, STEP_MS, SHOW_MS, SWAP_MS, SWAP_FROM, GROW_MS, COLD_OIL, LOW_BAR };
+module.exports = { Widgets, pack, prep, fit, tidy, width, card, clock, shownSpeed, layout, shape, plateFor, digitsW, ease, FONTS, PX, ORDER, COVER, CARD, BAR_H, PLATE, U_PROG, RESERVED, FS_PLATE, FS_BAR, WAZE_SAFE, WAZE_KEEP, SPEED_MS, TICK_MS, STEP_MS, SHOW_MS, SWAP_MS, SWAP_FROM, GROW_MS, COLD_OIL, LOW_BAR };

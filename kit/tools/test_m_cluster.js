@@ -907,12 +907,14 @@ check('Zusatzanzeigen (widgets.js): Schrift aus dem Kit, gekürzte Texte, Infoka
     // Infokarte: automatisch Musik (spielt), sonst kaltes Öl, sonst Fahrt
     const x = { oil: 92, coolant: 88, info: { range: 410, consumption: 6.3, avgSpeed: 54, outside: 12.5, tyres: { fl: 2.4, fr: 2.4, rl: 2.3, rr: 1.6 }, media: { title: 'Song', artist: 'Band', playing: true, elapsed: 60000, total: 240000 } } };
     const mc = Wg.card('auto', x);
-    assert.strictEqual(mc.kind, 'media'); assert.strictEqual(mc.bar.p, 0.25); assert.strictEqual(mc.foot, '1:00  /  4:00'); assert.strictEqual(mc.l3, '');
-    x.info.media.src = 'cp'; assert.strictEqual(Wg.card('media', x).l3, 'über CarPlay'); delete x.info.media.src;
+    // Musik wie bei den Kombi-Apps aus China: kein Kopf, mittig, die Restzeit (rechts über dem Balken)
+    assert.strictEqual(mc.kind, 'media'); assert.strictEqual(mc.bar.p, 0.25); assert.strictEqual(mc.foot, '-3:00'); assert.strictEqual(mc.l3, '');
+    assert.strictEqual(mc.head, ''); assert.strictEqual(mc.center, true);
+    x.info.media.src = 'cp'; assert.strictEqual(Wg.card('media', x).l3, '', 'Zeile "über CarPlay"'); delete x.info.media.src;
     x.info.media.playing = false;
     assert.strictEqual(Wg.card('auto', x).kind, 'trip');
     assert.strictEqual(Wg.card('auto', Object.assign({}, x, { oil: 60 })).kind, 'temps', 'kaltes Öl');
-    assert.strictEqual(Wg.card('media', x).head, 'MUSIK  ·  PAUSE');
+    assert.strictEqual(Wg.card('media', x).foot, 'Pause   -3:00');
     const t = Wg.card('trip', x);
     assert.deepStrictEqual([t.head, t.l1, t.l2, t.l3, t.foot], ['REICHWEITE', '410 km', '6,3 l/100 km', 'Schnitt 54 km/h', 'außen 12,5 °C']);
     const tc = Wg.card('temps', Object.assign({}, x, { oil: 60 }));
@@ -967,13 +969,13 @@ check('Zusatzanzeigen (widgets.js): Schrift aus dem Kit, gekürzte Texte, Infoka
     const forms = ['media', 'trip', 'temps', 'tpms'].map((kk) => Wg.shape(Wg.card(kk, Object.assign({}, x, { oil: 60 }))));
     forms.forEach((sh) => {
         assert(sh.h <= L0.plateK.h, 'Karte höher als ihr Platz: ' + sh.h);
-        const ys = Object.keys(sh.rows).map((n) => [sh.rows[n], sh.rows[n] + (n === 'bar' ? 5 : Wg.PX[n === 'sub2' ? 'sub' : n])]).sort((a, b) => a[0] - b[0]);
+        const ys = Object.keys(sh.rows).map((n) => [sh.rows[n], sh.rows[n] + (n === 'bar' ? Wg.BAR_H : n === 'cover' ? Wg.COVER : Wg.PX[n === 'sub2' ? 'sub' : n])]).sort((a, b) => a[0] - b[0]);
         ys.forEach((r, j) => { if (j) assert(r[0] >= ys[j - 1][1], 'Zeilen überlappen: ' + JSON.stringify(sh)); });
         assert(ys[ys.length - 1][1] <= sh.h - 12, 'unten kein Rand: ' + JSON.stringify(sh));
     });
     delete x.info.media.src;
     const shM = Wg.shape(Wg.card('media', x)), shT = Wg.shape(Wg.card('trip', x));
-    assert(shM.h < shT.h && shM.rows.sub2 === undefined && shM.rows.foot === shM.rows.sub + Wg.PX.sub + 12, 'Lücke in der Musikkarte: ' + JSON.stringify(shM));
+    assert(shM.h < shT.h && shM.rows.sub2 === undefined && shM.rows.head === undefined && shM.rows.foot === shM.rows.sub + Wg.PX.sub + 2, 'Lücke in der Musikkarte: ' + JSON.stringify(shM));
 });
 check('Kombi: Zusatzanzeigen nur mit Karte (Standard), Tempo höchstens alle 100 ms ohne Flackern, Balken je Pixel', () => {
     const clk = { t: 7e6 };
@@ -995,7 +997,8 @@ check('Kombi: Zusatzanzeigen nur mit Karte (Standard), Tempo höchstens alle 100
     let st = k.widgetState();
     assert.strictEqual(st.on, true, 'mit Karte nicht an');
     assert.strictEqual(st.texts.speed, '87'); assert.strictEqual(st.texts.unit, 'km/h'); assert.strictEqual(st.texts.main, 'Song'); assert.strictEqual(st.card, 'media');
-    assert.strictEqual(st.texts.foot, '1:00  /  4:00'); assert(!('gear' in st.texts) && !k.wg.el.gear, 'eigener Gang');
+    assert.strictEqual(st.texts.foot, '-3:00'); assert(!('gear' in st.texts) && !k.wg.el.gear, 'eigener Gang');
+    assert.strictEqual(st.texts.head, undefined, 'Kopf über der Musik');
     // Platte des Tempos für zwei Ziffern, Karte so hoch wie die Musik, mittig neben dem Tempo
     const L = Wg.layout(k.opts()), lastSet = (ref) => by('set').filter((m) => m.ref === ref && m.o.y !== undefined).pop();
     assert.strictEqual(k.wg.fx.plateS.r.x, Wg.plateFor(L, 2).x, 'Platte nicht auf zwei Ziffern');
@@ -1003,9 +1006,10 @@ check('Kombi: Zusatzanzeigen nur mit Karte (Standard), Tempo höchstens alle 100
     assert.strictEqual(pk.h, shM.h); assert(Math.abs(pk.y + pk.h / 2 - L.plateK.cy) <= 1, 'Karte nicht mittig');
     assert.strictEqual(lastSet(k.wg.fx.plateK.ref).o.h, shM.h);
     assert.strictEqual(k.wg.el.foot.r.y, pk.y + shM.rows.foot, 'Spielzeit nicht an ihrer Zeile');
-    // Balken: u_p (keine Dauer-Animation im Renderer), neu nur je Pixel
-    const bars = () => by('uniform').filter((m) => m.name === 'u_p' && m.ref === k.wg.fx.bar.ref);
-    assert.strictEqual(by('animate').filter((m) => m.o.name === 'u_p').length, 0, 'Balken als Dauer-Animation');
+    // Balken: u_prog (keine Dauer-Animation im Renderer), neu nur je Pixel; nie u_p (auf iDrive 7 eine Matrix des Renderers)
+    const bars = () => by('uniform').filter((m) => m.name === Wg.U_PROG && m.ref === k.wg.fx.bar.ref);
+    assert.strictEqual(by('animate').filter((m) => m.o.name === Wg.U_PROG).length, 0, 'Balken als Dauer-Animation');
+    assert.strictEqual(by('uniform').filter((m) => Wg.RESERVED.indexOf(m.name) >= 0).length, 0, 'Uniform mit einem Namen des Renderers');
     assert.strictEqual(bars().pop().v[0], 0.25);
     // Tempo: viele Meldungen -> höchstens eine neue Zahl je 100 ms
     const spTexts = () => by('setText').filter((m) => m.ref === textRef('speed'));
@@ -1026,10 +1030,10 @@ check('Kombi: Zusatzanzeigen nur mit Karte (Standard), Tempo höchstens alle 100
     assert(cr.msgs.slice(before).filter((m) => m.op === 'setText' && m.ref !== textRef('speed')).length === 0, 'unveränderte Texte neu geschickt');
     x.info.media.elapsed = 64000; run(500);
     assert.strictEqual(bars().length, nb + 1, 'Balken bleibt stehen');
-    assert.strictEqual(k.widgetState().texts.foot, '1:04  /  4:00');
+    assert.strictEqual(k.widgetState().texts.foot, '-2:56');
     // Pause (Karte fest auf Musik; "automatisch" zeigt dann die Fahrt)
     wo.wRight = 'media'; x.info.media.playing = false; run(500);
-    assert.strictEqual(k.widgetState().texts.head, 'MUSIK  ·  PAUSE');
+    assert.strictEqual(k.widgetState().texts.foot, 'Pause   -2:56');
     wo.wRight = 'auto'; run(500);
     assert.strictEqual(k.widgetState().card, 'temps', 'automatisch in der Pause: nicht weg von der Musik');
     assert.strictEqual(k.widgetState().bar, null, 'Balken ohne Musik');
@@ -1173,20 +1177,18 @@ check('BC-Taste, CarPlay-Spielzeit und Cover in den Zusatzwerten (info.js)', () 
     info.cover.stop();
 });
 check('Infokarte mit Cover und Blättern mit der BC-Taste (widgets.js)', () => {
-    const img = { id: 'c1', w: 64, h: 64, pixels: Buffer.alloc(64 * 64 * 4, 200) };
+    const C = Wg.COVER, img = { id: 'c1', w: C, h: C, pixels: Buffer.alloc(C * C * 4, 200) };
     const x = { oil: 92, coolant: 88, info: { bc: 0, range: 410, consumption: 6.3, avgSpeed: 54, outside: 12.5, tyres: { fl: 2.4, fr: 2.4, rl: 2.3, rr: 2.3 },
         media: { title: 'Song', artist: 'Band', playing: true, elapsed: 60000, total: 240000, src: 'cp', cover: img } } };
-    // Karte mit Cover: Kopf und Spielzeit neben dem Bild (knapp), keine Zeile "über CarPlay"
+    // Karte mit Cover (seit 1.7.4): Cover groß mittig oben, darunter Titel, Interpret, Restzeit und Balken; kein Kopf
     const c = Wg.card('auto', x);
-    assert.deepStrictEqual([c.head, c.foot, c.footAlt, c.l3, c.cover.id], ['CARPLAY', '1:00 / 4:00', '1:00', '', 'c1']);
-    x.info.media.playing = false; assert.strictEqual(Wg.card('media', x).head, 'PAUSE'); x.info.media.playing = true;
+    assert.deepStrictEqual([c.head, c.foot, c.l3, c.cover.id, c.center], ['', '-3:00', '', 'c1', true]);
     const sh = Wg.shape(c), L0 = Wg.layout({ fit: { scale: 116, x: 0, y: 0 } });
     assert(sh.h <= L0.plateK.h, 'Karte mit Cover höher als ihr Platz: ' + sh.h);
-    assert.strictEqual(sh.rows.cover, 16); assert(sh.rows.head >= 16 && sh.rows.foot + Wg.PX.foot <= 16 + Wg.COVER, 'Kopf / Spielzeit nicht neben dem Cover');
-    assert(sh.rows.main >= 16 + Wg.COVER + 8, 'Titel unter dem Cover zu knapp'); assert.strictEqual(sh.side.head, Wg.COVER + 12);
-    assert(sh.rows.sub >= sh.rows.main + Wg.PX.main && sh.rows.bar >= sh.rows.sub + Wg.PX.sub && sh.rows.bar + 5 <= sh.h - 12, 'Zeilen mit Cover: ' + JSON.stringify(sh));
-    assert(Wg.width(Wg.pack(Wg.FONTS.label), c.foot, Wg.PX.foot) <= 220 - sh.side.foot, 'Spielzeit neben dem Cover zu breit');
-    // im Kombi: Bildebene 64 x 64, Pixel nur bei neuem Bild, Kopf rechts neben dem Bild; ohne Cover wieder links
+    assert(C >= 80, 'Cover zu klein: ' + C);
+    assert.strictEqual(sh.rows.cover, 12); assert(sh.rows.main >= 12 + C + 4, 'Titel unter dem Cover zu knapp');
+    assert(sh.rows.sub >= sh.rows.main + Wg.PX.main && sh.rows.foot >= sh.rows.sub + Wg.PX.sub && sh.rows.bar >= sh.rows.foot + Wg.PX.foot && sh.rows.bar + Wg.BAR_H <= sh.h - 12, 'Zeilen mit Cover: ' + JSON.stringify(sh));
+    // im Kombi: Bildebene C x C mittig über der Karte, Pixel nur bei neuem Bild; Titel und Interpret mittig, Restzeit rechts
     const clk = { t: 9e6 }, wo = { map: 'full', widgets: 'map', wSpeed: 'on', wRight: 'auto', wPlate: 'glass', wBc: 'on' };
     const { k, run } = kombiWith(wo, clk, { extra: () => x });
     k.show(true);
@@ -1194,20 +1196,23 @@ check('Infokarte mit Cover und Blättern mit der BC-Taste (widgets.js)', () => {
     cr.emit('hosting', 'map', { state: 'live' });
     const by = (op) => cr.msgs.filter((m) => m.op === op), ref = k.wg.fx.cover.ref;
     const im = by('image').filter((m) => m.ref === ref)[0].o;
-    assert.deepStrictEqual([im.w, im.h, im.iw, im.ih], [64, 64, 64, 64]);
+    assert.deepStrictEqual([im.w, im.h, im.iw, im.ih], [C, C, C, C]);
     assert.strictEqual(by('pixels').filter((m) => m.ref === ref).length, 1, 'Cover nicht geschickt');
-    assert.strictEqual(k.widgetState().cover, true); assert.strictEqual(k.widgetState().texts.head, 'CARPLAY');
+    assert.strictEqual(k.widgetState().cover, true); assert.strictEqual(k.widgetState().texts.head, undefined);
     const K = k.wg.fx.plateK.r;
-    assert.strictEqual(k.wg.el.head.r.x, K.x + 18 + Wg.COVER + 12, 'Kopf nicht neben dem Cover');
-    assert.strictEqual(k.wg.fx.cover.r.y, K.y + 16, 'Cover nicht oben in der Karte');
+    assert.strictEqual(k.wg.fx.cover.r.x, K.x + Math.round((K.w - C) / 2), 'Cover nicht mittig');
+    assert.strictEqual(k.wg.fx.cover.r.y, K.y + 12, 'Cover nicht oben in der Karte');
+    const aligns = (name) => by('textStyle').filter((m) => m.ref === k.wg.el[name].ref && m.o.align).map((m) => m.o.align).pop();
+    assert.deepStrictEqual([aligns('main'), aligns('sub'), aligns('foot')], ['center', 'center', 'right']);
     run(1500); assert.strictEqual(by('pixels').filter((m) => m.ref === ref).length, 1, 'Cover je Takt neu geschickt');
     x.info.media.cover = null; run(500);
-    assert.strictEqual(k.widgetState().cover, false, 'Cover bleibt ohne Bild'); assert.strictEqual(k.wg.el.head.r.x, K.x + 18, 'Kopf ohne Cover nicht links');
-    assert.strictEqual(k.widgetState().texts.head, 'MUSIK'); assert.strictEqual(k.widgetState().texts.sub2, 'über CarPlay');
+    assert.strictEqual(k.widgetState().cover, false, 'Cover bleibt ohne Bild');
+    assert.strictEqual(k.widgetState().texts.main, 'Song'); assert.strictEqual(k.widgetState().texts.sub2, undefined);
     // BC-Taste: im Kreis Musik -> Fahrt -> Motor -> Reifen -> (wieder wie eingestellt) Musik
     const kinds = [];
     for (let i = 0; i < 5; i++) { x.info.bc++; run(500); kinds.push(k.widgetState().card); }
     assert.deepStrictEqual(kinds, ['trip', 'temps', 'tpms', 'media', 'trip']);
+    assert.deepStrictEqual([aligns('main'), aligns('foot')], ['left', 'left'], 'andere Karten nicht wieder linksbündig');
     assert.strictEqual(k.widgetState().pick, 'trip');
     x.info.bc++; x.info.bc++; x.info.bc++; run(500);
     assert.strictEqual(k.widgetState().card, 'media'); assert.strictEqual(k.widgetState().pick, null, 'zurück bei der Einstellung, aber nicht "automatisch"');
@@ -1274,6 +1279,62 @@ check('Übergänge der Zusatzanzeigen (seit 1.7.3): weich einblenden, neue Karte
     const c2 = ClientMod.ClusterRender.last; c2.hello(Object.assign({ hostLayers: true }, HELLO)); c2.emit('hosting', 'map', { state: 'live' });
     assert.strictEqual(c2.msgs.filter((m) => m.op === 'set' && m.o.opacity !== undefined).length, 0, 'Übergänge trotz "direkt"');
     assert.strictEqual(Wg.ease(0), 0); assert.strictEqual(Wg.ease(1), 1); assert(Wg.ease(0.5) > 0.5, 'nicht ausklingend');
+});
+check('Shader der App (seit 1.7.4): keine Namen, die der Renderer selbst belegt (u_p & Co.), weicher Schatten als Standard', () => {
+    // der Renderer (iDrive 7, RAMSES) gibt jedem Wort u_mvp, u_mv, u_m, u_v, u_p, u_normal in einem Shader die Bedeutung
+    // einer Matrix; ein float u_p ließ bis 1.7.3 den Balken im Auto nicht kompilieren ("effect did not compile")
+    const word = (src, w) => new RegExp('(^|[^A-Za-z0-9_])' + w + '(?![A-Za-z0-9_])').test(src);
+    const shaders = { plate: Wg.FS_PLATE, bar: Wg.FS_BAR, L: Sh.fragment('L', {}), R: Sh.fragment('R', {}) };
+    Object.keys(shaders).forEach((n) => Wg.RESERVED.forEach((w) => assert(!word(shaders[n], w), n + ' benutzt ' + w)));
+    assert(word(Wg.FS_BAR, Wg.U_PROG) && Wg.RESERVED.indexOf(Wg.U_PROG) < 0);
+    // weicher Schatten: Standard; über der Karte weich, ohne Karte scharf und deckend
+    const x = { speed: 50, info: { media: { title: 'Song', artist: 'Band', playing: true, elapsed: 1000, total: 200000 } } };
+    const { k } = kombiWith({ map: 'full', widgets: 'always', wSpeed: 'on', wRight: 'media' }, { t: 3e6 }, { extra: () => x });
+    k.show(true);
+    const cr = ClientMod.ClusterRender.last; cr.hello(Object.assign({ hostLayers: true }, HELLO));
+    const soft = () => cr.msgs.filter((m) => m.op === 'uniform' && m.name === 'u_soft' && m.ref === k.wg.fx.plateK.ref).pop().v[0];
+    assert.strictEqual(soft(), 0, 'ohne Karte weich (BMWs Inhalt schiene am Rand durch)');
+    cr.emit('hosting', 'map', { state: 'live' });
+    assert.strictEqual(soft(), Wg.PLATE.soft.soft, 'über der Karte nicht weich');
+    const line = cr.msgs.filter((m) => m.op === 'uniform' && m.name === 'u_line' && m.ref === k.wg.fx.plateK.ref).pop().v;
+    assert.strictEqual(line[3], 0, 'weicher Schatten mit Rand');
+});
+check('Diagnose (seit 1.7.4): Zustände der Ebenen und erste Meldungen der Felder im Log, Endwert nach einer Animation', () => {
+    // Endwert: nach dem weichen Zeigen setzt die App u_fade 1 noch einmal selbst (läuft die Animation im Renderer nicht,
+    // blieben die Instrumente sonst unsichtbar, während die Bilder schon da sind: so im Auto mit 1.7.3 gesehen)
+    const clk = { t: 4e6 }, { k, logs, run, q } = kombiWith({}, clk);
+    k.show(true);
+    const cr = ClientMod.ClusterRender.last; cr.hello(HELLO);
+    const fxs = cr.msgs.filter((m) => m.op === 'effect').map((m) => m.ref);
+    k.show(false, false); cr.msgs.length = 0; k.show(true, true);
+    assert(cr.msgs.some((m) => m.op === 'animate' && m.o.name === 'u_fade'), 'nicht animiert');
+    run(Cl.FADE_MS + Cl.END_MS + 10);
+    fxs.forEach((r) => assert(cr.msgs.some((m) => m.op === 'uniform' && m.ref === r && m.name === 'u_fade' && m.v[0] === 1), 'Endwert u_fade nicht gesetzt'));
+    // Zustände der Ebenen: Probleme mit Namen ins Log, "shown" danach auch (sonst nicht), höchstens einmal je Wechsel
+    cr.emit('layer', fxs[0], 'stalled', 'an asset it samples has no pixels'); cr.emit('layer', fxs[0], 'stalled', 'an asset it samples has no pixels');
+    cr.emit('layer', fxs[1], 'shown');
+    cr.emit('layer', fxs[0], 'shown');
+    const lay = logs.filter((l) => /Ebene /.test(l));
+    assert.deepStrictEqual(lay, ['I kombi: Ebene Tacho (' + fxs[0] + ') stalled: an asset it samples has no pixels', 'I kombi: Ebene Tacho (' + fxs[0] + ') shown'], JSON.stringify(lay));
+    // CHECK_MS nach dem Zeigen: eine Zeile mit dem Stand (beim nächsten update, ohne eigenen Zeitgeber)
+    clk.t += Cl.CHECK_MS; k.update({ speed: 0, rpm: 800 }, 'live');
+    const chk = logs.filter((l) => /Ebenen nach/.test(l));
+    assert.strictEqual(chk.length, 1); assert(/Tacho shown, Drehzahl shown, Drehzahlbereich \?, Emblem \?, u_fade 1/.test(chk[0]), chk[0]);
+    k.update({ speed: 0, rpm: 800 }, 'live'); assert.strictEqual(logs.filter((l) => /Ebenen nach/.test(l)).length, 1, 'Stand zweimal');
+    k.close(); assert.strictEqual(q.length, 0, 'Zeitgeber nach close');
+    // erste Meldung je Feld kurz ins Log (Bytes als Anzahl), danach nicht mehr
+    const h = {}, il = [];
+    const signals = { watch: (iface, i, hs) => { h[iface] = hs; return Promise.resolve({ available: true }); } };
+    const info = new Info.Info({ log: { info: (m) => il.push(m), warn() {} }, signals, clock: () => 1 });
+    info.start();
+    h[Info.IF.hmi].coverArt({ coverArt: Buffer.alloc(8000), offset: 0, totalSize: 30000, coverArtId: 7, sink: 0 });
+    h[Info.IF.hmi].coverArt({ coverArt: Buffer.alloc(8000), offset: 8000, totalSize: 30000, coverArtId: 7, sink: 0 });
+    h[Info.IF.hmi].trackProgress({ elapsed: 12, total: 200, hasProgress: true });
+    const first = il.filter((l) => /erstes/.test(l));
+    assert.strictEqual(first.length, 2, JSON.stringify(first));
+    assert(/HmiMediaState\.coverArt .*"coverArt":"<8000 Bytes>".*"totalSize":30000/.test(first[0]), first[0]);
+    assert(/HmiMediaState\.trackProgress \{"elapsed":12,"total":200,"hasProgress":true\}/.test(first[1]), first[1]);
+    info.stop && info.stop();
 });
 check('Lange Titel (seit 1.7.3): ohne Remaster-Zusatz, dann kleiner, erst dann gekürzt (an einer Wortgrenze)', () => {
     assert.strictEqual(Wg.tidy('Hey Jude - Remastered 2015'), 'Hey Jude');
@@ -1734,7 +1795,7 @@ const later = [
         parts.forEach((pp, i) => cv.feed({ coverArt: i === 1 ? Array.from(jpg.slice(pp[0], pp[1])) : jpg.slice(pp[0], pp[1]), offset: pp[0], totalSize: jpg.length, coverArtId: 7, trackId: 1 }));
         assert.strictEqual(cv.current, null, 'synchron gelesen (blockiert die Zeiger)');
         await until(() => cv.current);
-        assert.deepStrictEqual([cv.current.w, cv.current.h, cv.current.pixels.length, changes], [64, 64, 64 * 64 * 4, 1]);
+        assert.deepStrictEqual([cv.current.w, cv.current.h, cv.current.pixels.length, changes], [Cov.SIDE, Cov.SIDE, Cov.SIDE * Cov.SIDE * 4, 1]);
         const first = cv.current;
         // Fond: nicht für uns; ein PNG ganz in einer Meldung
         cv.feed({ coverArt: coverFile('cover_4.png'), offset: 0, totalSize: coverFile('cover_4.png').length, sink: 'FOND_LEFT' });

@@ -461,11 +461,11 @@ hat):
   derselben Stelle, dann bleibt das der App weg (es stünde sonst doppelt da);
 - gegenüber im Drehzahlmesser eine **Infokarte** (Einstellung „Infokarte rechts“), so hoch wie ihr Inhalt, mittig
   neben dem Tempo:
-  - **Musik:** Titel (fett), Interpret, Spielzeit „1:08 / 4:03“ mit Fortschrittsbalken, „Pause“ im Kopf, wenn
-    angehalten (Radio, USB und Bluetooth über `HmiMediaState`, CarPlay über `MediaPlayer`, dann „über CarPlay“;
-    zwischen zwei Meldungen läuft die Zeit weiter). Seit 1.7.2 mit **Albumcover** (64 px, runde Ecken) oben links;
-    Kopf („MUSIK“, „CARPLAY“ oder „PAUSE“) und Spielzeit stehen dann daneben. Ohne Cover sieht die Karte aus wie
-    bisher. Bei einem Titelwechsel bleibt die Karte auf der Musik (bis 1.7.1 sprang sie kurz weg);
+  - **Musik** (seit 1.7.4 neu gestaltet): oben mittig das **Albumcover** (80 px, runde Ecken), darunter mittig
+    Titel (fett) und Interpret, rechts die Restzeit „-1:31“ über einem schmalen türkisen Fortschrittsbalken mit
+    runden Enden; kein Kopf mehr. Angehalten steht „Pause“ vor der Restzeit. Ohne Cover rücken die Zeilen nach
+    oben. Radio, USB und Bluetooth über `HmiMediaState`, CarPlay über `MediaPlayer`; zwischen zwei Meldungen läuft
+    die Zeit weiter. Bei einem Titelwechsel bleibt die Karte auf der Musik (bis 1.7.1 sprang sie kurz weg);
   - **Fahrt:** Reichweite, Verbrauch im Schnitt (l/100 km, mpg oder km/l, wie das Auto es meldet), Schnitt in km/h
     und die Außentemperatur;
   - **Motor:** Öl- und Wassertemperatur, „Öl noch kalt“ in Blau unter der eingestellten Grenze (Standard 75 °C);
@@ -482,7 +482,7 @@ mit derselben Taste seine eigene Anzeige weiter; das bleibt so.
 
 **Albumcover:** BMW schickt das Bild in Stücken (`HmiMediaState.coverArt`), CarPlay nennt manchmal eine Datei. Die
 App setzt die Stücke zusammen und liest JPEG (Baseline und Progressive) und PNG mit eigenem Code (`jpeg.js`,
-`png.js`, keine Fremdmodule). Weil nur 64 px gebraucht werden, nimmt sie bei großen Bildern nur den Gleichanteil
+`png.js`, keine Fremdmodule). Weil nur 80 px gebraucht werden, nimmt sie bei großen Bildern nur den Gleichanteil
 jedes 8×8-Blocks und überspringt bei Progressive den Rest ungelesen. Gelesen wird in Zeitscheiben von 4 ms
 (`cover.js`), die Zeiger laufen also weiter. Am PC dauert ein Cover mit 600 px 4–6 ms; die letzten sechs Cover
 bleiben im Speicher. Kommt nach einem Titelwechsel 5 s lang kein neues Bild, verschwindet das alte; meldet BMW
@@ -499,6 +499,18 @@ nur, solange einer läuft; mit „Zeigerbewegung direkt“ gibt es keine Überg�
 oder „(2015 Remaster)“ weg, dann wird er etwas kleiner (30 statt 36 px, auf derselben Grundlinie), erst dann
 gekürzt, wenn möglich an einer Wortgrenze („Cafe del Mar…“ statt „Cafe del Mar (Ene…“).
 
+**Fehler in 1.7.3, behoben in 1.7.4:** Der Fortschrittsbalken kam im Auto nicht an („effect did not compile“).
+Ursache war der Name seiner Variable `u_p`: Der Renderer im iDrive 7 (RAMSES) hält `u_mvp`, `u_mv`, `u_m`, `u_v`,
+`u_p` und `u_normal` für seine Matrizen frei und verlangt dort `mat4`. Der Balken nimmt jetzt `u_prog`; ein Test
+prüft, dass kein Shader der App einen dieser Namen benutzt.
+
+**Diagnose** (seit 1.7.4): Für den QR-Log schreibt die App jetzt mit, wenn eine Ebene im Renderer hängt oder einen
+Fehler meldet (`kombi: Ebene Tacho (4) stalled: …`, höchstens 40 Zeilen), 4 s nach dem Erscheinen eine Zeile mit
+dem Zustand von Tacho, Drehzahlmesser, Drehzahlbereich und Emblem, und je Signal der Zusatzanzeigen einmal den
+ersten Wert, der wirklich ankommt (`zusatz: erstes HmiMediaState.coverArt …`, Bilder nur als Größe). Außerdem
+setzt sie nach jedem weichen Übergang von Deckkraft und Karte den Endwert noch einmal direkt, falls der Renderer
+im Auto die Animation nicht zu Ende führt.
+
 Einen eigenen Gang zeichnet die App nicht (bis 1.7.0 innen im Drehzahlmesser): BMW zeigt ihn unten in der Leiste.
 
 **Wann:** „Mit der Waze-Karte“ (Standard): nur solange die Karte wirklich läuft (auch „überall“ in BMWs Anzeige);
@@ -509,8 +521,9 @@ der Karte sind sie mit ihr weg.
 **Wo:** nur innen in den Instrumenten, nie über Kontrollleuchten und nie in der freien Mitte. In den sicheren
 Bereich der Karte, in den Waze seine Hinweise legt (x 500–1420, y 136–550), ragen Tempo und Infokarte wie bei
 Cockpit+ seitlich etwas hinein (dort ist nur Karte); seine Streifen oben (Abbiegehinweis, bis y 236) und unten (ab
-y 486) bleiben frei. Die Lage folgt der Einpassung auf BMWs Bögen. Hintergrund über der Karte einstellbar: dunkles
-Glas (Standard), nur Rand oder keiner.
+y 486) bleiben frei. Die Lage folgt der Einpassung auf BMWs Bögen. Hintergrund über der Karte einstellbar: seit 1.7.4
+weicher Schatten (Standard: ein dunkler Hof, der nach außen ausläuft, keine sichtbare Kante), dunkles Glas, nur
+Rand oder keiner. Ohne Karte ist die Platte immer deckend.
 
 **Tempo:** „Genau“ zeigt das Signal des Autos. „Wie BMWs Tacho“ rechnet wie BMWs Anzeige etwas drauf (+2,5 % und
 bis zu +1,5 km/h); das gilt für Zahl und Zeiger. Die Zahl springt an der Grenze x,5 nicht hin und her (sie wechselt
@@ -552,7 +565,7 @@ Anzeige darunter ist nachgestellt (Digitaltempo und Widget an den Stellen, die C
 | Digitaltempo über der Karte | an | oder aus (nur die Infokarte) |
 | Infokarte rechts | Automatisch (Musik, kaltes Öl, Fahrt) | oder fest: Musik, Fahrt, Öl und Wasser, Reifendruck; oder aus |
 | BC-Taste am Blinkerhebel blättert die Infokarte | an | oder aus |
-| Hintergrund der Anzeigen | dunkles Glas | oder nur Rand, oder keiner |
+| Hintergrund der Anzeigen | weicher Schatten | oder dunkles Glas, nur Rand, keiner |
 | Tempo (Zeiger und Zahl) | Genau (Signal des Autos) | oder wie BMWs Tacho (+2,5 % +1,5 km/h) |
 | Öl gilt als kalt unter | 75 °C | 60–90 °C |
 | Zeigerbewegung | flüssig (60 Bilder/s) | oder direkt |
@@ -580,6 +593,12 @@ Befehle an den Cluster-Renderer (gegen eine Attrappe seines Clients), die Sicher
 WebGL im Browser, seit 1.7.0 alles zusammen im Auto-Simulator (`kit/tools/m_cluster_car.js`, echte App gegen eine
 Nachbildung des Renderers). **Nicht** geprüft, weil es nur im Auto geht:
 
+- **1.7.4:** warum Tacho und Drehzahlmesser im M-Layout im Auto bisher nicht zu sehen waren, ist noch offen.
+  Vermutet: die Deckkraft-Animation (`u_fade`) läuft im Auto nicht bis zum Ende (dagegen setzt 1.7.4 den
+  Endwert direkt nach) oder eine Ebene hängt (das zeigt jetzt der QR-Log). Ebenso offen, warum Cover und
+  Spielzeit nicht kamen, obwohl Titel und Interpret ankamen (die ersten Werte stehen jetzt im Log). Nicht lösbar:
+  Über BMWs eigener Anzeige liegt unsere Karte über BMWs Zahlen; andere Apps legen die Karte unter BMWs Skala,
+  dorthin kommt eine App über den Cluster-Renderer nicht;
 - **1.7.3, Übergänge:** ob der Renderer im Auto die Deckkraft (`opacity`) auch für Text-, Bild- und Effektebenen
   beachtet und ob 30 Meldungen/s während eines Übergangs flüssig ankommen. Beachtet er sie nicht, erscheinen die
   Anzeigen wie bis 1.7.2 sofort, sonst ändert sich nichts. Ebenso, ob die kleinere Titelschrift (`textStyle` mit
@@ -686,7 +705,7 @@ Meldung vollständig zu sehen ist, während die M-Anzeige stehen bleibt.
 | `apps/m_cluster/main.js` | Signale, Fahrmodi, Motorart → Drehzahlskala (`scaleOf`, `kit/runtime/engine.js`), Sicherheitsregeln (auch Karte überall nur bei weichem Grund), Bildschirm |
 | `apps/m_cluster/info.js` | Werte der Zusatzanzeigen: Reichweite, Verbrauch, Schnitt, Außentemperatur, Reifendruck, Musik (HmiMediaState, CarPlay, mit Spielzeit und Cover), BC-Taste (Blinkerhebel); Parser ohne Seiteneffekte |
 | `apps/m_cluster/jpeg.js` | eigener JPEG-Leser (Baseline, Progressive, Unterabtastung, Restart-Marken) als Generator; bei großen Bildern nur Gleichanteile (1/8) |
-| `apps/m_cluster/cover.js` | Albumcover: Stücke zusammensetzen, in Zeitscheiben lesen, Vorschaubild 64 px mit runden Ecken, Vorrat |
+| `apps/m_cluster/cover.js` | Albumcover: Stücke zusammensetzen, in Zeitscheiben lesen, Vorschaubild 80 px mit runden Ecken, Vorrat |
 | `kit/tools/m_cluster_covers.py` | erzeugt die Testbilder in `kit/tools/m_cluster_covers/` (eigene, abstrakt; für Tests und Simulator) |
 | `apps/m_cluster/widgets.js` | Zusatzanzeigen: Schriften fürs Kombi packen (`pack`), Lage (`layout`: Tempo an BMWs Stelle, Karte gegenüber, außerhalb der Zonen und der Streifen von Waze; `plateFor`, `shape`), Inhalt der Infokarte (`card`), Text- und Effektebenen (`Widgets`) |
 | `kit/tools/test_m_cluster.js` | Kurztest (unter 2 s, auch in `test_quick.js`) |

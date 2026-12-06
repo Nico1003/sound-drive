@@ -222,7 +222,7 @@ einem Fahrlehrer auf dem Beifahrersitz:
   <img src="docs/screens/m_cluster_drive.png" alt="M Kombi: Tacho und Drehzahl im Stil der M-Modelle" width="100%">
 </p>
 
-Die dritte App (Version 1.7.3) legt Tacho und Drehzahlmesser im Stil der M-Modelle direkt ins Kombi, genau über
+Die dritte App (Version 1.7.4) legt Tacho und Drehzahlmesser im Stil der M-Modelle direkt ins Kombi, genau über
 BMWs eigene Bögen eingepasst und im Layout dem G42-Kombi mit M-Skala nachgemessen: sechseckiger Tachobogen bis
 330 km/h, Drehzahlbogen mit gelb/rotem Bereich, der sich dem Motor anpasst (Diesel erkannt: bis 6, rot ab 5000 U/min;
 Benziner: bis 8, rot ab 7000; einstellbar), dazu ein Emblem oben in der Mitte

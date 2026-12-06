@@ -51,7 +51,7 @@ const Modes = require('./modes');
 const Ui = require('./ui');
 const { Info } = require('./info');
 
-const VERSION = '1.7.3';
+const VERSION = '1.7.4';
 const FES = 'de.bmw.infotainment.drivingexcitement.FES';
 const CCM = 'de.bmw.infotainment.checkcontrol.CheckControlMaster';
 const STALE_MS = 2500;
@@ -107,7 +107,7 @@ function makeCore(host) {
             wSpeed: settings.get('wSpeed') === 'off' ? 'off' : 'on',
             wRight: settings.get('wRight') || 'auto',
             wBc: settings.get('wBc') === 'off' ? 'off' : 'on',
-            wPlate: settings.get('wPlate') || 'glass',
+            wPlate: settings.get('wPlate') || 'soft',
             speedShow: settings.get('speedShow') === 'oem' ? 'oem' : 'car',
             coldOil: Number(settings.get('coldOil')) || 75,
             // Feinjustage der Einpassung auf BMWs Bögen (Standard: vermessen)

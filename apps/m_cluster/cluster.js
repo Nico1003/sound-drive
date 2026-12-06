@@ -69,6 +69,9 @@ const TESTING = !!(process.env.MK_CR_CLIENT || process.env.MK_CR_SOCK);
 const TARGET = 'panel';
 const RETRY_MS = 30000;
 const FADE_MS = 400;
+const END_MS = 60;         // so lange nach dem Ende einer Animation setzt die App ihren Endwert noch einmal selbst
+const CHECK_MS = 4000;     // so lange nach dem Zeigen kommt der Stand der Ebenen ins Log
+const LAYER_LOG = 40;      // höchstens so viele Zeilen über Zustände von Ebenen je Verbindung
 const BLINK_MS = 1000 / Shift.HZ / 2;
 const KEY_MS = 40;          // höchstens so weit liegen die Schlüssel einer Zeigerbewegung auseinander
 // Zeiger "flüssig": die App rechnet die weiche Bewegung (motion.js) selbst und setzt u_nd alle FRAME_MS direkt (bis 1.4.5
@@ -172,6 +175,10 @@ class Kombi {
         this.refs = null; this.visible = false; this.wantOn = false;
         this.target = { state: '', holder: '', reason: '' };
         this.layerState = {};
+        this.names = {};          // Ref -> Name der Ebene (für das Log)
+        this.layerLog = 0;        // so viele Zeilen über Ebenen schon im Log (je Verbindung höchstens LAYER_LOG)
+        this.endT = {};           // je Animation: setzt danach den Endwert noch einmal selbst (_animate)
+        this.checkAt = 0;         // ab dann kommt der Stand der Ebenen ins Log (beim nächsten update; 0: nicht)
         this.refused = null;
         this.tw = { still: null, fade: null, map: null };
         this.gl = { L: null, R: null };      // Zeiger: Skalenanteil 0..1 (motion.js)
@@ -224,6 +231,7 @@ class Kombi {
         cr.on('ready', () => this._safe('ready', () => {
             if (this.cr !== cr) return;
             this.ready = true;
+            this.layerLog = 0; this.layerState = {};
             this.log.info('kombi: mit dem Cluster-Renderer verbunden (' + cr.backend + ', ' + cr.targets + ')');
             if (!/(^|,)\s*panel:1920x720/.test(String(cr.targets || ''))) {
                 this.err = { error: 'nopanel', text: 'Der Cluster-Renderer bietet hier keine Kombi-Fläche (panel 1920x720): ' + (cr.targets || '?') };
@@ -241,7 +249,7 @@ class Kombi {
             this.target = { state: state || '', holder: holder || '', reason: reason || '' };
             if (state !== was) this.log.info('kombi: Fläche ' + state + (holder ? ' (' + holder + ')' : '') + (reason ? ': ' + reason : ''));
         }));
-        cr.on('layer', (ref, state, reason) => { this.layerState[ref] = { state, reason }; });
+        cr.on('layer', (ref, state, reason) => this._safe('layer', () => this._layerEv(ref, state, reason)));
         cr.on('hosting', (target, ev) => this._safe('hosting', () => {
             if (target !== 'map' || !ev) return;
             const st = ev.state || '', why = ev.reason || '';
@@ -256,6 +264,31 @@ class Kombi {
         }));
         try { cr.connect(); } catch (e) { this.log.warn('kombi: connect ' + e.message); }
     }
+
+    /** Zustand einer Ebene vom Renderer (shown, waiting, stalled, suspended, hidden, error): Probleme ins Log (mit Namen,
+     * je Verbindung höchstens LAYER_LOG Zeilen), damit ein Foto des QR-Logs zeigt, warum etwas fehlt */
+    _layerEv(ref, state, reason) {
+        const prev = this.layerState[ref], logged = !!(prev && prev.logged);
+        if (prev && prev.state === state && prev.reason === (reason || '')) return;
+        const bad = state === 'error' || state === 'stalled' || state === 'waiting' || state === 'suspended';
+        this.layerState[ref] = { state: state || '', reason: reason || '', logged: logged || bad };
+        if (!bad && !logged) return;
+        if (this.layerLog >= LAYER_LOG) return;
+        this.layerLog++;
+        this.log[state === 'error' ? 'warn' : 'info']('kombi: Ebene ' + (this.names[ref] || ref) + ' (' + ref + ') ' + state + (reason ? ': ' + reason : ''));
+    }
+    /** CHECK_MS nach dem Zeigen (beim nächsten update, ohne eigenen Zeitgeber): in welchem Zustand die Instrumente und
+     * die Bilder sind, eine Zeile ins Log */
+    _checkLayers() {
+        const refs = this.refs;
+        this.checkAt = 0;
+        if (!refs || !this.visible) return;
+        const one = (ref) => { const st = this.layerState[ref]; return (this.names[ref] || ref) + ' ' + (st ? st.state + (st.reason ? ' (' + st.reason + ')' : '') : '?'); };
+        const list = [refs.fx.L, refs.fx.R, refs.img.zone, refs.img.emblem].filter((r) => !!r).map(one);
+        this.log.info('kombi: Ebenen nach ' + (CHECK_MS / 1000) + ' s: ' + list.join(', ') + ', u_fade ' + (this.tw.fade ? this.tw.fade.to[0] : '?'));
+    }
+    /** die Endwerte der Animationen nicht mehr nachsetzen (neue Lage: wer animiert, setzt sie neu) */
+    _stopEnds() { Object.keys(this.endT).forEach((k) => { if (this.endT[k]) this.timer.clear(this.endT[k]); }); this.endT = {}; }
 
     _safe(what, fn) { try { fn(); } catch (e) { this.log.warn('kombi: ' + what + ': ' + (e && e.stack || e)); } }
 
@@ -281,9 +314,12 @@ class Kombi {
             cr.bind(fx, 'u_mask', am); cr.bind(fx, 'u_band', ab);
             if (av) { cr.bind(fx, 'u_veil', av); refs.veil = true; }
             refs.fx[s] = fx;
+            const side = s === 'L' ? 'Tacho' : 'Drehzahl';
+            this.names[fx] = side; this.names[am] = side + ' Zeichnung'; this.names[ab] = side + ' Band'; if (av) this.names[av] = side + ' Seitenfläche';
         });
         // Maske der Karte (über ihrem Rechteck, halbe Auflösung, weich gestreckt): nur der Renderer liest sie (host mask)
         if (mapOn(o)) refs.mapMask = asset(this._field('mapmask', 'C', o), 'bilinear') || 0;
+        if (refs.mapMask) this.names[refs.mapMask] = 'Maske der Karte';
         const u = Sh.uniformsFor({ speed: 0, rpm: 0 }, o);
         ['L', 'R'].forEach((s) => {
             const fx = refs.fx[s];
@@ -303,26 +339,26 @@ class Kombi {
         // roter Bereich der Drehzahl als kleine Bildebene
         const zf = F.rpmZone(o), zb = zf.box;
         const zr = cr.image({ target: TARGET, klass: 'content', z: 3, x: zb.x, y: zb.y, w: zb.w, h: zb.h, iw: zb.w, ih: zb.h, fps: 1, visible: vis, contend: true });
-        if (zr && cr.pixels(zr, null, zf.pixels)) refs.img.zone = zr;
+        if (zr && cr.pixels(zr, null, zf.pixels)) { refs.img.zone = zr; this.names[zr] = 'Drehzahlbereich'; }
         // Emblem (emblem.png) oben in der Mitte, über der freien Mitte (Emblem.zones)
         const em = o.emblem ? Emblem.load() : null;
         if (em) {
             const eb = Emblem.box(o);
             const er = cr.image({ target: TARGET, klass: 'content', z: 3, x: eb.x, y: eb.y, w: eb.w, h: eb.h, iw: em.w, ih: em.h, fps: 1, visible: vis, contend: true });
-            if (er && cr.pixels(er, null, em.pixels)) refs.img.emblem = er;
+            if (er && cr.pixels(er, null, em.pixels)) { refs.img.emblem = er; this.names[er] = 'Emblem'; }
         } else if (o.emblem) this.log.warn('kombi: emblem.png fehlt oder ist nicht lesbar');
         // Halter der Karte in BMWs Anzeige: der Renderer zeigt eine gehostete Karte nur, solange eine Ebene der App über
         // ihrem Rechteck gezeichnet wird; ohne M-Anzeige ist das diese winzige, ganz durchsichtige Bildebene (4 x 4)
         if (o.map === 'always') {
             const kr = cr.image({ target: TARGET, klass: 'content', z: 0, x: MAP.x + 40, y: MAP.y + MAP.h - 8, w: 4, h: 4, iw: 4, ih: 4, fps: 1, visible: false, contend: true });
-            if (kr && cr.pixels(kr, null, Buffer.alloc(64))) refs.keep = kr;
+            if (kr && cr.pixels(kr, null, Buffer.alloc(64))) { refs.keep = kr; this.names[kr] = 'Halter der Karte'; }
         }
         // Zusatzanzeigen (Textebenen; nur mit einem Renderer, der Text kann)
         this.wg = null;
         if (widgetsOn(o) && cr.texts) {
             try {
                 const wg = new Wg.Widgets(cr, TARGET, o, this.log, this.clock, this.timer);
-                if (wg.ok) this.wg = wg; else wg.drop();
+                if (wg.ok) { this.wg = wg; Object.assign(this.names, wg.names()); } else wg.drop();
             } catch (e) { this.log.warn('kombi: Zusatzanzeigen ' + (e && e.stack || e)); }
         } else if (widgetsOn(o)) this.log.info('kombi: Zusatzanzeigen brauchen einen Cluster-Renderer mit Text (Werkzeuge der M Kombi)');
         this.refs = refs;
@@ -453,6 +489,7 @@ class Kombi {
         this.map.hosted = false;
         this._introStop(false);
         this._stopFade();
+        this._stopEnds();
         this._blink(false);
         this._wTimer(false);
         if (this.wg) { try { this.wg.drop(); } catch (e) { /* weg */ } this.wg = null; }
@@ -468,7 +505,7 @@ class Kombi {
     _setImg(on) { const r = this.refs; Object.keys(r.img).forEach((k) => this.cr.set(r.img[k], { visible: on })); }
     /** u_fade beider Seiten: sofort (dur 0) oder animiert */
     _fade(to, dur) {
-        if (!dur) { this.tw.fade.go(this.clock(), [to], 0); ['L', 'R'].forEach((s) => { if (this.refs.fx[s]) this.cr.uniform(this.refs.fx[s], 'u_fade', [to]); }); return; }
+        if (!dur) { if (this.endT.fade) { this.timer.clear(this.endT.fade); this.endT.fade = null; } this.tw.fade.go(this.clock(), [to], 0); ['L', 'R'].forEach((s) => { if (this.refs.fx[s]) this.cr.uniform(this.refs.fx[s], 'u_fade', [to]); }); return; }
         this._animate('fade', [to], dur);
     }
     _later(ms, fn) {
@@ -480,6 +517,7 @@ class Kombi {
         if (on === this.visible || !this.refs) return;
         this.visible = on;
         this._stopFade();
+        this._stopEnds();
         if (!on) { this._blink(false); this._introStop(true); this._frameStop(); }
         if (!fade || this.opts().smooth === 'direct') {
             this._fade(1, 0);
@@ -495,6 +533,7 @@ class Kombi {
             this._later(FADE_MS + 30, () => this._setFx(false));
         }
         this.log.info('kombi: ' + (on ? 'gezeigt' : 'verborgen, BMWs Anzeige zurück') + (fade ? ' (überblendet)' : ''));
+        this.checkAt = on ? this.clock() + CHECK_MS : 0;
         this._mapSync();
         this._keepSync();
         this._wSync();
@@ -588,6 +627,17 @@ class Kombi {
             if (this.opts().smooth === 'direct') { this.cr.uniform(fx, 'u_' + key, to); return; }
             this.anim[id] = this.cr.animate(fx, { property: 'uniform', name: 'u_' + key, anim: this.anim[id], keys: [[0].concat(from.map(r3)), [Math.round(dur)].concat(to.map(r3))] });
         });
+        // danach den Endwert noch einmal selbst: läuft die Animation im Renderer nicht (oder wird sie verworfen), steht er
+        // trotzdem (sonst bliebe z. B. u_fade auf 0 und die Instrumente unsichtbar, während die Bilder schon da sind)
+        // (nur für das, was sichtbar macht: u_fade und u_map; das Glühen im Stand darf auch einmal ausbleiben)
+        if (this.opts().smooth === 'direct' || (key !== 'fade' && key !== 'map')) return;
+        if (this.endT[key]) this.timer.clear(this.endT[key]);
+        const refs = this.refs;
+        this.endT[key] = this.timer.set(() => this._safe('ende', () => {
+            this.endT[key] = null;
+            if (this.refs !== refs || !this.cr) return;
+            ['L', 'R'].forEach((s) => { if (refs.fx[s]) this.cr.uniform(refs.fx[s], 'u_' + key, to); });
+        }), Math.round(dur) + END_MS);
     }
 
     /** u_nd eines Zeigers zum Skalenanteil f; die Richtung ohne Sprung über ±180° zur vorigen */
@@ -654,6 +704,7 @@ class Kombi {
      */
     update(st, kind) {
         if (!this.refs || !this.cr || !this.ready) return;
+        if (this.checkAt && this.clock() >= this.checkAt) this._safe('ebenen', () => this._checkLayers());
         // Tempo wie eingestellt (Signal oder wie BMWs Tacho): Zeiger und Digitaltempo gleich
         const sp = Wg.shownSpeed(st.speed, this.opts().speedShow);
         if (this.wg && this.wg.on) this._safe('tempo', () => this.wg.speed(sp));
@@ -763,6 +814,7 @@ class Kombi {
     }
 
     close() {
+        this._stopEnds();
         this._frameStop();
         this._wTimer(false);
         if (this.map.timer) { this.timer.clear(this.map.timer); this.map.timer = null; }
@@ -774,4 +826,4 @@ class Kombi {
     }
 }
 
-module.exports = { Kombi, Tween, FieldCache, loadClient, trusted, TARGET, FRAME_MS, MAP };
+module.exports = { Kombi, Tween, FieldCache, loadClient, trusted, TARGET, FRAME_MS, MAP, FADE_MS, END_MS, CHECK_MS };

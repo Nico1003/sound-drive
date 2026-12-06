@@ -24,8 +24,8 @@ const crypto = require('crypto');
 const Jpeg = require('./jpeg');
 const Png = require('./png');
 
-const SIDE = 64;
-const RADIUS = 8;
+const SIDE = 80;         // seit 1.7.4 groß und mittig über dem Titel (bis 1.7.3: 64 links oben)
+const RADIUS = 10;
 const MAX_BYTES = 2 * 1024 * 1024;
 const SLICE_MS = 4;
 const CACHE = 6;

@@ -41,6 +41,7 @@ const { Cover } = require('./cover');
 
 const PLAY_MS = 4000;          // so lange nach dem letzten Weiterlaufen der Spielzeit gilt Musik als spielend
 const TPMS_POLL_MS = 10000;    // der Reifendruck kommt nur auf Abfrage
+const BRIEF = 220;              // so lang höchstens die erste Meldung eines Felds im Log (_first)
 const BC_BIT = 0x40;           // BC-Taste in operationColumnStalks
 const BC_TAP_MS = 1200;        // länger gehalten: kein Druck (BMW setzt dann den Bordcomputer zurück)
 const BC_GAP_MS = 350;         // zwei Drücke so kurz hintereinander: einer (beide Felder melden denselben)
@@ -127,6 +128,22 @@ function bcOf(v) {
     }
     return (raw & BC_BIT) !== 0;
 }
+/** Wert kurz für das Log: Bytes als Anzahl, lange Texte gekürzt, höchstens BRIEF Zeichen */
+function brief(v) {
+    let out;
+    try {
+        out = JSON.stringify(v, function (k, x) {
+            const raw = this[k];
+            if (Buffer.isBuffer(raw) || raw instanceof Uint8Array) return '<' + raw.length + ' Bytes>';
+            if (x && x.type === 'Buffer' && Array.isArray(x.data)) return '<' + x.data.length + ' Bytes>';
+            if (Array.isArray(x) && x.length > 24 && x.every((n) => typeof n === 'number')) return '<' + x.length + ' Zahlen>';
+            if (typeof x === 'string' && x.length > 48) return x.slice(0, 48) + '…';
+            return x;
+        });
+    } catch (e) { out = String(v); }
+    out = String(out);
+    return out.length > BRIEF ? out.slice(0, BRIEF) + '…' : out;
+}
 /** true spielt, false Pause/Stopp, null unbekannt */
 function cpPlayingOf(v) {
     const x = v && typeof v === 'object' ? (v.playerState !== undefined ? v.playerState : v.state) : v;
@@ -144,7 +161,7 @@ class Info {
         this.m = { title: '', artist: '', src: '', elapsed: null, total: null, at: 0, moved: 0, cp: null, changed: 0, cpTitle: '', hmiAt: 0 };
         this.rev = 0;      // zählt jede Änderung (die Anzeigen schreiben nur bei neuer Nummer)
         this.bc = 0;       // zählt die Drücke auf die BC-Taste
-        this.bcAt = 0; this.stalk = {}; this.subs = {}; this.askT = null;
+        this.bcAt = 0; this.stalk = {}; this.subs = {}; this.askT = null; this.seen = {};
         this.onUrgent = null;
         this.cover = new Cover({ log: this.log, onChange: () => { this.rev++; this._urgent(); } });
     }
@@ -156,7 +173,7 @@ class Info {
         this.started = true;
         const w = (iface, inst, h, opts) => {
             try {
-                Promise.resolve(this.signals.watch(iface, inst, this._wrap(h), this.log, opts)).then((s) => {
+                Promise.resolve(this.signals.watch(iface, inst, this._wrap(h, iface.split('.').pop()), this.log, opts)).then((s) => {
                     this.subs[iface] = s;
                     if (s && s.error) this.log.info('zusatz: ' + iface.split('.').pop() + ' fehlt (' + s.error + ')');
                 }).catch(() => { /* fehlt */ });
@@ -179,10 +196,17 @@ class Info {
         this.log.info('zusatz: Signale für Musik, Cover, Fahrt, Außentemperatur, Reifendruck und BC-Taste abonniert');
     }
 
-    _wrap(h) {
+    _wrap(h, tag) {
         const out = {};
-        Object.keys(h).forEach((k) => { out[k] = (v) => { try { h[k](v); } catch (e) { this.log.warn('zusatz: ' + k + ': ' + e.message); } }; });
+        Object.keys(h).forEach((k) => { out[k] = (v) => { this._first(tag + '.' + k, v); try { h[k](v); } catch (e) { this.log.warn('zusatz: ' + k + ': ' + e.message); } }; });
         return out;
+    }
+    /** je Feld die erste Meldung kurz ins Log (Form und Einheiten der Felder sind im Auto noch ungeprüft; so zeigt ein
+     * Foto des QR-Logs, was wirklich kommt) */
+    _first(name, v) {
+        if (this.seen[name]) return;
+        this.seen[name] = true;
+        this.log.info('zusatz: erstes ' + name + ' ' + brief(v));
     }
     _put(k, v) {
         if (v === null && this.v[k] !== null) return;          // ein ungültiger Wert löscht den letzten guten nicht
