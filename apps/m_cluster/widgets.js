@@ -5,7 +5,8 @@
  *     Cockpit+, das sie im Auto vermessen hat): Ziffern rechtsbündig, km/h rechts daneben. Nur solange die Karte
  *     wirklich läuft, denn nur dann deckt sie BMWs eigenes Digitaltempo ab (sonst stünde es doppelt da);
  *   - gegenüber im Drehzahlmesser eine Infokarte (dort, wo BMW sein Widget rechts hat): Musik mit Titel, Interpret,
- *     Spielzeit und Fortschritt; Fahrt mit Reichweite, Verbrauch und Schnitt; Öl- und Wassertemperatur; Reifendruck.
+ *     Spielzeit, Fortschritt und (seit 1.7.2) dem Albumcover; Fahrt mit Reichweite, Verbrauch und Schnitt; Öl- und
+ *     Wassertemperatur; Reifendruck. Die BC-Taste am Blinkerhebel blättert weiter (Einstellung wBc; _next).
  * Den Gang zeigt BMW unten in der Leiste selbst (seit 1.7.1 kein eigener mehr). Die Lage folgt der Einpassung auf BMWs
  * Bögen (geometry.fwd um die Mitte C der Instrumente); nie über Kontrollleuchten, in der freien Mitte oder in den
  * Streifen oben und unten in der Karte, in die Waze seine eigenen Hinweise legt.
@@ -17,15 +18,29 @@
  *     Grenze x,5; die Karte im Takt (TICK_MS), je Zeile nur bei neuem Text (gekürzt wird nur dann).
  *   - Platten (Einstellung wPlate: Glas, nur Rand, keine) und der Fortschrittsbalken: kleine Effektebenen, die sich
  *     nur ändern, wenn etwas zu sehen ist (der Balken je Pixel, kein Dauer-Takt im Renderer).
+ *   - Cover: eine Bildebene 64 x 64 (cover.js macht das Bild); Pixel gehen nur bei einem neuen Bild hin (16 KB).
+ *   - Übergänge (seit 1.7.3): die Anzeigen blenden weich ein (SHOW_MS); eine neue Karte, ein neuer Titel oder ein
+ *     neues Cover blendet ein (SWAP_MS), die Platte nimmt dabei ihre neue Höhe weich an, die des Tempos ihre neue
+ *     Breite (GROW_MS). Der Renderer animiert nur Uniforms, die Deckkraft (set opacity) setzt die App in wenigen
+ *     Zwischenschritten (STEP_MS, ausklingend); nur während eines Übergangs läuft dafür ein Takt. Mit "Zeigerbewegung
+ *     direkt" ohne Übergänge. Ausblenden sofort (die Karte ist weg, BMWs eigene Anzeige kommt).
  * Braucht einen Cluster-Renderer mit Text (hello "text"); ohne ihn gibt es keine Zusatzanzeigen.
  *
  * Node 8: kein ?., ??, Objekt-Spread. Wirft nie nach außen (cluster.js ruft alles in _safe).
  */
 const Gm = require('./geometry');
 const fonts = require('./kit/fonts');
+const COVER = require('./cover').SIDE;
 
 const SPEED_MS = 100;
 const TICK_MS = 500;
+const STEP_MS = 33;          // Zwischenschritte der Übergänge (30 je Sekunde)
+const SHOW_MS = 320;         // Anzeigen erscheinen
+const SWAP_MS = 260;         // neue Karte, neuer Titel, neues Cover
+const SWAP_FROM = 0.1;       // ab dieser Deckkraft blendet der neue Inhalt ein
+const GROW_MS = 200;         // Platte des Tempos bei 9 <-> 10 <-> 100 km/h
+const CARD = ['head', 'main', 'sub', 'sub2', 'foot', 'bar', 'cover'];
+const ease = (k) => 1 - Math.pow(1 - k, 3);
 const COLD_OIL = 75;
 const LOW_BAR = 1.8;
 const COL = {
@@ -45,7 +60,9 @@ const FONTS = {
     main: { name: 'bold', size: 32, chars: '' },
     label: { name: 'label', size: 24, chars: '' },
 };
-const PX = { speed: 132, unit: 28, head: 22, main: 36, sub: 28, foot: 22 };
+const PX = { speed: 132, unit: 28, head: 22, main: 36, mainSmall: 30, sub: 28, foot: 22 };
+// Reihenfolge der Karten beim Blättern mit der BC-Taste
+const ORDER = ['media', 'trip', 'temps', 'tpms'];
 /* Waze on Cluster legt seine eigenen Hinweise in einen sicheren Bereich in der Mitte der Karte (unsere Werkzeuge:
  * 920 x 414 ab 356,136 des Bilds 1632 x 720 = im Kombi x 500-1420, y 136-550). Den Abbiegehinweis setzen die Apps oben
  * hinein, Ankunft und Tempo unten: diese beiden Streifen bleiben frei (WAZE_KEEP). Tempo und Infokarte ragen wie bei
@@ -111,14 +128,24 @@ function width(font, s, px) {
     Array.from(s).forEach((c) => { const a = font.adv[c.codePointAt(0)]; w += a === undefined ? (font.adv[32] || 0) : a; });
     return w * px / font.line;
 }
-/** auf maxW kürzen (mit …) */
+/** auf maxW kürzen (mit …), wenn es nicht viel kostet an einer Wortgrenze ("Cafe del Mar …" statt "Cafe del Mar (…") */
 function fit(font, s, px, maxW) {
     s = prep(font, s);
     if (width(font, s, px) <= maxW) return s;
     const ell = font.has(8230) ? '…' : '...';
     let a = Array.from(s);
     while (a.length > 1 && width(font, a.join('') + ell, px) > maxW) a.pop();
-    return a.join('').replace(/\s+$/, '') + ell;
+    let t = a.join('');
+    const sp = t.lastIndexOf(' ');
+    if (sp >= t.length * 0.6) t = t.slice(0, sp);
+    return t.replace(/[\s(\[\-–,:;/]+$/, '') + ell;
+}
+/** Titel ohne Zusätze, die nur Platz kosten: "- Remastered 2011", "(2015 Remaster)", "[Remastered Version]" */
+function tidy(s) {
+    return String(s || '')
+        .replace(/\s*[([]\s*(\d{4}\s+)?(digital(ly)?\s+)?remaster(ed)?(\s+\d{4})?(\s+version)?\s*[)\]]\s*$/i, '')
+        .replace(/\s+[-–]\s+(\d{4}\s+)?(digital(ly)?\s+)?remaster(ed)?(\s+\d{4})?(\s+version)?\s*$/i, '')
+        .trim() || String(s || '');
 }
 
 /* ---------- Werte -> Text ---------- */
@@ -135,7 +162,9 @@ function clock(ms) {
     return h ? h + ':' + two(m) + ':' + two(x) : m + ':' + two(x);
 }
 /**
- * Inhalt der Infokarte: { kind, head, l1 (fett), l2, l3, foot, c1, c2, c3 (Farben von l1-l3), bar } oder null.
+ * Inhalt der Infokarte: { kind, head, l1 (fett), l2, l3, foot, footAlt, c1, c2, c3 (Farben von l1-l3), bar, cover }
+ * oder null. Musik mit Cover: Kopf und Spielzeit stehen neben dem Bild (schmaler: die Spielzeit knapper, ist sie zu
+ * lang, nur die abgelaufene: footAlt), ohne Zeile "über CarPlay" (der Kopf sagt es).
  * kind 'auto': Musik, solange sie spielt; sonst Öl und Wasser, solange das Öl kalt ist; sonst die Fahrt (oder was es
  * gibt). Innen ist die Karte 220 px breit (fett 36 px: etwa 15 Zeichen, sonst etwa 20).
  */
@@ -146,9 +175,13 @@ function card(kind, x, coldOil) {
     const media = () => {
         if (!m.title) return null;
         const prog = has(m.total) && m.total > 0 && has(m.elapsed);
+        const bar = prog ? { p: Math.max(0, Math.min(1, m.elapsed / m.total)), total: m.total, playing: !!m.playing } : null;
+        if (m.cover && m.cover.pixels) {
+            return { kind: 'media', head: !m.playing ? 'PAUSE' : m.src === 'cp' ? 'CARPLAY' : 'MUSIK', l1: m.title, l2: m.artist || '', l3: '',
+                foot: prog ? clock(m.elapsed) + ' / ' + clock(m.total) : '', footAlt: prog ? clock(m.elapsed) : '', c1: COL.text, bar, cover: m.cover };
+        }
         return { kind: 'media', head: m.playing ? 'MUSIK' : 'MUSIK  ·  PAUSE', l1: m.title, l2: m.artist || '', l3: m.src === 'cp' ? 'über CarPlay' : '',
-            foot: prog ? clock(m.elapsed) + '  /  ' + clock(m.total) : '', c1: COL.text,
-            bar: prog ? { p: Math.max(0, Math.min(1, m.elapsed / m.total)), total: m.total, playing: !!m.playing } : null };
+            foot: prog ? clock(m.elapsed) + '  /  ' + clock(m.total) : '', c1: COL.text, bar };
     };
     const trip = () => {
         const cons = has(i.consumption) ? de(i.consumption, 1) + ' l/100 km' : '';
@@ -219,16 +252,26 @@ function plateFor(L, n) {
 }
 /**
  * Höhe der Infokarte und Lage der Zeilen (ab Oberkante) je Inhalt: nur die Zeilen, die es gibt, die Spielzeit und der
- * Balken darunter; so bleibt keine Lücke (die Karte steht mittig neben dem Tempo).
+ * Balken darunter; so bleibt keine Lücke (die Karte steht mittig neben dem Tempo). side: Zeilen, die neben dem Cover
+ * stehen (so viel weiter rechts und schmaler). Mit Cover höchstens 199 hoch, ohne 211.
  */
 function shape(c) {
+    if (c && c.cover) {
+        // Cover oben links, daneben Kopf und Spielzeit (ohne Spielzeit der Kopf mittig neben dem Bild)
+        const rows = { cover: 16, head: c.foot ? 22 : 16 + Math.round((COVER - PX.head) / 2), main: 16 + COVER + 12 };
+        if (c.foot) rows.foot = 16 + COVER - PX.foot - 6;
+        let cur = rows.main + PX.main;
+        if (c.l2) { rows.sub = cur + 6; cur = rows.sub + PX.sub; }
+        if (c.bar) { rows.bar = cur + 14; cur = rows.bar + 5; }
+        return { h: cur + 18, rows, side: { head: COVER + 12, foot: COVER + 12 } };
+    }
     const rows = { head: 16, main: 42 };
     let cur = 42 + PX.main;
     if (c && c.l2) { rows.sub = cur + 8; cur = rows.sub + PX.sub; }
     if (c && c.l3) { rows.sub2 = cur + (c.l2 ? 2 : 8); cur = rows.sub2 + PX.sub; }
     if (c && c.foot) { rows.foot = cur + 12; cur = rows.foot + PX.foot; }
     if (c && c.bar) { rows.bar = cur + (c.foot ? 10 : 16); cur = rows.bar + 5; }
-    return { h: cur + 18, rows };
+    return { h: cur + 18, rows, side: {} };
 }
 /**
  * Lage aller Teile (Bildschirm), bezogen auf die Mitten der Instrumente (folgt der Einpassung; Abstände mit dem
@@ -260,15 +303,20 @@ function layout(o) {
         sub2: row(116, PX.sub),
         foot: row(K.h - 52, PX.foot),
         bar: { x: K.x + 18, y: K.y + K.h - 22, w: K.w - 36, h: 5 },
+        cover: { x: K.x + 18, y: K.y + 16, w: COVER, h: COVER },
     };
 }
 
 class Widgets {
-    /** cr: Client (mit cr.texts), target, o: opts() der App, log, clock */
-    constructor(cr, target, o, log, clock) {
-        this.cr = cr; this.target = target; this.log = log; this.clock = clock || Date.now;
+    /** cr: Client (mit cr.texts), target, o: opts() der App, log, clock, timer (set/clear/every/stop; ohne: keine Übergänge) */
+    constructor(cr, target, o, log, clock, timer) {
+        this.cr = cr; this.target = target; this.log = log; this.clock = clock || Date.now; this.timer = timer || null;
+        this.mo = {}; this.moT = null; this.opa = {}; this.swapKey = null; this.first = false;
         this.refs = []; this.el = {}; this.fx = {}; this.vis = {}; this.txt = {}; this.raw = {};
         this.on = false; this.spOn = false; this.live = null; this.speedAt = 0; this.speedN = null; this.bar = null; this.card = null;
+        this.pick = null;        // mit der BC-Taste gewählte Karte (null: nach Einstellung)
+        this.bcSeen = null;      // Stand des Zählers der BC-Taste (info.bc) beim letzten Takt
+        this.coverId = null;     // welches Cover die Bildebene hat
         this.ok = this._build(o);
     }
 
@@ -286,10 +334,12 @@ class Widgets {
         this.fonts = f;
         const effect = (name, r, fs, z) => {
             const ref = cr.effect({ target: T, klass: 'content', z, x: r.x, y: r.y, w: r.w, h: r.h, fs, visible: false, contend: true });
-            if (ref) { this.fx[name] = { ref, r }; this.refs.push(ref); this.vis[name] = false; }
+            if (ref) { this.fx[name] = { ref, r, d: { x: r.x, y: r.y, w: r.w, h: r.h } }; this.refs.push(ref); this.vis[name] = false; }
         };
         ['plateS', 'plateK'].forEach((k) => effect(k, P[k], FS_PLATE, 1));
         effect('bar', P.bar, FS_BAR, 2);
+        const img = cr.image({ target: T, klass: 'content', z: 2, x: P.cover.x, y: P.cover.y, w: COVER, h: COVER, iw: COVER, ih: COVER, fps: 1, visible: false, contend: true });
+        if (img) { this.fx.cover = { ref: img, r: P.cover }; this.refs.push(img); this.vis.cover = false; }
         if (this.fx.bar) { cr.uniform(this.fx.bar.ref, 'u_w', [P.bar.w]); cr.uniform(this.fx.bar.ref, 'u_col', COL.bar); cr.uniform(this.fx.bar.ref, 'u_bg', COL.track); cr.uniform(this.fx.bar.ref, 'u_p', [0]); }
         const text = (name, font, r, align, color, max, spacing) => {
             const ref = cr.text({ target: T, klass: 'content', z: 2, x: r.x, y: r.y, w: r.w, h: r.h, font: f[font].ref, max, align, spacing: spacing || 0, size: r.h, color, text: '', visible: false, contend: true });
@@ -318,6 +368,7 @@ class Widgets {
             this.cr.uniform(p.ref, 'u_box', [p.r.w, p.r.h, 18]);
         });
         this.plates = o.wPlate !== 'none';
+        this.anim = !!this.timer && o.smooth !== 'direct';
         this.fill = null;
         this._fill(this.live !== false);
     }
@@ -334,13 +385,40 @@ class Widgets {
         this.txt[name] = s;
         this.cr.setText(e.ref, s);
     }
-    /** Zeile der Karte: kürzen (messen) nur, wenn der Text neu ist */
-    _line(name, s) {
+    /** Zeile der Karte: kürzen (messen) nur, wenn Text oder Breite neu sind; passt s nicht, alt (falls es eins gibt) */
+    _line(name, s, alt) {
         const e = this.el[name];
-        if (!e || this.raw[name] === s) return;
-        this.raw[name] = s;
+        if (!e) return;
+        const key = s + '|' + (alt || '') + '|' + e.r.w;
+        if (this.raw[name] === key) return;
+        this.raw[name] = key;
         const p = this.fonts[e.font].pack;
-        this._set(name, s ? fit(p, s, e.r.h, e.r.w) : '');
+        const t = s && alt && width(p, prep(p, s), e.r.h) > e.r.w ? alt : s;
+        this._set(name, t ? fit(p, t, e.r.h, e.r.w) : '');
+    }
+    /** Titel (fett): passt er nicht, erst ohne Zusätze (tidy), dann kleiner (PX.mainSmall), erst dann gekürzt */
+    _title(s) {
+        const e = this.el.main;
+        if (!e) return;
+        const key = s + '|' + e.r.w;
+        if (this.raw.main === key) return;
+        this.raw.main = key;
+        const p = this.fonts.main.pack, W = e.r.w;
+        let t = prep(p, s || ''), size = PX.main;
+        if (t && width(p, t, size) > W) t = prep(p, tidy(s));
+        if (t && width(p, t, size) > W) { size = PX.mainSmall; t = fit(p, t, size, W); }
+        this._size('main', size);
+        this._set('main', t);
+    }
+    /** Schriftgröße einer Zeile; die Grundlinie bleibt, wo sie bei voller Größe ist (die Ebene rückt um dy nach unten) */
+    _size(name, size) {
+        const e = this.el[name];
+        if (!e || (e.size || e.r.h) === size) return;
+        e.size = size;
+        const f = this.fonts[e.font].pack;
+        e.dy = Math.round(f.ascent * (e.r.h - size) / f.line);
+        this.cr.textStyle(e.ref, { size });
+        this.cr.set(e.ref, { y: e.r.y + e.dy });
     }
     _color(name, c) {
         const e = this.el[name];
@@ -348,19 +426,91 @@ class Widgets {
         e.color = c;
         this.cr.textStyle(e.ref, { color: c });
     }
+    _ref(name) { return this.el[name] ? this.el[name].ref : this.fx[name] ? this.fx[name].ref : 0; }
     _vis(name, on) {
-        const r = this.el[name] ? this.el[name].ref : this.fx[name] ? this.fx[name].ref : 0;
+        const r = this._ref(name);
         if (!r || this.vis[name] === on) return;
         this.vis[name] = on;
         this.cr.set(r, { visible: on });
     }
 
-    /** an / aus (cluster.js entscheidet: Karte da oder Einstellung "immer"); x: Werte (tick) */
+    /* ---------- Übergänge: Deckkraft und Platten in Zwischenschritten, ein Takt nur solange etwas läuft ---------- */
+    /** Deckkraft einer Ebene (eigene Meldung, nie zusammen mit visible: ein Renderer ohne opacity verwirft höchstens sie) */
+    _opaSet(name, v) {
+        const r = this._ref(name);
+        v = Math.round(v * 50) / 50;
+        if (!r || this.opa[name] === v) return;
+        this.opa[name] = v;
+        this.cr.set(r, { opacity: v });
+    }
+    /** names blenden von from (oder dunkler, wenn sie gerade dunkler sind) in ms auf volle Deckkraft */
+    _fadeIn(names, from, ms) {
+        if (!this.anim) return;
+        const now = this.clock();
+        names.forEach((n) => {
+            if (!this._ref(n)) return;
+            const a = Math.min(from, this.opa[n] === undefined ? 1 : this.opa[n]);
+            this._opaSet(n, a);
+            this.mo['o:' + n] = { kind: 'o', name: n, a, b: 1, at: now, ms };
+        });
+        this._go();
+    }
+    /** Platte name weich von ihrer jetzigen Lage (fx.d) auf r (fx.r ist schon das Ziel) */
+    _morph(name, r, ms) {
+        const fx = this.fx[name];
+        if (!fx) return;
+        const from = fx.d || fx.r;
+        if (!this.anim || !this.vis[name]) { this._rect(name, r); return; }
+        this.mo['r:' + name] = { kind: 'r', name, a: Object.assign({}, from), b: r, at: this.clock(), ms };
+        this._go();
+    }
+    _rect(name, r) {
+        const fx = this.fx[name], d = fx.d || {};
+        const q = { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) };
+        if (d.x === q.x && d.y === q.y && d.w === q.w && d.h === q.h) return;
+        const ch = {};
+        ['x', 'y', 'w', 'h'].forEach((k) => { if (d[k] !== q[k]) ch[k] = q[k]; });
+        fx.d = q;
+        this.cr.set(fx.ref, ch);
+        if (ch.w !== undefined || ch.h !== undefined) this.cr.uniform(fx.ref, 'u_box', [q.w, q.h, 18]);
+    }
+    _go() {
+        if (!this.moT && Object.keys(this.mo).length) this.moT = this.timer.every(() => { try { this._step(); } catch (e) { this._stopMo(); } }, STEP_MS);
+    }
+    _step() {
+        const now = this.clock();
+        let left = 0;
+        Object.keys(this.mo).forEach((k) => {
+            const m = this.mo[k], t = Math.min(1, Math.max(0, (now - m.at) / m.ms)), e = ease(t);
+            if (m.kind === 'o') this._opaSet(m.name, t >= 1 ? 1 : m.a + (m.b - m.a) * e);
+            else this._rect(m.name, t >= 1 ? m.b : { x: m.a.x + (m.b.x - m.a.x) * e, y: m.a.y + (m.b.y - m.a.y) * e, w: m.a.w + (m.b.w - m.a.w) * e, h: m.a.h + (m.b.h - m.a.h) * e });
+            if (t >= 1) delete this.mo[k]; else left++;
+        });
+        if (!left && this.moT) { this.timer.stop(this.moT); this.moT = null; }
+    }
+    /** alle Übergänge an ihr Ende (Platten auf ihr Ziel; die Deckkraft setzt das nächste Einblenden neu) */
+    _stopMo() {
+        if (this.moT) { this.timer.stop(this.moT); this.moT = null; }
+        Object.keys(this.mo).forEach((k) => { const m = this.mo[k]; if (m.kind === 'r') this._rect(m.name, m.b); });
+        this.mo = {};
+    }
+
+    /** an / aus (cluster.js entscheidet: Karte da oder Einstellung "immer"); x: Werte (tick). An: weich eingeblendet;
+     * aus: sofort (die Karte ist weg, BMWs eigene Anzeige kommt) */
     show(on, o, x) {
+        const was = this.on;
         this.on = !!on;
-        if (on) { this.tick(x, o); return; }
+        if (on) {
+            if (!was && this.anim) Object.keys(this.vis).forEach((k) => this._opaSet(k, 0));
+            this.first = !was;
+            this.tick(x, o);
+            this.first = false;
+            if (!was) this._fadeIn(Object.keys(this.vis), 0, SHOW_MS);
+            return;
+        }
+        this._stopMo();
         Object.keys(this.vis).forEach((k) => this._vis(k, false));
-        this.card = null; this.bar = null; this.spOn = false;
+        this.card = null; this.bar = null; this.spOn = false; this.bcSeen = null; this.swapKey = null;
     }
 
     /** Tempo (km/h, schon wie angezeigt): höchstens alle SPEED_MS, nur bei neuer Zahl; an der Grenze x,5 wechselt die
@@ -387,26 +537,29 @@ class Widgets {
         const r = plateFor(this.L, n);
         if (r.x === fx.r.x && r.w === fx.r.w) return;
         fx.r = r;
-        this.cr.set(fx.ref, { x: r.x, w: r.w });
-        this.cr.uniform(fx.ref, 'u_box', [r.w, r.h, 18]);
+        this._morph('plateS', r, GROW_MS);
     }
-    /** Infokarte so hoch wie ihr Inhalt, mittig neben dem Tempo; Zeilen und Platte nur bei neuer Form verschieben */
+    /** Infokarte so hoch wie ihr Inhalt, mittig neben dem Tempo; Zeilen und Platte nur bei neuer Form verschieben
+     * (Zeilen neben dem Cover auch waagrecht: weiter rechts und schmaler) */
     _shape(c) {
-        const sh = shape(c), top = this.L.plateK.cy - Math.round(sh.h / 2);
-        const key = top + ':' + sh.h + ':' + Object.keys(sh.rows).map((n) => n + sh.rows[n]).join(',');
+        const sh = shape(c), top = this.L.plateK.cy - Math.round(sh.h / 2), K = this.L.plateK;
+        const key = top + ':' + sh.h + ':' + Object.keys(sh.rows).map((n) => n + sh.rows[n] + '/' + (sh.side[n] || 0)).join(',');
         if (key === this.shapeKey) return;
         this.shapeKey = key;
         Object.keys(sh.rows).forEach((n) => {
             const e = this.el[n] || this.fx[n], y = top + sh.rows[n];
-            if (!e || e.r.y === y) return;
-            e.r = Object.assign({}, e.r, { y });
-            this.cr.set(e.ref, { y });
+            if (!e) return;
+            const ch = { y };
+            if (this.el[n]) { ch.x = K.x + 18 + (sh.side[n] || 0); ch.w = K.w - 36 - (sh.side[n] || 0); }
+            if (e.r.y === ch.y && (ch.x === undefined || (e.r.x === ch.x && e.r.w === ch.w))) return;
+            e.r = Object.assign({}, e.r, ch);
+            this.cr.set(e.ref, e.dy ? Object.assign({}, ch, { y: ch.y + e.dy }) : ch);
         });
         const p = this.fx.plateK;
         if (p && (p.r.y !== top || p.r.h !== sh.h)) {
             p.r = Object.assign({}, p.r, { y: top, h: sh.h });
-            this.cr.set(p.ref, { y: top, h: sh.h });
-            this.cr.uniform(p.ref, 'u_box', [p.r.w, sh.h, 18]);
+            // sichtbar: weich auf die neue Höhe (der Inhalt blendet dabei ein); sonst gleich
+            if (this.first) this._rect('plateK', p.r); else this._morph('plateK', p.r, SWAP_MS);
         }
     }
 
@@ -418,22 +571,56 @@ class Widgets {
         if (live !== this.live) { this.live = live; this._fill(live); }
         // eigenes Digitaltempo nur über der Karte: ohne sie zeigt BMW seins an derselben Stelle
         const sp = o.wSpeed !== 'off' && live;
+        let spIn = false;
         if (sp !== this.spOn) {
             this.spOn = sp;
-            if (sp) { this.speedN = null; this.speed(typeof x.speed === 'number' ? x.speed : 0, true); }
+            if (sp) { this.speedN = null; this.speed(typeof x.speed === 'number' ? x.speed : 0, true); spIn = !this.first; }
         } else if (sp && typeof x.speed === 'number') this.speed(x.speed, false);
+        if (spIn && this.anim) ['speed', 'unit', 'plateS'].forEach((k) => this._opaSet(k, 0));
         this._vis('speed', sp); this._vis('unit', sp); this._vis('plateS', sp && this.plates);
-        const c = card(o.wRight || 'auto', x, o.coldOil);
+        if (spIn) this._fadeIn(['speed', 'unit', 'plateS'], 0, SHOW_MS);
+        // BC-Taste: je neuem Druck eine Karte weiter (Drücke, während die Anzeigen weg waren, zählen nicht)
+        const bc = x.info && typeof x.info.bc === 'number' ? x.info.bc : null;
+        if (bc !== null && this.bcSeen === null) this.bcSeen = bc;
+        else if (bc !== null && bc !== this.bcSeen) {
+            const n = Math.min(4, Math.max(0, bc - this.bcSeen));
+            this.bcSeen = bc;
+            if (o.wBc !== 'off') for (let i = 0; i < n; i++) this._next(x, o);
+        }
+        const set = o.wRight || 'auto';
+        const c = set === 'off' ? null : (this.pick && card(this.pick, x, o.coldOil)) || card(set, x, o.coldOil);
         this.card = c;
+        // neuer Inhalt (andere Karte, neuer Titel, neues Cover): blendet ein; Zahlen, die sich ändern, nicht
+        const key = c ? c.kind + (c.kind === 'media' ? '|' + c.l1 + '|' + (c.cover ? c.cover.id : '') : '') : '';
+        const swap = !!c && !this.first && this.swapKey !== null && key !== this.swapKey, kIn = !!c && !this.first && !this.vis.plateK;
+        this.swapKey = key;
+        if (swap && this.anim) CARD.forEach((k) => this._opaSet(k, SWAP_FROM));
         if (c) {
             this._shape(c);
-            this._line('head', c.head); this._line('main', c.l1); this._line('sub', c.l2); this._line('sub2', c.l3); this._line('foot', c.foot);
+            this._line('head', c.head); if (c.kind === 'media') this._title(c.l1); else { this._size('main', PX.main); this._line('main', c.l1); } this._line('sub', c.l2); this._line('sub2', c.l3); this._line('foot', c.foot, c.footAlt);
             this._color('main', c.c1); this._color('sub', c.c2 || COL.dim); this._color('sub2', c.c3 || COL.dim);
+            if (c.cover && this.fx.cover && c.cover.id !== this.coverId && this.cr.pixels(this.fx.cover.ref, null, c.cover.pixels)) this.coverId = c.cover.id;
         }
         this._vis('head', !!c); this._vis('main', !!c);
         this._vis('sub', !!c && !!c.l2); this._vis('sub2', !!c && !!c.l3); this._vis('foot', !!c && !!c.foot);
+        this._vis('cover', !!c && !!c.cover && this.coverId === c.cover.id);
         this._vis('plateK', !!c && (this.plates || !live));
         this._bar(c && c.bar);
+        if (swap) this._fadeIn(CARD, SWAP_FROM, SWAP_MS);
+        if (kIn && this.vis.plateK) this._fadeIn(['plateK'], 0, SWAP_MS);
+    }
+
+    /** BC-Taste: die nächste Karte mit Inhalt (Reihenfolge ORDER, im Kreis); zeigt die Einstellung dieselbe, gilt wieder
+     * die Einstellung (so kommt "Automatisch" im Kreis wieder, ohne eigenen Schritt) */
+    _next(x, o) {
+        const set = o.wRight || 'auto';
+        if (set === 'off') return;
+        const avail = ORDER.filter((k) => !!card(k, x, o.coldOil));
+        if (!avail.length) return;
+        const cur = this.card ? this.card.kind : null, nxt = avail[(avail.indexOf(cur) + 1) % avail.length];
+        const base = card(set, x, o.coldOil);
+        this.pick = base && base.kind === nxt ? null : nxt;
+        this.card = card(nxt, x, o.coldOil);
     }
 
     /** Fortschrittsbalken: u_p nur, wenn er um ein Pixel weiter ist (bei 220 px und 4 min etwa jede Sekunde). Keine
@@ -451,15 +638,17 @@ class Widgets {
 
     /** für Simulator und Tests: was zu sehen ist */
     state() {
-        const out = { on: this.on, card: this.card ? this.card.kind : null, texts: {}, bar: this.bar ? { p: this.bar.p, playing: this.bar.playing } : null };
+        const out = { on: this.on, card: this.card ? this.card.kind : null, pick: this.pick, cover: !!this.vis.cover, moving: Object.keys(this.mo).length, texts: {}, bar: this.bar ? { p: this.bar.p, playing: this.bar.playing } : null };
         Object.keys(this.el).forEach((k) => { if (this.vis[k]) out.texts[k] = this.txt[k]; });
         return out;
     }
 
     drop() {
+        if (this.moT) { this.timer.stop(this.moT); this.moT = null; }
+        this.mo = {};
         this.refs.slice().reverse().forEach((r) => { try { this.cr.drop(r); } catch (e) { /* weg */ } });
         this.refs = []; this.el = {}; this.fx = {}; this.on = false;
     }
 }
 
-module.exports = { Widgets, pack, prep, fit, width, card, clock, shownSpeed, layout, shape, plateFor, digitsW, FONTS, PX, WAZE_SAFE, WAZE_KEEP, SPEED_MS, TICK_MS, COLD_OIL, LOW_BAR };
+module.exports = { Widgets, pack, prep, fit, tidy, width, card, clock, shownSpeed, layout, shape, plateFor, digitsW, ease, FONTS, PX, ORDER, COVER, CARD, WAZE_SAFE, WAZE_KEEP, SPEED_MS, TICK_MS, STEP_MS, SHOW_MS, SWAP_MS, SWAP_FROM, GROW_MS, COLD_OIL, LOW_BAR };

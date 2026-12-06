@@ -463,13 +463,41 @@ hat):
   neben dem Tempo:
   - **Musik:** Titel (fett), Interpret, Spielzeit „1:08 / 4:03“ mit Fortschrittsbalken, „Pause“ im Kopf, wenn
     angehalten (Radio, USB und Bluetooth über `HmiMediaState`, CarPlay über `MediaPlayer`, dann „über CarPlay“;
-    zwischen zwei Meldungen läuft die Zeit weiter);
+    zwischen zwei Meldungen läuft die Zeit weiter). Seit 1.7.2 mit **Albumcover** (64 px, runde Ecken) oben links;
+    Kopf („MUSIK“, „CARPLAY“ oder „PAUSE“) und Spielzeit stehen dann daneben. Ohne Cover sieht die Karte aus wie
+    bisher. Bei einem Titelwechsel bleibt die Karte auf der Musik (bis 1.7.1 sprang sie kurz weg);
   - **Fahrt:** Reichweite, Verbrauch im Schnitt (l/100 km, mpg oder km/l, wie das Auto es meldet), Schnitt in km/h
     und die Außentemperatur;
   - **Motor:** Öl- und Wassertemperatur, „Öl noch kalt“ in Blau unter der eingestellten Grenze (Standard 75 °C);
   - **Reifendruck:** „In Ordnung“ oder „Druck prüfen“, darunter je Achse die Räder in bar; eine Achse unter 1,8 bar
     in Gelb;
   - **Automatisch** (Standard): Musik, solange etwas läuft; sonst Motor, solange das Öl kalt ist; sonst die Fahrt.
+
+**BC-Taste** (seit 1.7.2, Einstellung „BC-Taste am Blinkerhebel blättert die Infokarte“, Standard an): ein kurzer
+Druck auf die Taste vorn am linken Hebel blättert die Infokarte weiter, im Kreis Musik → Fahrt → Motor → Reifendruck
+(nur Karten, für die es Werte gibt). Kommt sie dabei wieder an der Karte an, die die Einstellung ohnehin zeigt, gilt
+wieder die Einstellung (so ist „Automatisch“ Teil des Kreises). Lang gehalten (über 1,2 s, BMW setzt damit den
+Bordcomputer zurück) zählt nicht, ebenso wenig, solange die Taste des Fernlichtassistenten gedrückt ist. BMW blättert
+mit derselben Taste seine eigene Anzeige weiter; das bleibt so.
+
+**Albumcover:** BMW schickt das Bild in Stücken (`HmiMediaState.coverArt`), CarPlay nennt manchmal eine Datei. Die
+App setzt die Stücke zusammen und liest JPEG (Baseline und Progressive) und PNG mit eigenem Code (`jpeg.js`,
+`png.js`, keine Fremdmodule). Weil nur 64 px gebraucht werden, nimmt sie bei großen Bildern nur den Gleichanteil
+jedes 8×8-Blocks und überspringt bei Progressive den Rest ungelesen. Gelesen wird in Zeitscheiben von 4 ms
+(`cover.js`), die Zeiger laufen also weiter. Am PC dauert ein Cover mit 600 px 4–6 ms; die letzten sechs Cover
+bleiben im Speicher. Kommt nach einem Titelwechsel 5 s lang kein neues Bild, verschwindet das alte; meldet BMW
+„kein Bild“, nach 3 s.
+
+**Übergänge** (seit 1.7.3): Tempo und Infokarte blenden beim Erscheinen in gut 0,3 s weich ein (über die Deckkraft
+der Ebenen, Schritte von 33 ms). Eine neue Karte (BC-Taste, anderer Inhalt, neuer Titel oder neues Cover) blendet aus
+fast durchsichtig ein, und die Platte dahinter wächst oder schrumpft weich auf ihre neue Höhe, statt zu springen;
+ebenso wird die Platte des Tempos weich breiter, wenn eine Ziffer dazukommt. Zahlen, die sich nur ändern (Reichweite,
+Spielzeit, Tempo), blenden nicht. Ausblenden geht sofort (Check-Control, Karte weg). Der Takt für die Übergänge läuft
+nur, solange einer läuft; mit „Zeigerbewegung direkt“ gibt es keine Übergänge.
+
+**Lange Titel** (seit 1.7.3): Passt ein Titel nicht in die Karte, fällt zuerst ein Zusatz wie „- Remastered 2011“
+oder „(2015 Remaster)“ weg, dann wird er etwas kleiner (30 statt 36 px, auf derselben Grundlinie), erst dann
+gekürzt, wenn möglich an einer Wortgrenze („Cafe del Mar…“ statt „Cafe del Mar (Ene…“).
 
 Einen eigenen Gang zeichnet die App nicht (bis 1.7.0 innen im Drehzahlmesser): BMW zeigt ihn unten in der Leiste.
 
@@ -499,7 +527,8 @@ Grundbuchstaben zurückgeführt (é → e).
 Zusatzanzeigen (Hinweis im Protokoll), alles andere läuft wie bisher.
 
 **Am PC ansehen:** `node kit/tools/m_cluster_car.js`, dann http://localhost:8794. Das ist der Auto-Simulator mit der
-echten App; dort gibt es Knöpfe für Musik (spielen, Pause, nächster Titel), kaltes Öl und zu wenig Reifendruck. BMWs
+echten App; dort gibt es Knöpfe für Musik (spielen, Pause, nächster Titel, Cover an/aus; eigene abstrakte Testbilder
+aus `kit/tools/m_cluster_covers`), die BC-Taste, kaltes Öl und zu wenig Reifendruck. BMWs
 Anzeige darunter ist nachgestellt (Digitaltempo und Widget an den Stellen, die Cockpit+ vermessen hat, Gang unten).
 
 ## Einstellungen
@@ -522,6 +551,7 @@ Anzeige darunter ist nachgestellt (Digitaltempo und Widget an den Stellen, die C
 | Zusatzanzeigen im Kombi | Mit der Waze-Karte | oder immer in der M-Anzeige, oder aus |
 | Digitaltempo über der Karte | an | oder aus (nur die Infokarte) |
 | Infokarte rechts | Automatisch (Musik, kaltes Öl, Fahrt) | oder fest: Musik, Fahrt, Öl und Wasser, Reifendruck; oder aus |
+| BC-Taste am Blinkerhebel blättert die Infokarte | an | oder aus |
 | Hintergrund der Anzeigen | dunkles Glas | oder nur Rand, oder keiner |
 | Tempo (Zeiger und Zahl) | Genau (Signal des Autos) | oder wie BMWs Tacho (+2,5 % +1,5 km/h) |
 | Öl gilt als kalt unter | 75 °C | 60–90 °C |
@@ -538,8 +568,10 @@ Nur für die Zusatzanzeigen (alle optional, nur mit „Zusatzanzeigen“ an): Ö
 `CDS.statusEngineTemperature`, Reichweite und Schnitt
 `KombiIF.statusRangeTankStatus`/`statusBordcomputerAverage`, Außentemperatur
 `EnvironmentalInformation.ExteriorTemperature`, Reifendruck `TPMS.statusTyrePressure` (alle 10 s), Musik
-`HmiMediaState` (`HMI_CID`: `playerMetadata`, `trackProgress`) und CarPlay `MediaPlayer` (`CarPlayMedia`:
-`currentItemMetadata`, `playerState`).
+`HmiMediaState` (`HMI_CID`: `playerMetadata`, `trackProgress`, seit 1.7.2 `coverArt`) und CarPlay `MediaPlayer`
+(`CarPlayMedia`: `currentItemMetadata`, `playerState`, seit 1.7.2 `currentItemTime`), seit 1.7.2 die BC-Taste
+`Light.IndicatorSteeringColumn`/`IndicatorSteeringColumnComplete` (`operationColumnStalks`, Bit 0x40). Fehlt dem
+Auto ein Feld, nimmt die Installation es heraus; dann fehlt nur das, wofür es da war.
 
 ## Im Auto noch ungetestet
 
@@ -548,6 +580,16 @@ Befehle an den Cluster-Renderer (gegen eine Attrappe seines Clients), die Sicher
 WebGL im Browser, seit 1.7.0 alles zusammen im Auto-Simulator (`kit/tools/m_cluster_car.js`, echte App gegen eine
 Nachbildung des Renderers). **Nicht** geprüft, weil es nur im Auto geht:
 
+- **1.7.3, Übergänge:** ob der Renderer im Auto die Deckkraft (`opacity`) auch für Text-, Bild- und Effektebenen
+  beachtet und ob 30 Meldungen/s während eines Übergangs flüssig ankommen. Beachtet er sie nicht, erscheinen die
+  Anzeigen wie bis 1.7.2 sofort, sonst ändert sich nichts. Ebenso, ob die kleinere Titelschrift (`textStyle` mit
+  `size`) im Auto auf derselben Grundlinie steht;
+- **1.7.2, Cover und BC-Taste:** ob BMW das Cover wirklich so in Stücken schickt (Felder `coverArt`, `offset`,
+  `totalSize`, `coverArtId`, `trackId`, `sink`; als Buffer oder Zahlenliste) und ob es auch für CarPlay kommt; ob
+  die Bildebene im Renderer die Transparenz der runden Ecken so zeigt wie der Simulator; wie lange ein Cover auf
+  der CPU des Head Units braucht (am PC 4–30 ms, in Häppchen); ob die Bitmaske des Blinkerhebels (BC-Taste 0x40)
+  im G42 stimmt und ob beide Felder kommen; ob `MediaPlayer.currentItemTime` die Zeit in s oder ms meldet. Die
+  Feldnamen stammen aus dem quelloffenen Cockpit+ (übernommen sind nur die Namen, kein Code);
 - **1.7.0, Zusatzanzeigen:** ob der Renderer im Auto Textebenen (`font`/`text`) so zeichnet wie der Simulator
   (Schärfe, Lage der Grundlinie); ob die Signale so kommen wie angenommen: Musik über `HmiMediaState` (Instanz
   `HMI_CID`, Zeit in s oder ms) und CarPlay über `MediaPlayer` (`CarPlayMedia`), die Einheiten von `KombiIF`
@@ -642,7 +684,10 @@ Meldung vollständig zu sehen ist, während die M-Anzeige stehen bleibt.
 | `apps/m_cluster/ui.js` | Bildschirm des Head Units (1600 × 520): Status, Chips der Fahrmodi (mit Balken beim lang Drücken), Kacheln der Einstellungen |
 | `apps/m_cluster/motion.js` | Zeigerbewegung: weiche Kurve je Meldung mit mitgenommener Geschwindigkeit, Abstand der Meldungen |
 | `apps/m_cluster/main.js` | Signale, Fahrmodi, Motorart → Drehzahlskala (`scaleOf`, `kit/runtime/engine.js`), Sicherheitsregeln (auch Karte überall nur bei weichem Grund), Bildschirm |
-| `apps/m_cluster/info.js` | Werte der Zusatzanzeigen: Reichweite, Verbrauch, Schnitt, Außentemperatur, Reifendruck, Musik (HmiMediaState, CarPlay); Parser ohne Seiteneffekte |
+| `apps/m_cluster/info.js` | Werte der Zusatzanzeigen: Reichweite, Verbrauch, Schnitt, Außentemperatur, Reifendruck, Musik (HmiMediaState, CarPlay, mit Spielzeit und Cover), BC-Taste (Blinkerhebel); Parser ohne Seiteneffekte |
+| `apps/m_cluster/jpeg.js` | eigener JPEG-Leser (Baseline, Progressive, Unterabtastung, Restart-Marken) als Generator; bei großen Bildern nur Gleichanteile (1/8) |
+| `apps/m_cluster/cover.js` | Albumcover: Stücke zusammensetzen, in Zeitscheiben lesen, Vorschaubild 64 px mit runden Ecken, Vorrat |
+| `kit/tools/m_cluster_covers.py` | erzeugt die Testbilder in `kit/tools/m_cluster_covers/` (eigene, abstrakt; für Tests und Simulator) |
 | `apps/m_cluster/widgets.js` | Zusatzanzeigen: Schriften fürs Kombi packen (`pack`), Lage (`layout`: Tempo an BMWs Stelle, Karte gegenüber, außerhalb der Zonen und der Streifen von Waze; `plateFor`, `shape`), Inhalt der Infokarte (`card`), Text- und Effektebenen (`Widgets`) |
 | `kit/tools/test_m_cluster.js` | Kurztest (unter 2 s, auch in `test_quick.js`) |
 | `kit/tools/m_cluster_car.js`, `m_cluster_car.html` | Auto-Simulator: die echte App gegen eine Nachbildung des Cluster-Renderers, BMWs Anzeige und Waze nachgestellt, alle Signale von Hand oder als Testfahrt (`node kit/tools/m_cluster_car.js`, dann http://localhost:8794) |

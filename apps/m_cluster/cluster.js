@@ -321,7 +321,7 @@ class Kombi {
         this.wg = null;
         if (widgetsOn(o) && cr.texts) {
             try {
-                const wg = new Wg.Widgets(cr, TARGET, o, this.log, this.clock);
+                const wg = new Wg.Widgets(cr, TARGET, o, this.log, this.clock, this.timer);
                 if (wg.ok) this.wg = wg; else wg.drop();
             } catch (e) { this.log.warn('kombi: Zusatzanzeigen ' + (e && e.stack || e)); }
         } else if (widgetsOn(o)) this.log.info('kombi: Zusatzanzeigen brauchen einen Cluster-Renderer mit Text (Werkzeuge der M Kombi)');
@@ -738,6 +738,10 @@ class Kombi {
     _wTimer(on) {
         if (on && !this.wgT) this.wgT = this.timer.every(() => this._safe('zusatz', () => { if (this.wg && this.wg.on) this.wg.tick(this._extra(), this.opts()); }), Wg.TICK_MS);
         else if (!on && this.wgT) { this.timer.stop(this.wgT); this.wgT = null; }
+    }
+    /** gleich ein Takt der Zusatzanzeigen (BC-Taste gedrückt, neues Cover), statt bis zu TICK_MS zu warten */
+    widgetsNow() {
+        if (this.wg && this.wg.on) this._safe('zusatz', () => this.wg.tick(this._extra(), this.opts()));
     }
     /** Für Simulator und Tests: was die Zusatzanzeigen zeigen, oder null */
     widgetState() { return this.wg ? this.wg.state() : null; }

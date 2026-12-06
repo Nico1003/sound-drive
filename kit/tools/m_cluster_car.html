@@ -70,8 +70,8 @@
     <div class="row"><label class="t">Werkzeuge</label><select id="tools"><option value="mk">M Kombi (1632×720, zugeschnitten)</option><option value="store">aus dem Store (1088×480, ohne Zuschnitt)</option><option value="none">kein Waze on Cluster</option></select></div>
    </div>
    <div class="card"><h2>Zusatzanzeigen (Musik, Öl, Reifen)</h2>
-    <div class="row"><label class="t">Musik <b id="v_media"></b></label><button data-k="media" data-v="play">Spielt</button><button data-k="media" data-v="pause">Pause</button><button data-k="media" data-v="next">Nächster Titel</button><button data-k="media" data-v="off">Keine Musik</button></div>
-    <div class="row"><button data-k="oilCold">Motor kalt (Öl 45 °C)</button><button data-k="tyreLow">Reifen hinten rechts 1,6 bar an/aus</button></div>
+    <div class="row"><label class="t">Musik <b id="v_media"></b></label><button data-k="media" data-v="play">Spielt</button><button data-k="media" data-v="pause">Pause</button><button data-k="media" data-v="next">Nächster Titel</button><button data-k="media" data-v="off">Keine Musik</button><button data-k="media" data-v="cover">Cover an/aus</button></div>
+    <div class="row"><button data-k="oilCold">Motor kalt (Öl 45 °C)</button><button data-k="tyreLow">Reifen hinten rechts 1,6 bar an/aus</button><button data-k="bc">BC-Taste (Blinkerhebel)</button></div>
     <div class="hint">Reichweite, Schnitt, Außentemperatur, Öl/Wasser und Reifendruck kommen je Sekunde wie BMWs Signale.</div>
    </div>
    <div class="card"><h2>BMW-Anzeige</h2>
@@ -140,6 +140,8 @@ const FS_TXT = 'precision mediump float; varying vec2 v_uv; uniform sampler2D u_
 const FS_MAP = 'precision mediump float; varying vec2 v_uv; uniform sampler2D u_img; uniform sampler2D u_hm; uniform vec4 u_src; uniform float u_has; void main(){ vec4 c = texture2D(u_img, u_src.xy + v_uv * u_src.zw); float a = u_has > 0.5 ? texture2D(u_hm, v_uv).r : 1.0; gl_FragColor = vec4(c.rgb, a); }';
 function shader(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { showErr('Shader: ' + gl.getShaderInfoLog(s)); return null; } return s; }
 function program(fs) {
+  // Deckkraft der Ebene (set opacity) wie im Renderer: Alpha mal u_opa
+  if (/void\s+main\s*\(\s*\)/.test(fs)) fs = fs.replace(/void\s+main\s*\(\s*\)/, 'void main_()') + ['', 'uniform float u_opa;', 'void main() { main_(); gl_FragColor.a *= u_opa; }', ''].join(String.fromCharCode(10));
   const v = shader(gl.VERTEX_SHADER, VS), f = shader(gl.FRAGMENT_SHADER, fs);
   if (!v || !f) return null;
   const p = gl.createProgram(); gl.attachShader(p, v); gl.attachShader(p, f); gl.bindAttribLocation(p, 0, 'a_position'); gl.linkProgram(p);
@@ -180,6 +182,8 @@ function uval(L, name, now) {
   }
   return K[K.length - 1].slice(1);
 }
+/** Deckkraft einer Ebene (set opacity, Standard 1) */
+function setOpa(p, cache, L) { setU(p, cache, 'u_opa', [L && typeof L.o.opacity === 'number' ? Math.max(0, Math.min(1, L.o.opacity)) : 1]); }
 function setU(p, cache, name, v) {
   if (!(name in cache)) cache[name] = gl.getUniformLocation(p, name);
   const l = cache[name];
@@ -208,7 +212,7 @@ function drawGl(now) {
     const c = P_MAP.c || (P_MAP.c = {});
     setU(P_MAP, c, 'u_rect', [h.x, h.y, h.w, h.h]);
     setU(P_MAP, c, 'u_src', [h.src_x / phone.cv.width, h.src_y / phone.cv.height, h.src_w / phone.cv.width, h.src_h / phone.cv.height]);
-    setU(P_MAP, c, 'u_has', [mt ? 1 : 0]);
+    setU(P_MAP, c, 'u_has', [mt ? 1 : 0]); setOpa(P_MAP, c, null);
     gl.uniform1i(gl.getUniformLocation(P_MAP, 'u_img'), 0); gl.uniform1i(gl.getUniformLocation(P_MAP, 'u_hm'), 1);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
@@ -221,7 +225,7 @@ function drawGl(now) {
     if (L.kind === 'image') {
       gl.useProgram(P_IMG); gl.activeTexture(gl.TEXTURE0); if (!texOf(L)) return;
       const c = P_IMG.c || (P_IMG.c = {});
-      setU(P_IMG, c, 'u_rect', [L.o.x, L.o.y, L.o.w, L.o.h]); gl.uniform1i(gl.getUniformLocation(P_IMG, 'u_img'), 0);
+      setU(P_IMG, c, 'u_rect', [L.o.x, L.o.y, L.o.w, L.o.h]); setOpa(P_IMG, c, L); gl.uniform1i(gl.getUniformLocation(P_IMG, 'u_img'), 0);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       return;
     }
@@ -233,7 +237,7 @@ function drawGl(now) {
       if (!texOf(scene.layers.get(L.binds[name]))) return;
       setUi(L, name, unit); unit++;
     });
-    setU(L.prog, L.loc, 'u_rect', [L.o.x, L.o.y, L.o.w, L.o.h]);
+    setU(L.prog, L.loc, 'u_rect', [L.o.x, L.o.y, L.o.w, L.o.h]); setOpa(L.prog, L.loc, L);
     const names = new Set(Object.keys(L.uniforms).concat(Object.keys(L.anims)));
     names.forEach((n) => setU(L.prog, L.loc, n, uval(L, n, now)));
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -250,7 +254,7 @@ function drawText(L) {
   const s = (L.o.size || L.o.h) / F.o.line, sp = L.o.spacing || 0, chars = Array.from(L.o.text), space = F.g[32];
   let w = 0; chars.forEach((ch, i) => { const g = F.g[ch.codePointAt(0)] || space; if (g) w += g[6] * s; if (i) w += sp; });
   let x = L.o.align === 'center' ? L.o.x + (L.o.w - w) / 2 : L.o.align === 'right' ? L.o.x + L.o.w - w : L.o.x;
-  setU(P_TXT, c, 'u_col', [].concat(L.o.color || [1, 1, 1, 1]).map(Number));
+  setU(P_TXT, c, 'u_col', [].concat(L.o.color || [1, 1, 1, 1]).map(Number)); setOpa(P_TXT, c, L);
   gl.enable(gl.SCISSOR_TEST); gl.scissor(L.o.x, 720 - L.o.y - L.o.h, L.o.w, L.o.h);
   chars.forEach((ch, i) => {
     if (i) x += sp;

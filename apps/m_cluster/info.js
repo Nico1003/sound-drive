@@ -15,9 +15,17 @@
  *   HmiMediaState.playerMetadata (Instanz HMI_CID)   firstLineText / secondLineText mit firstLineType / secondLineType
  *                                        (1 Interpret, 2 Album, 3 Titel; auch als Name)
  *   HmiMediaState.trackProgress          elapsed / total (Sekunden, über 21600 Millisekunden), hasProgress
+ *   HmiMediaState.coverArt               das Albumcover in Stücken (cover.js)
  *   MediaPlayer.playerState (Instanz CarPlayMedia)   1 spielt, 2 Pause, 3 Stopp; currentItemMetadata: Liste
- *                                        { key, value } (3 Titel, 5 Interpret)
+ *                                        { key, value } (3 Titel, 5 Interpret, 17 Datei des Covers);
+ *                                        currentItemTime wie trackProgress (die Spielzeit von CarPlay)
+ *   Light.IndicatorSteeringColumn(Complete)  operationColumnStalks: Bitmaske des Blinkerhebels, 0x40 die BC-Taste;
+ *                                        loslassen nach höchstens BC_TAP_MS zählt als Druck (länger: BMW setzt den
+ *                                        Bordcomputer zurück, das zählt nicht); nicht, solange die Taste des
+ *                                        Fernlichtassistenten gedrückt ist (statusPushButtonMainBeamAssistant)
  * Spielt Musik? CarPlay meldet es; sonst: die Spielzeit läuft weiter (in den letzten PLAY_MS).
+ * Eilige Änderungen (ein Druck auf die BC-Taste, ein neues Cover) meldet onUrgent(), damit die Karte nicht erst auf
+ * ihren Takt wartet.
  *
  * Node 8: kein ?., ??, Objekt-Spread. Wirft nie.
  */
@@ -27,9 +35,16 @@ const IF = {
     tpms: 'de.bmw.infotainment.vehicle.TPMS',
     hmi: 'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState',
     cp: 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer',
+    light: 'de.bmw.body.Light',
 };
+const { Cover } = require('./cover');
+
 const PLAY_MS = 4000;          // so lange nach dem letzten Weiterlaufen der Spielzeit gilt Musik als spielend
 const TPMS_POLL_MS = 10000;    // der Reifendruck kommt nur auf Abfrage
+const BC_BIT = 0x40;           // BC-Taste in operationColumnStalks
+const BC_TAP_MS = 1200;        // länger gehalten: kein Druck (BMW setzt dann den Bordcomputer zurück)
+const BC_GAP_MS = 350;         // zwei Drücke so kurz hintereinander: einer (beide Felder melden denselben)
+const COVER_ASK_MS = 700;      // neuer Titel ohne neues Cover: so spät das Cover einmal abfragen
 
 const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
 /** Text aus dem Auto: ohne Nullzeichen und doppelte Leerzeichen, höchstens max Zeichen */
@@ -94,13 +109,23 @@ function progressOf(v) {
     const k = t > 21600 || e > 21600 ? 1 : 1000;
     return { elapsed: Math.min(e, t) * k, total: t * k };
 }
-/** { title, artist } aus MediaPlayer.currentItemMetadata (Liste { key, value }) */
+/** { title, artist, file } aus MediaPlayer.currentItemMetadata (Liste { key, value }; file: Pfad des Covers oder '') */
 function cpMetaOf(v) {
     const list = Array.isArray(v) ? v : v && Array.isArray(v.metadata) ? v.metadata : v && Array.isArray(v.items) ? v.items : null;
     if (!list) return null;
     const m = {};
-    list.forEach((x) => { if (x && (x.key === 3 || x.key === 5)) m[x.key] = clean(String(x.value === undefined ? '' : x.value)); });
-    return m[3] ? { title: m[3], artist: m[5] || '' } : null;
+    list.forEach((x) => { if (x && (x.key === 3 || x.key === 5 || x.key === 17)) m[x.key] = clean(String(x.value === undefined ? '' : x.value), 360); });
+    return m[3] ? { title: m[3], artist: m[5] || '', file: m[17] || '' } : null;
+}
+/** BC-Taste aus Light.IndicatorSteeringColumn: true gedrückt, false nicht, null unbekannt (oder Fernlichtassistent gedrückt) */
+function bcOf(v) {
+    const raw = v && typeof v === 'object' ? v.operationColumnStalks : v;
+    if (typeof raw !== 'number' || !isFinite(raw) || raw < 0 || raw >= 255) return null;
+    if (v && typeof v === 'object' && v.statusPushButtonMainBeamAssistant !== undefined) {
+        const h = v.statusPushButtonMainBeamAssistant, t = String(h).toUpperCase();
+        if (h === 1 || (/GEDRUECKT|PRESSED/.test(t) && !/NICHT|NOT/.test(t))) return null;
+    }
+    return (raw & BC_BIT) !== 0;
 }
 /** true spielt, false Pause/Stopp, null unbekannt */
 function cpPlayingOf(v) {
@@ -116,9 +141,14 @@ class Info {
         this.log = o.log; this.signals = o.signals; this.clock = o.clock || Date.now;
         this.started = false;
         this.v = { range: null, consumption: null, avgSpeed: null, outside: null, tyres: null };
-        this.m = { title: '', artist: '', src: '', elapsed: null, total: null, at: 0, moved: 0, cp: null, changed: 0 };
+        this.m = { title: '', artist: '', src: '', elapsed: null, total: null, at: 0, moved: 0, cp: null, changed: 0, cpTitle: '', hmiAt: 0 };
         this.rev = 0;      // zählt jede Änderung (die Anzeigen schreiben nur bei neuer Nummer)
+        this.bc = 0;       // zählt die Drücke auf die BC-Taste
+        this.bcAt = 0; this.stalk = {}; this.subs = {}; this.askT = null;
+        this.onUrgent = null;
+        this.cover = new Cover({ log: this.log, onChange: () => { this.rev++; this._urgent(); } });
     }
+    _urgent() { if (this.onUrgent) { try { this.onUrgent(); } catch (e) { this.log.warn('zusatz: ' + e.message); } } }
 
     /** die Abos (einmal; danach bleiben sie) */
     start() {
@@ -127,6 +157,7 @@ class Info {
         const w = (iface, inst, h, opts) => {
             try {
                 Promise.resolve(this.signals.watch(iface, inst, this._wrap(h), this.log, opts)).then((s) => {
+                    this.subs[iface] = s;
                     if (s && s.error) this.log.info('zusatz: ' + iface.split('.').pop() + ' fehlt (' + s.error + ')');
                 }).catch(() => { /* fehlt */ });
             } catch (e) { this.log.warn('zusatz: ' + iface + ': ' + e.message); }
@@ -137,9 +168,15 @@ class Info {
         });
         w(IF.env, '1', { ExteriorTemperature: (v) => this._put('outside', outsideOf(v)) });
         w(IF.tpms, '1', { statusTyrePressure: (v) => this._put('tyres', tyresOf(v)) }, { pollMs: TPMS_POLL_MS });
-        w(IF.hmi, 'HMI_CID', { playerMetadata: (v) => this._meta(hmiMetaOf(v), 'hmi'), trackProgress: (v) => this._progress(progressOf(v)) });
-        w(IF.cp, 'CarPlayMedia', { currentItemMetadata: (v) => this._meta(cpMetaOf(v), 'cp'), playerState: (v) => { this.m.cp = cpPlayingOf(v); this.rev++; } });
-        this.log.info('zusatz: Signale für Musik, Fahrt, Außentemperatur und Reifendruck abonniert');
+        w(IF.hmi, 'HMI_CID', { playerMetadata: (v) => this._meta(hmiMetaOf(v), 'hmi'), trackProgress: (v) => { const p = progressOf(v); if (p) this.m.hmiAt = this.clock(); this._progress(p); }, coverArt: (v) => this.cover.feed(v) });
+        w(IF.cp, 'CarPlayMedia', {
+            currentItemMetadata: (v) => { const m = cpMetaOf(v); if (m) this.m.cpTitle = m.title; this._meta(m, 'cp'); if (m && m.file) this.cover.file(m.file); },
+            playerState: (v) => { this.m.cp = cpPlayingOf(v); this.rev++; },
+            // Spielzeit von CarPlay: nur für den Titel von CarPlay, und nur wenn BMWs eigene (trackProgress) fehlt
+            currentItemTime: (v) => { if (this.m.cpTitle && this.m.cpTitle === this.m.title && (this.m.src === 'cp' || this.clock() - this.m.hmiAt > 3000)) this._progress(progressOf(v)); },
+        });
+        w(IF.light, '1', { IndicatorSteeringColumn: (v) => this._stalk('isc', bcOf(v)), IndicatorSteeringColumnComplete: (v) => this._stalk('iscc', bcOf(v)) });
+        this.log.info('zusatz: Signale für Musik, Cover, Fahrt, Außentemperatur, Reifendruck und BC-Taste abonniert');
     }
 
     _wrap(h) {
@@ -156,9 +193,38 @@ class Info {
         if (!m || !m.title) return;
         // CarPlay meldet seinen Titel auch über HmiMediaState; der zuletzt gemeldete gilt
         if (m.title === this.m.title && m.artist === this.m.artist) return;
-        this.m.title = m.title; this.m.artist = m.artist; this.m.src = src; this.m.changed = this.clock();
-        this.m.elapsed = null; this.m.total = null; this.m.moved = 0;
+        // spielte es eben noch, spielt der neue Titel weiter (sonst spränge die Karte bis zur zweiten Meldung der
+        // Spielzeit weg von der Musik)
+        const now = this.clock(), was = this.playing(now);
+        this.m.title = m.title; this.m.artist = m.artist; this.m.src = src; this.m.changed = now;
+        this.m.elapsed = null; this.m.total = null; this.m.moved = was ? now : 0;
         this.rev++;
+        this.cover.trackChanged();
+        this._askCover();
+    }
+    /** neuer Titel: kam bis COVER_ASK_MS kein neues Cover, einmal danach fragen (falls die Meldung fehlte) */
+    _askCover() {
+        if (this.askT) clearTimeout(this.askT);
+        const since = Date.now();
+        this.askT = setTimeout(() => {
+            this.askT = null;
+            const s = this.subs[IF.hmi], p = s && s.proxy;
+            if (this.cover.at >= since || !p || typeof p.getValue !== 'function') return;
+            Promise.resolve(p.getValue('coverArt', 2500)).then((v) => { if (v) this.cover.feed(v); }).catch(() => { /* kein Cover */ });
+        }, COVER_ASK_MS);
+        if (this.askT.unref) this.askT.unref();
+    }
+    /** Blinkerhebel (je Feld ein Kanal): BC-Taste losgelassen nach höchstens BC_TAP_MS = ein Druck */
+    _stalk(ch, down) {
+        const now = this.clock(), s = this.stalk[ch];
+        if (down === null) { if (s) s.down = false; return; }
+        if (!s) { this.stalk[ch] = { down, at: now }; return; }          // erster Wert: nur der Stand
+        if (down) { if (!s.down) { s.down = true; s.at = now; } return; }
+        if (!s.down) return;
+        s.down = false;
+        if (now - s.at > BC_TAP_MS || now - this.bcAt < BC_GAP_MS) return;
+        this.bc++; this.bcAt = now; this.rev++;
+        this._urgent();
     }
     _progress(p) {
         const now = this.clock();
@@ -186,10 +252,11 @@ class Info {
         const now = this.clock(), e = this._elapsedAt(now);
         return {
             range: this.v.range, consumption: this.v.consumption, avgSpeed: this.v.avgSpeed, outside: this.v.outside, tyres: this.v.tyres,
-            media: { title: this.m.title, artist: this.m.artist, src: this.m.src, playing: this.playing(now), elapsed: e, total: this.m.total, changed: this.m.changed },
+            media: { title: this.m.title, artist: this.m.artist, src: this.m.src, playing: this.playing(now), elapsed: e, total: this.m.total, changed: this.m.changed, cover: this.m.title ? this.cover.current : null },
+            bc: this.bc,
             rev: this.rev,
         };
     }
 }
 
-module.exports = { Info, IF, rangeOf, consumptionOf, avgSpeedOf, outsideOf, barOf, tyresOf, hmiMetaOf, progressOf, cpMetaOf, cpPlayingOf, clean, PLAY_MS, TPMS_POLL_MS };
+module.exports = { Info, IF, rangeOf, consumptionOf, avgSpeedOf, outsideOf, barOf, tyresOf, hmiMetaOf, progressOf, cpMetaOf, cpPlayingOf, bcOf, clean, PLAY_MS, TPMS_POLL_MS, BC_BIT, BC_TAP_MS, BC_GAP_MS };

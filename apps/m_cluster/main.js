@@ -51,7 +51,7 @@ const Modes = require('./modes');
 const Ui = require('./ui');
 const { Info } = require('./info');
 
-const VERSION = '1.7.1';
+const VERSION = '1.7.3';
 const FES = 'de.bmw.infotainment.drivingexcitement.FES';
 const CCM = 'de.bmw.infotainment.checkcontrol.CheckControlMaster';
 const STALE_MS = 2500;
@@ -106,6 +106,7 @@ function makeCore(host) {
             widgets: ['map', 'always', 'off'].indexOf(settings.get('widgets')) >= 0 ? settings.get('widgets') : 'map',
             wSpeed: settings.get('wSpeed') === 'off' ? 'off' : 'on',
             wRight: settings.get('wRight') || 'auto',
+            wBc: settings.get('wBc') === 'off' ? 'off' : 'on',
             wPlate: settings.get('wPlate') || 'glass',
             speedShow: settings.get('speedShow') === 'oem' ? 'oem' : 'car',
             coldOil: Number(settings.get('coldOil')) || 75,
@@ -247,6 +248,8 @@ function makeCore(host) {
     }
 
     const kombi = new Kombi({ log, app: 'm_cluster', opts, cacheDir: host.dataDir, extra });
+    // BC-Taste gedrückt oder neues Cover: die Infokarte gleich nachziehen (nicht erst im Takt)
+    info.onUrgent = () => kombi.widgetsNow();
     // gleich verbinden und alles unsichtbar anlegen: der erste Wechsel in die M-Anzeige ist dann sofort da
     setTimeout(() => { try { kombi.prepare(); } catch (e) { log.warn('Kombi vorbereiten: ' + e.message); } }, 1500);
     function changed(kind) {

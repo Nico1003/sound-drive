@@ -222,7 +222,7 @@ einem Fahrlehrer auf dem Beifahrersitz:
   <img src="docs/screens/m_cluster_drive.png" alt="M Kombi: Tacho und Drehzahl im Stil der M-Modelle" width="100%">
 </p>
 
-Die dritte App (Version 1.7.1) legt Tacho und Drehzahlmesser im Stil der M-Modelle direkt ins Kombi, genau über
+Die dritte App (Version 1.7.3) legt Tacho und Drehzahlmesser im Stil der M-Modelle direkt ins Kombi, genau über
 BMWs eigene Bögen eingepasst und im Layout dem G42-Kombi mit M-Skala nachgemessen: sechseckiger Tachobogen bis
 330 km/h, Drehzahlbogen mit gelb/rotem Bereich, der sich dem Motor anpasst (Diesel erkannt: bis 6, rot ab 5000 U/min;
 Benziner: bis 8, rot ab 7000; einstellbar), dazu ein Emblem oben in der Mitte
@@ -249,7 +249,7 @@ teilweise getestet** – Details, Grenzen und was offen ist:
 | `apps/iconix_sounds/` | Sound Drive: `main.js`, `ui.js`, `car_route.js` (Tonweg), `audio_link.js` (zum Dienst), `vehicle_feed.js`, `diagnose.js` |
 | `tools/iconix-audiod/` | Audio-Dienst: Klang (`synth.js`, `profiles.js`), Takt (`engine.js`), Ausgabe und Mischen (`alsa_play.py`) |
 | `apps/drive_coach/` | Fahrstil-Coach: `coach.js` (Bewertung), `goals.js` (Level, Abzeichen), `main.js` |
-| `apps/m_cluster/` | M Kombi: `meas.js`/`geometry.js` (gemessene Form), `art.js`/`view.js` (Zeichnung), `fields.js` + `shader.js` (Kombi-GPU), `cluster.js` (Cluster-Renderer), `widgets.js` + `info.js` (Zusatzanzeigen), `main.js`; Auto-Simulator `kit/tools/m_cluster_car.js` |
+| `apps/m_cluster/` | M Kombi: `meas.js`/`geometry.js` (gemessene Form), `art.js`/`view.js` (Zeichnung), `fields.js` + `shader.js` (Kombi-GPU), `cluster.js` (Cluster-Renderer), `widgets.js` + `info.js` + `cover.js`/`jpeg.js` (Zusatzanzeigen, Albumcover), `main.js`; Auto-Simulator `kit/tools/m_cluster_car.js` |
 | `kit/runtime/` | Laufzeit des Kits (Bildschirm, Signale, Einstellungen), wird in jede App gepackt |
 | `kit/tools/` | `build.py` (baut die App auf dem Head Unit), Tests und Klang-Werkzeuge |
 | `mgu-repo.json` | was der MGU Store aus diesem Repository anbietet |

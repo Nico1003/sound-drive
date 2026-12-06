@@ -204,13 +204,14 @@ const car = {
     oil: 40, range: 540, odo: 23817,
     // für die Zusatzanzeigen (1.7.0)
     coolant: 60, consumption: 6.4, avgSpeed: 47, tyres: { fl: 2.5, fr: 2.5, rl: 2.4, rr: 2.4 },
-    media: { on: true, playing: true, i: 0, elapsed: 47, src: 'hmi' },
+    media: { on: true, playing: true, i: 0, elapsed: 47, src: 'hmi', cover: true },
 };
 const TRACKS = [
     { title: 'Midnight City', artist: 'M83', total: 243 },
     { title: 'Blinding Lights', artist: 'The Weeknd', total: 200 },
     { title: 'Café del Mar (Energy 52 Remix) – Extended Version', artist: 'Energy 52', total: 568 },
     { title: 'Bohemian Rhapsody', artist: 'Queen', total: 354 },
+    { title: 'Wish You Were Here - Remastered 2011', artist: 'Pink Floyd', total: 334 },
 ];
 const CC_TEXTS = ['Reifendruck prüfen', 'Waschwasser nachfüllen', 'Motoröl nachfüllen bei nächstem Tankstopp', 'Service fällig', 'Tür hinten links offen'];
 const sig = (iface) => handlers[iface] || {};
@@ -225,6 +226,29 @@ function sendMeta() {
     const t = TRACKS[car.media.i % TRACKS.length];
     if (!car.media.on) return;
     call('de.bmw.infotainment.hmi.hmimediastate.HmiMediaState', 'playerMetadata', { firstLineText: t.title, firstLineType: 3, secondLineText: t.artist, secondLineType: 1 });
+    // das Cover kurz nach dem Titel, in Stücken wie BMWs HMI (eigene abstrakte Testbilder, kit/tools/m_cluster_covers)
+    const i = car.media.i;
+    setTimeout(() => sendCover(i), 300);
+}
+const COVERS = ['cover_1.jpg', 'cover_2.jpg', 'cover_3.jpg', 'cover_4.png'];
+const COVER_CHUNK = 8192;
+function sendCover(i) {
+    if (!car.media.on || car.media.i !== i) return;
+    if (!car.media.cover) { call('de.bmw.infotainment.hmi.hmimediastate.HmiMediaState', 'coverArt', { coverArt: [], totalSize: 0, offset: 0 }); return; }
+    let buf;
+    try { buf = fs.readFileSync(path.join(__dirname, 'm_cluster_covers', COVERS[i % COVERS.length])); } catch (e) { return; }
+    for (let off = 0; off < buf.length; off += COVER_CHUNK) {
+        call('de.bmw.infotainment.hmi.hmimediastate.HmiMediaState', 'coverArt', { coverArt: buf.slice(off, off + COVER_CHUNK), offset: off, totalSize: buf.length, coverArtId: 100 + (i % COVERS.length), trackId: i, sink: 0 });
+    }
+}
+/* BC-Taste am Blinkerhebel: drücken und nach 150 ms loslassen (Bit 0x40 in operationColumnStalks) */
+let stalkSent = false;
+function pressBc() {
+    const h = sig('de.bmw.body.Light').IndicatorSteeringColumn;
+    if (!h) return;
+    if (!stalkSent) { stalkSent = true; h({ operationColumnStalks: 0 }); }
+    h({ operationColumnStalks: 0x40 });
+    setTimeout(() => h({ operationColumnStalks: 0 }), 150);
 }
 function sendSlow() {
     if (!car.on || !car.dataOk) return;
@@ -322,7 +346,7 @@ function status() {
             fuel: car.fuel, outside: car.outside, limit: car.limit, oil: car.oil, range: car.range, odo: car.odo, mspeed: car.mspeed, mrpm: car.mrpm, consumption: car.consumption },
         sim: { tools: sim.tools, phone: sim.phone, blocked: sim.blocked, hosting: sim.scene.hosting },
         app: { show: core.state.show, why: core.state.why, alone: core.state.alone, ks: k.status(), map: k.mapStatus(), rpmMax: core.opts().rpmMax, redline: core.opts().redline, engine: core.engineInfo(), widgets: k.widgetState() },
-        media: { on: car.media.on, playing: car.media.playing, title: TRACKS[car.media.i % TRACKS.length].title, coolant: car.coolant, tyreRR: car.tyres.rr },
+        media: { on: car.media.on, playing: car.media.playing, title: TRACKS[car.media.i % TRACKS.length].title, cover: car.media.cover, coolant: car.coolant, tyreRR: car.tyres.rr },
         settings: vals,
     };
 }
@@ -373,7 +397,9 @@ function action(a) {
             else if (v === 'pause') car.media.playing = false;
             else if (v === 'next') { car.media.on = true; car.media.i++; car.media.elapsed = 0; sendMeta(); }
             else if (v === 'off') { car.media.on = false; car.media.playing = false; call('de.bmw.infotainment.hmi.hmimediastate.HmiMediaState', 'trackProgress', { hasProgress: false, elapsed: 0, total: 0 }); }
+            else if (v === 'cover') { car.media.cover = !car.media.cover; sendCover(car.media.i); }
             break;
+        case 'bc': pressBc(); break;
         case 'oilCold': car.oil = 45; car.coolant = 50; break;
         case 'tyreLow': car.tyres.rr = car.tyres.rr < 2 ? 2.4 : 1.6; break;
         case 'set': settings.set(a.key, a.v); break;

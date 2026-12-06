@@ -858,7 +858,8 @@ check('Zusatzwerte (info.js): Reichweite, Schnitt, Außentemperatur, Reifendruck
     assert.deepStrictEqual(Info.progressOf({ elapsed: 30, total: 240, hasProgress: true }), { elapsed: 30000, total: 240000 });
     assert.deepStrictEqual(Info.progressOf({ elapsed: 30000, total: 240000 }), { elapsed: 30000, total: 240000 });
     assert.strictEqual(Info.progressOf({ elapsed: 3, total: 9, hasProgress: false }), null);
-    assert.deepStrictEqual(Info.cpMetaOf([{ key: 3, value: 'Song' }, { key: 5, value: 'Band' }]), { title: 'Song', artist: 'Band' });
+    assert.deepStrictEqual(Info.cpMetaOf([{ key: 3, value: 'Song' }, { key: 5, value: 'Band' }]), { title: 'Song', artist: 'Band', file: '' });
+    assert.strictEqual(Info.cpMetaOf([{ key: 3, value: 'Song' }, { key: 17, value: '/tmp/cover.jpg' }]).file, '/tmp/cover.jpg');
     assert.strictEqual(Info.cpPlayingOf(1), true); assert.strictEqual(Info.cpPlayingOf({ playerState: 2 }), false);
     // abonniert erst mit start(), einmal; spielt, solange die Zeit weiterläuft
     const h = {}, clk = { t: 1e6 }, inst = {};
@@ -875,6 +876,9 @@ check('Zusatzwerte (info.js): Reichweite, Schnitt, Außentemperatur, Reifendruck
     const d = info.data();
     assert.strictEqual(d.media.playing, true); assert.strictEqual(d.media.title, 'Titel'); assert.strictEqual(d.media.elapsed, 11000);
     clk.t += 500; assert.strictEqual(info.data().media.elapsed, 11500, 'zwischen den Meldungen nicht weitergerechnet');
+    // neuer Titel, während es spielt: spielt weiter (die Karte springt nicht weg, bis die Spielzeit wieder läuft)
+    clk.t += 500; h[Info.IF.hmi].playerMetadata({ firstLineText: 'Titel 2', firstLineType: 3 });
+    assert.strictEqual(info.data().media.playing, true, 'neuer Titel gilt als Pause');
     clk.t += Info.PLAY_MS + 100; assert.strictEqual(info.data().media.playing, false, 'Pause nicht erkannt');
     h[Info.IF.kombi].statusRangeTankStatus({ range: 380 }); h[Info.IF.kombi].statusRangeTankStatus({ range: 4095 });
     assert.strictEqual(info.data().range, 380, 'ungültiger Wert löscht den guten');
@@ -1056,6 +1060,258 @@ check('Kombi: Zusatzanzeigen nur mit Karte (Standard), Tempo höchstens alle 100
     const k4 = kombiWith({ map: 'full', widgets: 'map' }, { t: 1 }).k; k4.show(true);
     ClientMod.ClusterRender.last.hello(Object.assign({}, HELLO, { texts: false }));
     assert.strictEqual(k4.widgetState(), null); assert.notStrictEqual(k4.status().kind, 'error');
+});
+/* ---------- Albumcover (seit 1.7.2): eigener JPEG-Leser, PNG, Vorschaubild ---------- */
+const Jpeg = require(path.join(APP, 'jpeg'));
+const Png = require(path.join(APP, 'png'));
+const Cov = require(path.join(APP, 'cover'));
+const COVERS = path.join(ROOT, 'kit', 'tools', 'm_cluster_covers');
+const coverFile = (f) => fs.readFileSync(path.join(COVERS, f));
+/** Farbe in der Mitte eines Viertels (q 0 oben links, 1 oben rechts, 2 unten links, 3 unten rechts), gemittelt über 5 x 5
+ * (in kleinen Bildern, etwa nur aus Gleichanteilen, der eine Pixel in der Mitte) */
+const quadAt = (img, q) => {
+    const ch = img.ch || 4, cx = Math.floor(img.w * (q % 2 ? 0.75 : 0.25)), cy = Math.floor(img.h * (q < 2 ? 0.25 : 0.75)), s = [0, 0, 0];
+    const r = Math.min(img.w, img.h) >= 40 ? 2 : 0;
+    for (let y = cy - r; y <= cy + r; y++) for (let x = cx - r; x <= cx + r; x++) for (let c = 0; c < 3; c++) s[c] += img.pixels[(y * img.w + x) * ch + c];
+    return s.map((v) => v / ((2 * r + 1) * (2 * r + 1)));
+};
+const QUAD = [[230, 40, 40], [40, 200, 60], [40, 60, 220], [235, 235, 235]], GRAY = [20, 90, 160, 235];
+const near = (a, b, tol, what) => a.forEach((v, i) => assert(Math.abs(v - b[i]) <= tol, what + ': ' + a.map(Math.round) + ' statt ' + b));
+check('Albumcover lesen (jpeg.js, png.js): Baseline, Progressive, Unterabtastung, Restart-Marken, Graustufen, PNG-Arten', () => {
+    // vier einfarbige Viertel: ganz gelesen und (Bild >= 8 x so groß wie gebraucht) nur aus den Gleichanteilen
+    ['quad_base420.jpg', 'quad_base444.jpg', 'quad_422_rst.jpg', 'quad_prog444.jpg', 'quad_prog420_rst.jpg', 'quad_gray.jpg', 'quad_gray_prog.jpg'].forEach((f) => {
+        const buf = coverFile(f), sz = Jpeg.size(buf), gray = /gray/.test(f);
+        assert(sz && sz.w > 0 && sz.progressive === /prog/.test(f), f + ': Kopf ' + JSON.stringify(sz));
+        const full = Jpeg.decode(buf), dc = Jpeg.decode(buf, Math.floor(Math.min(sz.w, sz.h) / 8));
+        assert.deepStrictEqual([full.w, full.h, full.pixels.length], [sz.w, sz.h, sz.w * sz.h * 3], f + ': Größe');
+        assert.deepStrictEqual([dc.w, dc.h], [Math.ceil(sz.w / 8), Math.ceil(sz.h / 8)], f + ': nur Gleichanteile, aber nicht 1/8');
+        for (let q = 0; q < 4; q++) {
+            const want = gray ? [GRAY[q], GRAY[q], GRAY[q]] : QUAD[q];
+            near(quadAt(full, q), want, 8, f + ' Viertel ' + q);
+            near(quadAt(dc, q), want, /420|422/.test(f) ? 30 : 10, f + ' Viertel ' + q + ' (Gleichanteile)');
+        }
+    });
+    // wie ein Foto (Rauschen, alle Frequenzen): Gleichanteile = Mittel der 8 x 8 Pixel des ganz gelesenen Bilds
+    const ph = coverFile('photo_prog444_rst.jpg'), pf = Jpeg.decode(ph), pd = Jpeg.decode(ph, 8);
+    let diff = 0, n = 0;
+    for (let by = 0; by < Math.floor(pf.h / 8); by++) for (let bx = 0; bx < Math.floor(pf.w / 8); bx++) for (let c = 0; c < 3; c++) {
+        let a = 0; for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) a += pf.pixels[((by * 8 + y) * pf.w + bx * 8 + x) * 3 + c];
+        diff += Math.abs(a / 64 - pd.pixels[(by * pd.w + bx) * 3 + c]); n++;
+    }
+    assert(diff / n < 2, 'Gleichanteile passen nicht zum ganzen Bild: ' + (diff / n).toFixed(2));
+    // in Häppchen: ein Bild, das ganz gelesen wird, gibt oft ab (cover.js verteilt das auf Zeitscheiben)
+    let yields = 0; const g = Jpeg.decoder(coverFile('cover_3.jpg'), 64); let r = g.next(); while (!r.done) { yields++; r = g.next(); }
+    assert(yields > 100 && r.value.w === 400, 'gibt zu selten ab: ' + yields);
+    // groß: nur Gleichanteile (Progressive: die Wechselanteile ungelesen übersprungen)
+    [['cover_1.jpg', 75], ['cover_2.jpg', 80]].forEach((t) => assert.strictEqual(Jpeg.decode(coverFile(t[0]), 64).w, t[1], t[0]));
+    // was nicht geht, wirft (cover.js fängt es ab); abgeschnitten hängt nicht
+    assert.throws(() => Jpeg.decode(Buffer.from('kein jpeg, nur text')), /kein JPEG/);
+    const sof = (m, prec) => Buffer.from([0xFF, 0xD8, 0xFF, m, 0, 17, prec, 0, 16, 0, 16, 3, 1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0, 0xFF, 0xD9]);
+    assert.throws(() => Jpeg.decode(sof(0xC9, 8)), /nicht unterstützt/, 'arithmetischer Code');
+    assert.throws(() => Jpeg.decode(sof(0xC1, 12)), /8 Bit/, '12 Bit');
+    // abgeschnitten in den Bilddaten: liest, was da ist (der Rest grau); in den Köpfen: wirft
+    const cut = coverFile('photo_base420.jpg');
+    assert.strictEqual(Jpeg.decode(cut.slice(0, Math.floor(cut.length * 0.8))).w, 160, 'abgeschnittenes Bild');
+    assert.throws(() => Jpeg.decode(cut.slice(0, 200)), /JPEG/);
+    // PNG: Palette (2 Bit), Graustufen, Graustufen + Alpha, RGB
+    ['quad_pal.png', 'quad_gray.png', 'quad_ga.png'].forEach((f) => {
+        const im = Png.decode(coverFile(f));
+        for (let q = 0; q < 4; q++) near(quadAt(im, q), /gray|ga/.test(f) ? [GRAY[q], GRAY[q], GRAY[q]] : QUAD[q], 2, f + ' Viertel ' + q);
+        assert.strictEqual(im.pixels[3], 255, f + ': Alpha');
+    });
+    assert.strictEqual(Png.decode(coverFile('cover_4.png')).w, 300);
+    // Vorschaubild: die Mitte als Quadrat (128 x 96 -> 96 x 96 ab x 16), 64 px, runde Ecken
+    const t = Cov.thumb(Jpeg.decode(coverFile('quad_base444.jpg')), 64, 8);
+    assert.deepStrictEqual([t.w, t.h, t.pixels.length], [64, 64, 64 * 64 * 4]);
+    const at = (x, y) => Array.from(t.pixels.slice((y * 64 + x) * 4, (y * 64 + x) * 4 + 4));
+    near(at(16, 16).slice(0, 3), QUAD[0], 8, 'oben links'); near(at(48, 16).slice(0, 3), QUAD[1], 8, 'oben rechts');
+    near(at(16, 48).slice(0, 3), QUAD[2], 8, 'unten links'); near(at(48, 48).slice(0, 3), QUAD[3], 8, 'unten rechts');
+    assert.strictEqual(at(0, 0)[3], 0, 'Ecke nicht rund'); assert.strictEqual(at(63, 63)[3], 0); assert.strictEqual(at(32, 0)[3], 255); assert.strictEqual(at(0, 32)[3], 255);
+    assert(at(2, 2)[3] > 0 && at(2, 2)[3] < 255, 'Ecke ohne weichen Rand');
+    assert.strictEqual(Cov.bytesOf([1, 2, 3]).length, 3); assert.strictEqual(Cov.bytesOf(null), null);
+});
+check('BC-Taste, CarPlay-Spielzeit und Cover in den Zusatzwerten (info.js)', () => {
+    // BC-Taste: Bit 0x40 des Blinkerhebels; nicht, solange der Fernlichtassistent gedrückt ist
+    assert.strictEqual(Info.bcOf({ operationColumnStalks: 0x40 }), true); assert.strictEqual(Info.bcOf({ operationColumnStalks: 0x41 }), true);
+    assert.strictEqual(Info.bcOf({ operationColumnStalks: 1 }), false); assert.strictEqual(Info.bcOf(0x40), true);
+    assert.strictEqual(Info.bcOf({ operationColumnStalks: 255 }), null); assert.strictEqual(Info.bcOf({}), null);
+    assert.strictEqual(Info.bcOf({ operationColumnStalks: 0x40, statusPushButtonMainBeamAssistant: 1 }), null);
+    assert.strictEqual(Info.bcOf({ operationColumnStalks: 0x40, statusPushButtonMainBeamAssistant: 'GEDRUECKT' }), null);
+    assert.strictEqual(Info.bcOf({ operationColumnStalks: 0x40, statusPushButtonMainBeamAssistant: 'NICHT_GEDRUECKT' }), true);
+    const h = {}, inst = {}, clk = { t: 5e6 };
+    const signals = { watch: (iface, i, hs) => { h[iface] = hs; inst[iface] = i; return Promise.resolve({ available: true }); } };
+    const info = new Info.Info({ log: { info() {}, warn() {} }, signals, clock: () => clk.t });
+    let urgent = 0; info.onUrgent = () => { urgent++; };
+    info.start();
+    assert.strictEqual(inst[Info.IF.light], '1', 'Blinkerhebel nicht abonniert');
+    assert(h[Info.IF.hmi].coverArt && h[Info.IF.cp].currentItemTime, 'Cover / Spielzeit von CarPlay nicht abonniert');
+    const L = h[Info.IF.light], press = (field, ms) => { L[field]({ operationColumnStalks: 0x40 }); clk.t += ms; L[field]({ operationColumnStalks: 0 }); clk.t += 500; };
+    L.IndicatorSteeringColumn({ operationColumnStalks: 0 }); L.IndicatorSteeringColumnComplete({ operationColumnStalks: 0 });
+    press('IndicatorSteeringColumn', 200);
+    assert.strictEqual(info.data().bc, 1, 'kurzer Druck nicht gezählt'); assert.strictEqual(urgent, 1, 'Druck wartet auf den Takt');
+    press('IndicatorSteeringColumn', Info.BC_TAP_MS + 300);
+    assert.strictEqual(info.data().bc, 1, 'langer Druck (BMW: Bordcomputer zurücksetzen) gezählt');
+    // beide Felder melden denselben Druck: einmal
+    L.IndicatorSteeringColumn({ operationColumnStalks: 0x40 }); L.IndicatorSteeringColumnComplete({ operationColumnStalks: 0x40 }); clk.t += 150;
+    L.IndicatorSteeringColumn({ operationColumnStalks: 0 }); clk.t += 20; L.IndicatorSteeringColumnComplete({ operationColumnStalks: 0 }); clk.t += 500;
+    assert.strictEqual(info.data().bc, 2, 'ein Druck doppelt gezählt');
+    // Fernlichtassistent dazwischen: kein Druck; Blinker allein: kein Druck
+    L.IndicatorSteeringColumn({ operationColumnStalks: 0x40 }); clk.t += 100; L.IndicatorSteeringColumn({ operationColumnStalks: 0x40, statusPushButtonMainBeamAssistant: 1 }); clk.t += 100; L.IndicatorSteeringColumn({ operationColumnStalks: 0 }); clk.t += 500;
+    L.IndicatorSteeringColumn({ operationColumnStalks: 1 }); clk.t += 100; L.IndicatorSteeringColumn({ operationColumnStalks: 0 }); clk.t += 500;
+    assert.strictEqual(info.data().bc, 2, 'Fernlichtassistent / Blinker als BC-Taste gezählt');
+    // Spielzeit von CarPlay: nur für den Titel von CarPlay und nur ohne BMWs eigene
+    h[Info.IF.cp].currentItemMetadata([{ key: 3, value: 'Song CP' }, { key: 5, value: 'Band' }]);
+    h[Info.IF.cp].currentItemTime({ elapsed: 30, total: 180 });
+    assert.strictEqual(info.data().media.total, 180000, 'Spielzeit von CarPlay fehlt');
+    h[Info.IF.hmi].playerMetadata({ firstLineText: 'Radio 1', firstLineType: 3 });
+    h[Info.IF.cp].currentItemTime({ elapsed: 40, total: 180 });
+    assert.strictEqual(info.data().media.total, null, 'Spielzeit von CarPlay beim Radio');
+    // Cover gehört zur Musik: ohne Titel keins
+    info.cover.current = { id: 'x', w: 64, h: 64, pixels: Buffer.alloc(64 * 64 * 4) };
+    assert.strictEqual(info.data().media.cover.id, 'x');
+    info.m.title = ''; assert.strictEqual(info.data().media.cover, null, 'Cover ohne Musik');
+    info.cover.stop();
+});
+check('Infokarte mit Cover und Blättern mit der BC-Taste (widgets.js)', () => {
+    const img = { id: 'c1', w: 64, h: 64, pixels: Buffer.alloc(64 * 64 * 4, 200) };
+    const x = { oil: 92, coolant: 88, info: { bc: 0, range: 410, consumption: 6.3, avgSpeed: 54, outside: 12.5, tyres: { fl: 2.4, fr: 2.4, rl: 2.3, rr: 2.3 },
+        media: { title: 'Song', artist: 'Band', playing: true, elapsed: 60000, total: 240000, src: 'cp', cover: img } } };
+    // Karte mit Cover: Kopf und Spielzeit neben dem Bild (knapp), keine Zeile "über CarPlay"
+    const c = Wg.card('auto', x);
+    assert.deepStrictEqual([c.head, c.foot, c.footAlt, c.l3, c.cover.id], ['CARPLAY', '1:00 / 4:00', '1:00', '', 'c1']);
+    x.info.media.playing = false; assert.strictEqual(Wg.card('media', x).head, 'PAUSE'); x.info.media.playing = true;
+    const sh = Wg.shape(c), L0 = Wg.layout({ fit: { scale: 116, x: 0, y: 0 } });
+    assert(sh.h <= L0.plateK.h, 'Karte mit Cover höher als ihr Platz: ' + sh.h);
+    assert.strictEqual(sh.rows.cover, 16); assert(sh.rows.head >= 16 && sh.rows.foot + Wg.PX.foot <= 16 + Wg.COVER, 'Kopf / Spielzeit nicht neben dem Cover');
+    assert(sh.rows.main >= 16 + Wg.COVER + 8, 'Titel unter dem Cover zu knapp'); assert.strictEqual(sh.side.head, Wg.COVER + 12);
+    assert(sh.rows.sub >= sh.rows.main + Wg.PX.main && sh.rows.bar >= sh.rows.sub + Wg.PX.sub && sh.rows.bar + 5 <= sh.h - 12, 'Zeilen mit Cover: ' + JSON.stringify(sh));
+    assert(Wg.width(Wg.pack(Wg.FONTS.label), c.foot, Wg.PX.foot) <= 220 - sh.side.foot, 'Spielzeit neben dem Cover zu breit');
+    // im Kombi: Bildebene 64 x 64, Pixel nur bei neuem Bild, Kopf rechts neben dem Bild; ohne Cover wieder links
+    const clk = { t: 9e6 }, wo = { map: 'full', widgets: 'map', wSpeed: 'on', wRight: 'auto', wPlate: 'glass', wBc: 'on' };
+    const { k, run } = kombiWith(wo, clk, { extra: () => x });
+    k.show(true);
+    const cr = ClientMod.ClusterRender.last; cr.hello(Object.assign({ hostLayers: true }, HELLO));
+    cr.emit('hosting', 'map', { state: 'live' });
+    const by = (op) => cr.msgs.filter((m) => m.op === op), ref = k.wg.fx.cover.ref;
+    const im = by('image').filter((m) => m.ref === ref)[0].o;
+    assert.deepStrictEqual([im.w, im.h, im.iw, im.ih], [64, 64, 64, 64]);
+    assert.strictEqual(by('pixels').filter((m) => m.ref === ref).length, 1, 'Cover nicht geschickt');
+    assert.strictEqual(k.widgetState().cover, true); assert.strictEqual(k.widgetState().texts.head, 'CARPLAY');
+    const K = k.wg.fx.plateK.r;
+    assert.strictEqual(k.wg.el.head.r.x, K.x + 18 + Wg.COVER + 12, 'Kopf nicht neben dem Cover');
+    assert.strictEqual(k.wg.fx.cover.r.y, K.y + 16, 'Cover nicht oben in der Karte');
+    run(1500); assert.strictEqual(by('pixels').filter((m) => m.ref === ref).length, 1, 'Cover je Takt neu geschickt');
+    x.info.media.cover = null; run(500);
+    assert.strictEqual(k.widgetState().cover, false, 'Cover bleibt ohne Bild'); assert.strictEqual(k.wg.el.head.r.x, K.x + 18, 'Kopf ohne Cover nicht links');
+    assert.strictEqual(k.widgetState().texts.head, 'MUSIK'); assert.strictEqual(k.widgetState().texts.sub2, 'über CarPlay');
+    // BC-Taste: im Kreis Musik -> Fahrt -> Motor -> Reifen -> (wieder wie eingestellt) Musik
+    const kinds = [];
+    for (let i = 0; i < 5; i++) { x.info.bc++; run(500); kinds.push(k.widgetState().card); }
+    assert.deepStrictEqual(kinds, ['trip', 'temps', 'tpms', 'media', 'trip']);
+    assert.strictEqual(k.widgetState().pick, 'trip');
+    x.info.bc++; x.info.bc++; x.info.bc++; run(500);
+    assert.strictEqual(k.widgetState().card, 'media'); assert.strictEqual(k.widgetState().pick, null, 'zurück bei der Einstellung, aber nicht "automatisch"');
+    // Musik in Pause: automatisch Fahrt; die BC-Taste erreicht trotzdem alle Karten
+    x.info.media.playing = false; run(500);
+    const k2 = [];
+    for (let i = 0; i < 4; i++) { x.info.bc++; run(500); k2.push(k.widgetState().card); }
+    assert.deepStrictEqual(k2, ['temps', 'tpms', 'media', 'trip']); assert.strictEqual(k.widgetState().pick, null);
+    // Einstellung "aus": die Taste tut nichts; Drücke, während die Anzeigen weg sind, zählen nicht
+    wo.wBc = 'off'; x.info.bc++; run(500); assert.strictEqual(k.widgetState().card, 'trip', 'BC-Taste trotz "aus"');
+    wo.wBc = 'on';
+    cr.emit('hosting', 'map', { state: 'waiting', reason: 'x' }); x.info.bc += 2; cr.emit('hosting', 'map', { state: 'live' }); run(500);
+    assert.strictEqual(k.widgetState().card, 'trip', 'Drücke ohne Anzeigen gezählt');
+});
+check('Übergänge der Zusatzanzeigen (seit 1.7.3): weich einblenden, neue Karte blendet ein, Platten wachsen weich, ohne Dauer-Takt', () => {
+    const clk = { t: 11e6 };
+    const x = { speed: 9, oil: 92, coolant: 88, info: { bc: 0, range: 410, consumption: 6.3, avgSpeed: 54, outside: 12.5, media: { title: 'Song', artist: 'Band', playing: true, elapsed: 60000, total: 240000 } } };
+    const wo = { map: 'full', widgets: 'map', wSpeed: 'on', wRight: 'auto', wPlate: 'glass', wBc: 'on', smooth: 'anim' };
+    const { k, run, q } = kombiWith(wo, clk, { extra: () => x });
+    k.show(true);
+    const cr = ClientMod.ClusterRender.last; cr.hello(Object.assign({ hostLayers: true }, HELLO));
+    const opas = (ref) => cr.msgs.filter((m) => m.op === 'set' && m.ref === ref && m.o.opacity !== undefined).map((m) => m.o.opacity);
+    const mark = cr.msgs.length;
+    cr.emit('hosting', 'map', { state: 'live' });
+    const W = k.wg, main = W.el.main.ref;
+    // opacity nie in derselben Meldung wie visible (ein Renderer ohne opacity verwirft höchstens die eigene Meldung)
+    assert(cr.msgs.every((m) => m.op !== 'set' || m.o.opacity === undefined || m.o.visible === undefined), 'opacity zusammen mit visible');
+    // 0 vor dem Sichtbarwerden, dann in Schritten bis 1
+    const firstVis = cr.msgs.findIndex((m, i) => i >= mark && m.op === 'set' && m.ref === main && m.o.visible === true);
+    const firstOpa = cr.msgs.findIndex((m, i) => i >= mark && m.op === 'set' && m.ref === main && m.o.opacity !== undefined);
+    assert(firstOpa >= 0 && firstOpa < firstVis && cr.msgs[firstOpa].o.opacity === 0, 'erscheint erst voll, dann dunkel');
+    run(Wg.SHOW_MS + 100);
+    let o = opas(main);
+    assert(o.length >= 5 && o.length <= 14 && o[o.length - 1] === 1, 'Einblenden: ' + o.join(' '));
+    for (let i = 1; i < o.length; i++) assert(o[i] >= o[i - 1], 'Einblenden nicht stetig: ' + o.join(' '));
+    assert.strictEqual(k.widgetState().moving, 0, 'Übergang endet nicht');
+    assert(!q.some((t) => t.every === Wg.STEP_MS), 'Takt der Übergänge läuft weiter');
+    // neue Karte (BC-Taste): Inhalt ab SWAP_FROM, Platte wächst in Schritten auf ihre neue Höhe
+    const pk = W.fx.plateK, h0 = pk.d.h, n0 = opas(main).length;
+    x.info.bc++; run(Wg.TICK_MS);
+    const sh = Wg.shape(Wg.card('trip', x));
+    assert.strictEqual(k.widgetState().card, 'trip'); assert.strictEqual(pk.r.h, sh.h, 'Ziel der Platte');
+    run(Wg.SWAP_MS + 100);
+    o = opas(main).slice(n0);
+    assert(o[0] === Wg.SWAP_FROM && o[o.length - 1] === 1 && o.length >= 4, 'neue Karte blendet nicht ein: ' + o.join(' '));
+    const hs = cr.msgs.filter((m) => m.op === 'set' && m.ref === pk.ref && m.o.h !== undefined).map((m) => m.o.h);
+    const mid = hs.filter((hh) => hh > Math.min(h0, sh.h) && hh < Math.max(h0, sh.h));
+    assert(mid.length >= 2 && hs[hs.length - 1] === sh.h, 'Platte springt: ' + hs.join(' '));
+    const box = cr.msgs.filter((m) => m.op === 'uniform' && m.ref === pk.ref && m.name === 'u_box').pop().v;
+    assert.deepStrictEqual(box.slice(0, 2), [pk.r.w, sh.h], 'Rand der Platte passt nicht zur Höhe');
+    // Werte, die sich ändern (Reichweite): kein Einblenden
+    const n1 = opas(main).length; x.info.range = 405; run(Wg.TICK_MS + 300);
+    assert.strictEqual(opas(main).length, n1, 'neue Zahl blendet ein');
+    // Tempo 9 -> 10: Platte wird in Schritten breiter
+    const ps = W.fx.plateS, w0 = ps.d.w;
+    x.speed = 10; clk.t += 200; k.update({ speed: 10, rpm: 1500 }, 'live'); run(Wg.GROW_MS + 100);
+    const ws = cr.msgs.filter((m) => m.op === 'set' && m.ref === ps.ref && m.o.w !== undefined).map((m) => m.o.w);
+    assert(ws.filter((ww) => ww > w0 && ww < ps.r.w).length >= 2 && ws[ws.length - 1] === ps.r.w, 'Platte des Tempos springt: ' + ws.join(' '));
+    // Karte weg: sofort aus, kein Übergang offen
+    cr.emit('hosting', 'map', { state: 'waiting', reason: 'x' });
+    assert.strictEqual(k.widgetState().moving, 0); assert.strictEqual(W.vis.main, false);
+    // "Zeigerbewegung direkt": ohne Übergänge
+    const k2 = kombiWith(Object.assign({}, wo, { smooth: 'direct' }), { t: 1 }, { extra: () => x }).k; k2.show(true);
+    const c2 = ClientMod.ClusterRender.last; c2.hello(Object.assign({ hostLayers: true }, HELLO)); c2.emit('hosting', 'map', { state: 'live' });
+    assert.strictEqual(c2.msgs.filter((m) => m.op === 'set' && m.o.opacity !== undefined).length, 0, 'Übergänge trotz "direkt"');
+    assert.strictEqual(Wg.ease(0), 0); assert.strictEqual(Wg.ease(1), 1); assert(Wg.ease(0.5) > 0.5, 'nicht ausklingend');
+});
+check('Lange Titel (seit 1.7.3): ohne Remaster-Zusatz, dann kleiner, erst dann gekürzt (an einer Wortgrenze)', () => {
+    assert.strictEqual(Wg.tidy('Hey Jude - Remastered 2015'), 'Hey Jude');
+    assert.strictEqual(Wg.tidy('Heroes (2017 Remaster)'), 'Heroes');
+    assert.strictEqual(Wg.tidy('Africa [Remastered Version]'), 'Africa');
+    assert.strictEqual(Wg.tidy('Layla – Digitally Remastered'), 'Layla');
+    assert.strictEqual(Wg.tidy('Remastered'), 'Remastered', 'nur der Zusatz: bleibt');
+    assert.strictEqual(Wg.tidy('Blue (Da Ba Dee)'), 'Blue (Da Ba Dee)');
+    const p = Wg.pack(Wg.FONTS.label), f = Wg.fit(p, 'Alpha Beta Gamma Deltaepsilon', 22, Wg.width(p, 'Alpha Beta Gamma Del', 22));
+    assert(/^Alpha Beta Gamma(…|\.\.\.)$/.test(f), 'nicht an der Wortgrenze: ' + f);
+    const clk = { t: 12e6 };
+    const x = { oil: 92, coolant: 88, info: { bc: 0, media: { title: 'Kurz', artist: 'Band', playing: true, elapsed: 1000, total: 200000 } } };
+    const wo = { map: 'full', widgets: 'map', wSpeed: 'on', wRight: 'media', wPlate: 'glass', wBc: 'on' };
+    const { k, run } = kombiWith(wo, clk, { extra: () => x });
+    k.show(true);
+    const cr = ClientMod.ClusterRender.last; cr.hello(Object.assign({ hostLayers: true }, HELLO)); cr.emit('hosting', 'map', { state: 'live' });
+    const e = k.wg.el.main, sizes = () => cr.msgs.filter((m) => m.op === 'textStyle' && m.ref === e.ref && m.o.size !== undefined).map((m) => m.o.size);
+    const ys = () => cr.msgs.filter((m) => m.op === 'set' && m.ref === e.ref && m.o.y !== undefined).map((m) => m.o.y);
+    assert.strictEqual(k.widgetState().texts.main, 'Kurz'); assert.deepStrictEqual(sizes(), [], 'kurzer Titel kleiner');
+    // passt ohne Zusatz in voller Größe
+    x.info.media.title = 'Heroes - Remastered 2017'; run(500);
+    assert.strictEqual(k.widgetState().texts.main, 'Heroes'); assert.deepStrictEqual(sizes(), [], 'T1 ' + JSON.stringify([sizes(), ys(), k.widgetState().texts.main]));
+    // zu lang: kleiner, die Grundlinie bleibt (die Ebene rückt nach unten), passt dann ganz
+    const fm = Wg.pack(Wg.FONTS.main);
+    let long = 'Rain';
+    for (const ch of ' of the Purple Night Show at the Metro Club Tour') { if (Wg.width(fm, long, Wg.PX.main) > e.r.w) break; long += ch; }
+    long = long.trim();
+    assert(Wg.width(fm, long, Wg.PX.main) > e.r.w && Wg.width(fm, long, Wg.PX.mainSmall) <= e.r.w, 'Testtitel passt nicht zum Fall');
+    x.info.media.title = long; run(500);
+    assert.strictEqual(k.widgetState().texts.main, long); assert.deepStrictEqual(sizes(), [Wg.PX.mainSmall], 'T2 ' + JSON.stringify([sizes(), ys(), k.widgetState().texts.main]));
+    const dy = ys().pop() - e.r.y;
+    assert.strictEqual(dy, Math.round(fm.ascent * (Wg.PX.main - Wg.PX.mainSmall) / fm.line)); assert(dy > 0 && dy < 8, 'Grundlinie verschoben: ' + dy);
+    // noch länger: klein und gekürzt
+    x.info.media.title = 'A Very Long Song Title That Never Ends In The Car'; run(500);
+    assert(/(…|\.\.\.)$/.test(k.widgetState().texts.main), 'nicht gekürzt'); assert(Wg.width(fm, k.widgetState().texts.main, Wg.PX.mainSmall) <= e.r.w);
+    // wieder kurz: volle Größe, alte Stelle; andere Karten immer voll
+    x.info.media.title = 'Kurz'; run(500);
+    assert.deepStrictEqual(sizes(), [Wg.PX.mainSmall, Wg.PX.main], 'T3 ' + JSON.stringify([sizes(), ys(), k.widgetState().texts.main])); assert.strictEqual(ys().pop(), e.r.y);
 });
 check('Kombi: Waze-Karte überall – auch in BMWs Anzeige (mit unsichtbarem Halter), sonst nur in der M-Anzeige', () => {
     const clk = { t: 9e6 }, { k } = kombiWith({ map: 'always' }, clk);
@@ -1465,6 +1721,54 @@ check('Node 8: kein ?., ??, Objekt-Spread, catch ohne Variable', () => {
     });
 });
 
-try { fs.readdirSync(TMP).forEach((f) => fs.unlinkSync(path.join(TMP, f))); fs.rmdirSync(TMP); } catch (e) { /* egal */ }
-console.log(failed ? failed + ' Fehler' : 'M Kombi: alles in Ordnung' + (open ? ' (' + open + ' Prüfungen offen: Kombi-Shader)' : ''));
-process.exit(failed ? 1 : 0);
+/* ---------- Prüfungen mit Zeit (Cover in Zeitscheiben, Fristen): nacheinander, am Ende ---------- */
+const until = (fn, ms) => new Promise((ok, bad) => { const t0 = Date.now(); const loop = () => { if (fn()) ok(); else if (Date.now() - t0 > (ms || 3000)) bad(new Error('Zeit abgelaufen')); else setTimeout(loop, 5); }; loop(); });
+const later = [
+    ['Cover (cover.js): Stücke zusammensetzen, in Zeitscheiben lesen, Vorrat, Fond und Fehler ignorieren, weg ohne Bild', async () => {
+        let changes = 0;
+        const logs = [];
+        const cv = new Cov.Cover({ log: { info: (m) => logs.push(m), warn: (m) => logs.push('W ' + m) }, onChange: () => { changes++; }, emptyMs: 60, staleMs: 80 });
+        const jpg = coverFile('cover_1.jpg');
+        // in drei Stücken, wie BMW sie schickt (offset, totalSize, coverArtId, trackId; Zahlenliste statt Buffer geht auch)
+        const parts = [[0, 9000], [9000, 18000], [18000, jpg.length]];
+        parts.forEach((pp, i) => cv.feed({ coverArt: i === 1 ? Array.from(jpg.slice(pp[0], pp[1])) : jpg.slice(pp[0], pp[1]), offset: pp[0], totalSize: jpg.length, coverArtId: 7, trackId: 1 }));
+        assert.strictEqual(cv.current, null, 'synchron gelesen (blockiert die Zeiger)');
+        await until(() => cv.current);
+        assert.deepStrictEqual([cv.current.w, cv.current.h, cv.current.pixels.length, changes], [64, 64, 64 * 64 * 4, 1]);
+        const first = cv.current;
+        // Fond: nicht für uns; ein PNG ganz in einer Meldung
+        cv.feed({ coverArt: coverFile('cover_4.png'), offset: 0, totalSize: coverFile('cover_4.png').length, sink: 'FOND_LEFT' });
+        await new Promise((ok) => setTimeout(ok, 30));
+        assert.strictEqual(cv.current, first, 'Bild für den Fond angezeigt');
+        cv.feed({ coverArt: coverFile('cover_4.png'), offset: 0, totalSize: coverFile('cover_4.png').length, coverArtId: 8 });
+        await until(() => cv.current !== first);
+        // dieselben Bytes wieder: sofort aus dem Vorrat
+        cv.bytes(jpg);
+        assert.strictEqual(cv.current, first, 'nicht aus dem Vorrat');
+        // Unsinn: bleibt, wirft nicht
+        cv.bytes(Buffer.from('dies ist kein bild, nur text, lang genug'));
+        cv.bytes(Buffer.concat([Buffer.from([0xFF, 0xD8, 0xFF, 0xC9]), Buffer.alloc(40)]));
+        await new Promise((ok) => setTimeout(ok, 30));
+        assert.strictEqual(cv.current, first, 'kaputtes Bild hat das gute ersetzt');
+        // BMW meldet kein Bild: nach der Frist weg; neuer Titel ohne neues Bild: auch
+        cv.feed({ coverArt: [], totalSize: 0 });
+        await until(() => cv.current === null, 1000);
+        cv.bytes(jpg); assert.strictEqual(cv.current, first);
+        cv.at = Date.now() - 5000; cv.trackChanged();
+        await until(() => cv.current === null, 1000);
+        // kam das Bild eben erst (vor dem Titel), bleibt es
+        cv.bytes(jpg); cv.trackChanged();
+        await new Promise((ok) => setTimeout(ok, 150));
+        assert.strictEqual(cv.current, first, 'frisches Bild beim neuen Titel weg');
+        assert(logs.some((m) => /Cover JPEG \d+ Bytes in \d+ ms/.test(m)), 'kein Eintrag im Protokoll');
+        cv.stop();
+    }],
+];
+(async () => {
+    for (const t of later) {
+        try { await t[1](); console.log('ok   ' + t[0]); } catch (e) { failed++; console.log('FAIL ' + t[0] + '\n     ' + (e && e.stack || e).split('\n').slice(0, 3).join('\n     ')); }
+    }
+    try { fs.readdirSync(TMP).forEach((f) => fs.unlinkSync(path.join(TMP, f))); fs.rmdirSync(TMP); } catch (e) { /* egal */ }
+    console.log(failed ? failed + ' Fehler' : 'M Kombi: alles in Ordnung' + (open ? ' (' + open + ' Prüfungen offen: Kombi-Shader)' : ''));
+    process.exit(failed ? 1 : 0);
+})();
