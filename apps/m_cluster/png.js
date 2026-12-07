@@ -5,6 +5,7 @@
  * keine Fremdmodule. Wirft bei allem anderen (der Aufrufer fängt es ab).
  *
  *   decode(buf) -> { w, h, pixels }   pixels: Buffer w * h * 4 (RGBA)
+ *   decoder(buf)  dasselbe als Generator (yield nach dem Entpacken und alle 16 Zeilen; cover.js liest so in Zeitscheiben)
  */
 const zlib = require('zlib');
 
@@ -17,7 +18,7 @@ function paeth(a, b, c) {
     return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
 }
 
-function decode(buf) {
+function* decoder(buf) {
     for (let i = 0; i < 8; i++) if (buf[i] !== SIG[i]) throw new Error('kein PNG');
     let pos = 8, w = 0, h = 0, type = 0, depth = 8, pal = null, trns = null;
     const idat = [];
@@ -38,8 +39,9 @@ function decode(buf) {
     const bpp = BPP[type], stride = depth === 8 ? w * bpp : Math.ceil(w * depth / 8), raw = zlib.inflateSync(Buffer.concat(idat));
     const mask = (1 << depth) - 1;
     if (raw.length < h * (stride + 1)) throw new Error('PNG zu kurz');
-    const out = Buffer.alloc(w * h * 4), cur = Buffer.alloc(stride);
-    let prev = Buffer.alloc(stride);
+    yield;
+    const out = Buffer.alloc(w * h * 4);
+    let cur = Buffer.alloc(stride), prev = Buffer.alloc(stride);
     for (let y = 0; y < h; y++) {
         const f = raw[y * (stride + 1)], row = raw.slice(y * (stride + 1) + 1, (y + 1) * (stride + 1));
         for (let x = 0; x < stride; x++) {
@@ -61,9 +63,17 @@ function decode(buf) {
                 out[o] = pal[k * 3] || 0; out[o + 1] = pal[k * 3 + 1] || 0; out[o + 2] = pal[k * 3 + 2] || 0; out[o + 3] = trns && k < trns.length ? trns[k] : 255;
             } else { out[o] = out[o + 1] = out[o + 2] = cur[i]; out[o + 3] = type === 4 ? cur[i + 1] : 255; }
         }
-        prev = Buffer.from(cur);
+        const t = prev; prev = cur; cur = t;      // die Zeile wird ganz neu geschrieben: tauschen statt kopieren
+        if ((y & 15) === 15) yield;
     }
     return { w, h, pixels: out };
 }
 
-module.exports = { decode };
+function decode(buf) {
+    const g = decoder(buf);
+    let r = g.next();
+    while (!r.done) r = g.next();
+    return r.value;
+}
+
+module.exports = { decode, decoder };

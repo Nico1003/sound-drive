@@ -79,7 +79,6 @@ const ORDER = ['media', 'trip', 'temps', 'tpms'];
  * 920 x 414 ab 356,136 des Bilds 1632 x 720 = im Kombi x 500-1420, y 136-550). Den Abbiegehinweis setzen die Apps oben
  * hinein, Ankunft und Tempo unten: diese beiden Streifen bleiben frei (WAZE_KEEP). Tempo und Infokarte ragen wie bei
  * Cockpit+ seitlich etwas in den Bereich hinein (dort ist nur Karte). */
-const WAZE_SAFE = { x: 500, y: 136, w: 920, h: 414 };
 const WAZE_KEEP = [{ x: 500, y: 136, w: 920, h: 100 }, { x: 500, y: 486, w: 920, h: 64 }];
 
 /* ---------- Schrift: Kit-Atlas -> eigener kleiner Atlas mit Glyphentabelle für cr.font ---------- */
@@ -690,4 +689,4 @@ class Widgets {
     }
 }
 
-module.exports = { Widgets, pack, prep, fit, tidy, width, card, clock, shownSpeed, layout, shape, plateFor, digitsW, ease, FONTS, PX, ORDER, COVER, CARD, BAR_H, PLATE, U_PROG, RESERVED, FS_PLATE, FS_BAR, WAZE_SAFE, WAZE_KEEP, SPEED_MS, TICK_MS, STEP_MS, SHOW_MS, SWAP_MS, SWAP_FROM, GROW_MS, COLD_OIL, LOW_BAR };
+module.exports = { Widgets, pack, prep, fit, tidy, width, card, clock, shownSpeed, layout, shape, plateFor, digitsW, ease, FONTS, PX, ORDER, COVER, CARD, BAR_H, PLATE, U_PROG, RESERVED, FS_PLATE, FS_BAR, WAZE_KEEP, SPEED_MS, TICK_MS, STEP_MS, SHOW_MS, SWAP_MS, SWAP_FROM, GROW_MS, COLD_OIL, LOW_BAR };

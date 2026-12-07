@@ -2150,6 +2150,24 @@ check('Node 8: kein ?., ??, Objekt-Spread, catch ohne Variable', () => {
 /* ---------- Prüfungen mit Zeit (Cover in Zeitscheiben, Fristen): nacheinander, am Ende ---------- */
 const until = (fn, ms) => new Promise((ok, bad) => { const t0 = Date.now(); const loop = () => { if (fn()) ok(); else if (Date.now() - t0 > (ms || 3000)) bad(new Error('Zeit abgelaufen')); else setTimeout(loop, 5); }; loop(); });
 const later = [
+    ['Cover (cover.js): Stücke in anderer Reihenfolge ergeben dasselbe Bild, ein fehlendes Stück kein Bild', async () => {
+        const jpg = coverFile('cover_1.jpg'), parts = [[0, 9000], [9000, 18000], [18000, jpg.length]];
+        const run = async (order) => {
+            const cv = new Cov.Cover({});
+            order.forEach((i) => cv.feed({ coverArt: jpg.slice(parts[i][0], parts[i][1]), offset: parts[i][0], totalSize: jpg.length, coverArtId: 9, trackId: 2 }));
+            await new Promise((ok) => setTimeout(ok, 400));
+            cv.stop();
+            return cv.current;
+        };
+        const ref = await run([0, 1, 2]);
+        assert(ref, 'in Reihenfolge kein Bild');
+        for (const order of [[2, 0, 1], [1, 2, 0], [2, 1, 0]]) {
+            const c = await run(order);
+            assert(c && c.pixels.equals(ref.pixels), 'Reihenfolge ' + order.join(',') + ': anderes oder kein Bild');
+        }
+        assert.strictEqual(await run([0, 2]), null, 'Bild mit Lücke gelesen');
+        assert.deepStrictEqual(Cov.addRange([[0, 5], [8, 10]], 5, 8), [[0, 10]]);
+    }],
     ['Cover (cover.js): Stücke zusammensetzen, in Zeitscheiben lesen, Vorrat, Fond und Fehler ignorieren, weg ohne Bild', async () => {
         let changes = 0;
         const logs = [];

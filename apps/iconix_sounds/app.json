@@ -2,14 +2,14 @@
   "id": "iconix_sounds",
   "title": "Sound Drive",
   "description": "Virtueller Motorsound abhängig von Drehzahl und Last: Power Four, Supra, Flat Four, Flat Six, Rally Five, Muscle V8, Track V10 und Grand V12. Ton über die Fahrzeuglautsprecher (Audiomanager + SmartX), startet mit dem Auto. Braucht das Tool Sound Drive Audio.",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "vendor": "custom",
   "loggingId": "ICXS",
   "iconGlyph": "engine",
   "mguHmi": ["ID7", "ID8"],
   "autostart": true,
   "requires": {
-    "iconix-audiod": "1.2.1"
+    "iconix-audiod": "1.2.2"
   },
   "signals": {
     "de.bmw.infotainment.vehicle.CDS": {
@@ -22,11 +22,6 @@
       "statusActualValueTorque2": "s",
       "statusFESVehicleDynamicSwitchHMI": "s",
       "_optional": "Motormoment als Lastquelle und Fahrmodus (ohne: Gaspedal oder Drehzahlanstieg, Sound wie Comfort)"
-    },
-    "de.bmw.infrastructure.VehicleInformation": {
-      "statusGearboxDrive": "s",
-      "DataPowerTrain2": "s",
-      "_optional": "Gang für den Schalteffekt (ohne: kein Schalteffekt)"
     },
     "de.bmw.powertrain.AcceleratorPedal": {
       "AngleAcceleratorPedal": "s",
@@ -240,25 +235,6 @@
       ]
     },
     {
-      "key": "asdPct",
-      "label": "Motorordnungen (wie Active Sound Design)",
-      "type": "choice",
-      "default": 100,
-      "group": "Klang anpassen",
-      "options": [
-        [0, "Aus"],
-        [50, "50 %"],
-        [100, "Profil"],
-        [150, "150 %"]
-      ]
-    },
-    {
-      "key": "shiftEffect",
-      "label": "Schalteffekt (kurze Unterbrechung beim Hochschalten unter Last)",
-      "type": "bool",
-      "default": true
-    },
-    {
       "key": "bmwVolume",
       "label": "BMW-Lautstärkeanzeige beim Drehen zeigen",
       "type": "bool",
@@ -341,49 +317,6 @@
         ["rpm", "Drehzahlanstieg"]
       ],
       "group": "Experten"
-    },
-    {
-      "key": "protect",
-      "label": "Boxenschutz (Tiefton begrenzen)",
-      "type": "choice",
-      "default": 1,
-      "group": "Lautsprecher und Klappern",
-      "options": [
-        [0, "Aus"],
-        [1, "Normal"],
-        [2, "Stark (leiser, weniger Bass)"]
-      ]
-    },
-    {
-      "key": "notchHz",
-      "label": "Klapperfrequenz (Kerbfilter)",
-      "type": "choice",
-      "default": 0,
-      "group": "Lautsprecher und Klappern",
-      "options": [
-        [0, "Aus"],
-        [63, "63 Hz"],
-        [80, "80 Hz"],
-        [100, "100 Hz"],
-        [125, "125 Hz"],
-        [160, "160 Hz"],
-        [200, "200 Hz"],
-        [250, "250 Hz"],
-        [315, "315 Hz"],
-        [400, "400 Hz"]
-      ]
-    },
-    {
-      "key": "sweep",
-      "label": "Resonanz-Suche (im Stand: Sinus 40–400 Hz, 24 s)",
-      "type": "choice",
-      "default": "off",
-      "group": "Lautsprecher und Klappern",
-      "options": [
-        ["off", "Aus"],
-        ["start", "Jetzt starten"],
-        ["stop", "Abbrechen"]
-      ]
     }
   ]
 }

@@ -224,22 +224,5 @@ function drawBlock(cv, str, x, baseY, h, colour, style, align) {
     }
     return wAll;
 }
-/** Atlas der Block-Ziffern für die Textebenen des Kombis (wie atlas()) */
-function blockAtlas(h, style) {
-    const st = BLOCK[style], chars = '0123456789PRNDMS- '.split('');
-    const pad = 2, line = Math.ceil(h + 2 * pad), AW = 512;
-    const cells = chars.map((ch) => ({ ch, w: Math.ceil(ch === ' ' ? 0 : h * st.aspect * nar(st, ch)) + 2 * pad }));
-    let x = 0, y = 0;
-    cells.forEach((cl) => { if (x + cl.w > AW) { x = 0; y += line; } cl.x = x; cl.y = y; x += cl.w; });
-    const AH = y + line, cv = new Canvas(AW, AH);
-    cv.clear([0, 0, 0, 0]);
-    cells.forEach((cl) => { if (cl.ch !== ' ') drawBlock(cv, cl.ch, cl.x + pad, cl.y + pad + h, h, '#ffffff', st); });
-    const px = Buffer.alloc(AW * AH);
-    for (let i = 0; i < AW * AH; i++) px[i] = cv.d[i * 4 + 3];
-    const gap = h * st.aspect * st.gap;
-    const glyphs = cells.map((cl) => cl.ch.codePointAt(0) + ':' + cl.x + ',' + cl.y + ',' + cl.w + ',' + line + ',' + (-pad) + ',0,' +
-        Math.round((cl.ch === ' ' ? h * st.aspect * 0.6 : h * st.aspect * nar(st, cl.ch)) + gap)).join(' ');
-    return { w: AW, h: AH, pixels: px, line, glyphs, chars: chars.join('') };
-}
 
-module.exports = { draw, width, paths, atlas, fillet, chars: Object.keys(G), DEFAULT, STYLES, BLOCK, drawBlock, blockWidth, blockAtlas };
+module.exports = { draw, width, paths, atlas, fillet, chars: Object.keys(G), DEFAULT, STYLES, BLOCK, drawBlock, blockWidth };

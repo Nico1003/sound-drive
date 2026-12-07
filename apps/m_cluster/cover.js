@@ -3,14 +3,14 @@
  * M Kombi – Albumcover für die Musikkarte (seit 1.7.2; widgets.js zeigt es, info.js liefert die Daten).
  *
  * Woher: BMW schickt das Bild der laufenden Musik in Stücken über HmiMediaState.coverArt (Instanz HMI_CID): je Meldung
- * { coverArt: Bytes, offset, totalSize, coverArtId, trackId, sink }; Stücke für die Fondbildschirme (sink 1/2, FOND_*)
+ * { coverArt: Bytes, offset, totalSize, coverArtId, trackId, sink }; Stücke (auch in anderer Reihenfolge) für die Fondbildschirme (sink 1/2, FOND_*)
  * gelten nicht; totalSize 0: kein Bild. JPEG oder PNG, höchstens MAX_BYTES. CarPlay nennt stattdessen eine Datei
  * (MediaPlayer.currentItemMetadata, "COVER_FILE"; im Auto kommt bei CarPlay über HmiMediaState nur "kein Bild", das
  * löscht ein Bild aus der Datei nicht). Die Datei wird gleich und noch zweimal kurz danach gelesen (FILE_RETRY_MS: das
  * Handy schreibt sie womöglich erst nach dem Titel, oft unter demselben Namen); geht das nicht, steht der Grund einmal
  * im Log.
  * Daraus wird ein kleines quadratisches Bild: die Mitte des Bildes, auf SIDE px gemittelt, mit runden Ecken (RGBA).
- * Gelesen wird in Zeitscheiben von SLICE_MS mit setImmediate dazwischen (jpeg.js ist ein Generator), so laufen Zeiger
+ * Gelesen wird in Zeitscheiben von SLICE_MS mit setImmediate dazwischen (jpeg.js und png.js als Generator), so laufen Zeiger
  * und Karte währenddessen weiter. Die letzten CACHE Bilder bleiben (dieselben Bytes: sofort da).
  *
  *   new Cover({ log, side, onChange })   onChange(): ein neues Bild oder keins mehr
@@ -46,6 +46,15 @@ function bytesOf(raw) {
     if (raw instanceof Uint8Array) return Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
     if (Array.isArray(raw) && raw.length) return Buffer.from(raw);
     return null;
+}
+/** erhaltene Bereiche [[von, bis), ...] sortiert und zusammengefasst, plus [a, b) */
+function addRange(list, a, b) {
+    const out = [];
+    list.concat([[a, b]]).sort((x, y) => x[0] - y[0]).forEach((r) => {
+        const last = out[out.length - 1];
+        if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]); else out.push([r[0], r[1]]);
+    });
+    return out;
 }
 const idOf = (v) => (v === undefined || v === null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
@@ -114,10 +123,12 @@ class Cover {
             this._keep();
             if (off === 0 && chunk.length >= total) { this.chunks = null; this._full(chunk.length === total ? chunk : chunk.slice(0, total), id); return; }
             let st = this.chunks;
-            if (off === 0 || !st || st.id !== id || st.total !== total) st = this.chunks = { id, total, buf: Buffer.alloc(total), got: 0 };
+            // neu: anderes Bild, oder dasselbe kommt noch einmal von vorn (Anfang schon da)
+            if (!st || st.id !== id || st.total !== total || (off === 0 && st.have.length && st.have[0][0] === 0)) st = this.chunks = { id, total, buf: Buffer.alloc(total), have: [] };
             const n = Math.max(0, Math.min(chunk.length, total - off));
-            if (n > 0) { chunk.copy(st.buf, off, 0, n); st.got = Math.max(st.got, off + n); }
-            if (st.got >= total) { this.chunks = null; this._full(st.buf, id); }
+            if (n > 0) { chunk.copy(st.buf, off, 0, n); st.have = addRange(st.have, off, off + n); }
+            // fertig erst, wenn jedes Byte da ist (Stücke können in anderer Reihenfolge kommen oder fehlen)
+            if (st.have.length === 1 && st.have[0][0] === 0 && st.have[0][1] >= total) { this.chunks = null; this._full(st.buf, id); }
         } catch (e) { this.log.warn('zusatz: Cover: ' + e.message); }
     }
 
@@ -188,27 +199,24 @@ class Cover {
         let gen = null;
         try {
             if (isJpeg(buf)) gen = Jpeg.decoder(buf, this.side);
-            else if (!isPng(buf)) { this.log.info('zusatz: Cover weder JPEG noch PNG'); this.job = null; return; }
+            else if (isPng(buf)) gen = Png.decoder(buf);
+            else { this.log.info('zusatz: Cover weder JPEG noch PNG'); this.job = null; return; }
         } catch (e) { this.job = null; return; }
         const t0 = Date.now();
         const step = () => {
             if (this.job !== job || this.dead) return;
             try {
-                let img = null;
-                if (gen) {
-                    const end = Date.now() + SLICE_MS;
-                    let r = gen.next();
-                    while (!r.done && Date.now() < end) r = gen.next();
-                    if (!r.done) { setImmediate(step); return; }
-                    img = r.value;
-                } else img = Png.decode(buf);
-                const t = thumb(img, this.side, RADIUS);
+                const end = Date.now() + SLICE_MS;
+                let r = gen.next();
+                while (!r.done && Date.now() < end) r = gen.next();
+                if (!r.done) { setImmediate(step); return; }
+                const t = thumb(r.value, this.side, RADIUS);
                 t.id = key;
                 this.cache.unshift({ key, img: t });
                 if (this.cache.length > CACHE) this.cache.length = CACHE;
                 this.job = null;
                 this._set(t, srcId);
-                this.log.info('zusatz: Cover ' + (gen ? 'JPEG' : 'PNG') + ' ' + buf.length + ' Bytes in ' + (Date.now() - t0) + ' ms');
+                this.log.info('zusatz: Cover ' + (isJpeg(buf) ? 'JPEG' : 'PNG') + ' ' + buf.length + ' Bytes in ' + (Date.now() - t0) + ' ms');
             } catch (e) {
                 this.job = null;
                 this.log.info('zusatz: Cover nicht lesbar (' + e.message + ')');
@@ -226,4 +234,4 @@ class Cover {
     }
 }
 
-module.exports = { Cover, thumb, bytesOf, SIDE, RADIUS, MAX_BYTES, SLICE_MS, STALE_MS, FRESH_MS, EMPTY_MS, FILE_RETRY_MS };
+module.exports = { Cover, thumb, bytesOf, addRange, SIDE, RADIUS, MAX_BYTES, SLICE_MS, STALE_MS, FRESH_MS, EMPTY_MS, FILE_RETRY_MS };

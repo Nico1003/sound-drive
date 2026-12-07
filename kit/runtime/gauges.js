@@ -128,18 +128,8 @@ function box(cv, t, x, y, w, h, title) {
     cv.blit(L, x, y);
     return { x, y, w, h };
 }
-/**
- * The page's content bottom: BOTTOM, plus the room the screen has below the page (cv.extra: where the kit
- * runs the screen with no bar under the page, else 0). Reading it places the page as one that reaches down.
- */
-function pageBottom(cv) { return BOTTOM + (cv.extra || 0); }
 /** px between a panel's bottom and its last line (the lowest drawn pixel): the same in every panel. */
 const MARGIN = 22;
-/**
- * How far down to move a panel's bottom part, laid out m px over the bottom of the unstretched panel (y + h),
- * so it ends MARGIN over the panel's real bottom, room px lower (G.panel's stretch: cv.extra, else 0).
- */
-function toMargin(room, m) { return room + m - MARGIN; }
 function drawPanel(cv, t, x, y, w, h, title) {
     // flat light grey overlay; top: a short bold bar in the theme's stripe colours (M tricolour:
     // light blue, dark blue, red; the last part with an angled end), then a thin white line;
@@ -866,7 +856,7 @@ function stripes(cv, t, x, y, w) {
 }
 
 module.exports = {
-    BAR_H, TOP, BOTTOM, pageBottom, MARGIN, toMargin, frame, header, layer, onLayerDrop, panel, segBar, radial, needle, ring, bar, stat, readout,
+    BAR_H, TOP, BOTTOM, MARGIN, frame, header, layer, onLayerDrop, panel, segBar, radial, needle, ring, bar, stat, readout,
     shiftLights, gear, chart, table, pill, tyres, gmeter, menuBar, stripes, button, onConfirm, smooth, hold, niceStep,
     fmt, isNum, clamp, mix, zoneColor, withAlpha, ramp,
 };

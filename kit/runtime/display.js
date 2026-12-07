@@ -110,7 +110,7 @@ class Display {
         this.layoutHandlers = [];                    // ctx.onLayout: where the frame goes changed
         this.bgShown = null;
         this.place = null;
-        this.frames = 0; this.jsMs = 0; this.statT = Date.now();
+        this.frames = 0; this.statT = Date.now();
         this.sheet = null;                           // sheet.js page drawn over the app's (openSheet)
         this.ccuLast = null;                         // last controller state (knob counter, press, push)
         this.ownHidden = new Set();                  // more bar buttons left out where the kit runs the screen (hideButton)
@@ -293,7 +293,7 @@ class Display {
         if (!this.canSheet()) return false;
         if (!this.sheet) this.saved = this.app;          // the app's last frame, back when the sheet closes
         this.sheetHead = false;
-        this.sheet = sheet; this.sheetDown = -1;
+        this.sheet = sheet;
         if (!this.sheetTimer) this.sheetTimer = setInterval(() => this._paintSheet(), 33);   // scrolling glides
         this._paintSheet();
         return true;

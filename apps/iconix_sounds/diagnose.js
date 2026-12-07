@@ -60,10 +60,6 @@ function sound(s) {
   if (ds.error) { c.state = 'bad'; c.value = 'Ausgabe klappt nicht'; c.hint = String(ds.error).slice(0, 90); return c; }
   const n = ds.underruns || 0, drops = n ? n + ' Aussetzer seit dem Start' : 'keine Aussetzer';
   c.value = (ds.opening ? 'Kanal öffnet' : ds.playing ? 'spielt' : 'bereit') + ', ' + drops;
-  // Begrenzer der Synthese (letzte Sekunde): regelt er stark oder musste die Notbremse greifen?
-  const lim = ds.playing && ds.lim;
-  if (lim && lim.grDb <= -1) c.value += ', Begrenzer ' + lim.grDb + ' dB';
-  if (lim && lim.clips > 0) c.hint = 'Notbremse des Begrenzers griff (' + lim.clips + '×): bitte QR-Log schicken';
   if (ds.opening) c.state = 'wait';
   if (n >= DROPS_BAD) { c.state = 'wait'; c.hint = 'Knistert es? Head Unit neu starten, sonst QR-Log schicken'; }
   return c;

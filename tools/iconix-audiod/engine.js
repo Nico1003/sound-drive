@@ -22,9 +22,6 @@ const clock = { now: function () { const t = process.hrtime(); return 1e9 + t[0]
 // Synthese-Rate: 48 kHz wie die SmartX-Kanäle des Head Units (24-kHz-Kanäle bekommen je 2 Frames gemittelt)
 const RATE = Number(process.env.ICONIX_RATE) || 48000;
 const LIFT_DB = 2.5;
-// Resonanz-Suche (Klappern finden): Sinus 40 -> 400 Hz in SWEEP_S Sekunden, fester Pegel -18 dBFS; wo es klappert, dort die
-// Einstellung "Klapperfrequenz" (Kerbfilter der Synthese) setzen. Idee aus TomWrks Sound 1.4.0 (pnda420/sounds, MIT).
-const SWEEP_S = 24, SWEEP_F0 = 40, SWEEP_F1 = 400, SWEEP_DB = -18;
 const TICK_MS = 10;          // 100 Wakeups/s, solange Ton läuft – kleine Blöcke erlauben knappen Vorlauf
 const IDLE_TICK_MS = 200;    // ohne Ton nur 5 Wakeups/s; neue Fahrzeugdaten oder Testsound wecken sofort
 // so viel Audio liegt höchstens vor (muss > TICK_MS + Jitter des Head Units sein). 160 ms gibt Reserve,
@@ -385,8 +382,6 @@ function Engine(opts) {
   this.outDb = 0;
   this.warm = null; this.warmLeft = 60;        // Synthese warmlaufen lassen, bevor der erste Ton gebraucht wird
   this.probes = []; this.probeTimer = null; this.probeKey = '';
-  this.sweepUntil = 0; this.sweepPh = 0; this.sweepT = 0; this.sweepHz = 0;
-  this.lim = null; this.limAt = 0;   // Begrenzer-Statistik der Synthese, je Sekunde
 }
 
 /** Musikströme beobachten (Namen der Kanäle; leer = keine). */
@@ -420,7 +415,7 @@ Engine.prototype.configure = function (cfg) {
   this.synth.configure(cfg);
   // Testsound hat "Stumm" kurz aufgehoben, und jetzt schaltet jemand den Ton an: nach dem Test nicht wieder stumm
   if (this._testUnmuted && this.synth.cfg.enabled) this._testUnmuted = false;
-  if (cfg && 'outDb' in cfg) { this.outDb = isFinite(+cfg.outDb) ? Math.max(-40, Math.min(15, +cfg.outDb)) : 0; this.out.level(Math.min(0, this.outDb)); }
+  if (cfg && 'outDb' in cfg) { this.outDb = isFinite(+cfg.outDb) ? Math.max(-40, Math.min(15, +cfg.outDb)) : 0; this.out.level(this.outDb + this._lift()); }
   if (cfg && 'steady' in cfg) this.steady = !!cfg.steady;
   if (cfg && 'mixProbe' in cfg) this.setProbes(cfg.mixProbe);
   if (cfg && cfg.device && cfg.device !== this.device) this.setDevice(cfg.device);
@@ -439,40 +434,10 @@ Engine.prototype.setDevice = function (d) {
 
 Engine.prototype.params = function (p) { this.synth.setParams(p); this.lastParams = clock.now(); this.wake(); };
 Engine.prototype.test = function () {
-  this.sweepUntil = 0; this.sweepHz = 0;
   this.testStart = clock.now(); this.testUntil = this.testStart + 9000;
   this.out.error = null;      // nach einem Fehler sofort erneut probieren
   this._changed();
   this.wake();
-};
-
-/** Resonanz-Suche starten (on) oder abbrechen. */
-Engine.prototype.resonance = function (on) {
-  const now = clock.now();
-  if (on === false) { if (this.sweepUntil) this._sweepEnd(); this._changed(); return; }
-  this.testUntil = 0;
-  this.sweepUntil = now + SWEEP_S * 1000 + 300; this.sweepPh = 0; this.sweepT = 0; this.sweepHz = SWEEP_F0;
-  this.out.error = null;
-  this._changed();
-  this.wake();
-};
-/** Ende der Resonanz-Suche: Die Synthese stand so lange still – sie beginnt von vorn und blendet weich ein. */
-Engine.prototype._sweepEnd = function () {
-  this.sweepUntil = 0; this.sweepHz = 0;
-  this.synth._reset(); this.synth.amp = 0; this.synth.ampStep = 0; this.synth.gain = 0;
-};
-/** Sinus der Resonanz-Suche in f32 (Stereo): logarithmisch von SWEEP_F0 nach SWEEP_F1, weich ein- und ausgeblendet. */
-Engine.prototype._sweepBlock = function (frames, sr) {
-  const a = Math.pow(10, SWEEP_DB / 20), k = Math.log(SWEEP_F1 / SWEEP_F0) / SWEEP_S, f32 = this.f32, t0 = this.sweepT;
-  let ph = this.sweepPh, f = SWEEP_F0;
-  for (let i = 0; i < frames; i++) {
-    const t = t0 + i / sr;
-    f = SWEEP_F0 * Math.exp(k * Math.min(t, SWEEP_S));
-    ph += f / sr; if (ph >= 1) ph -= 1;
-    const env = Math.max(0, Math.min(1, t / 0.3, (SWEEP_S - t) / 0.3));
-    f32[2 * i] = f32[2 * i + 1] = Math.sin(2 * Math.PI * ph) * a * env;
-  }
-  this.sweepPh = ph; this.sweepT += frames / sr; this.sweepHz = Math.round(f);
 };
 
 Engine.prototype.status = function () {
@@ -483,8 +448,7 @@ Engine.prototype.status = function () {
     underruns: out.underruns || 0, xruns: out.xruns || 0, perMs: out.child ? out.perMs : null, late: this.late, gapMs: this.gapMs, bufMs: out.child ? out.bufMs || null : null, rt: out.child ? out.rt || null : null, ducked: !!this.synth.cfg.duck, leadMs: out.played != null && out.child ? (this.fbLead || FB_LEAD_MS) : LEAD_MS,
     device: this.device,
     mix: this.mixState(clock.now()),
-    wants: !!this.wantSound, outRate: out.fmt.rate,
-    sweepHz: this.sweepUntil ? this.sweepHz : 0, lim: this.lim
+    wants: !!this.wantSound, outRate: out.fmt.rate
   };
 };
 
@@ -499,7 +463,7 @@ Engine.prototype.start = function () {
 
 // Taktgeber: 10 ms, solange Ton läuft oder gewünscht ist, sonst 200 ms (spart im Stand/ohne Daten fast alles)
 Engine.prototype._busy = function () {
-  return !!(this.out.child || this.wantSound || this.steady || clock.now() < this.testUntil || this.sweepUntil);
+  return !!(this.out.child || this.wantSound || this.steady || clock.now() < this.testUntil);
 };
 Engine.prototype._loop = function () {
   const self = this;
@@ -552,11 +516,8 @@ Engine.prototype._tick = function () {
   this.ticking = !!out.child;
   if (out.child && now - this.lastTick > (out.played != null ? (this.fbLead || FB_LEAD_START) : LEAD_MS)) this.late++;
   this.lastTick = now;
-  if (this.sweepUntil && now >= this.sweepUntil) { this._sweepEnd(); this._changed(); }
-  const sweeping = !!this.sweepUntil;
-  const testing = now < this.testUntil || this.steady || sweeping;
-  if (sweeping) synth.stale = false;
-  else if (testing) {
+  const testing = now < this.testUntil || this.steady;
+  if (testing) {
     // Abgleich: gleichmäßiger Ton zum Vergleichen, sonst Testfahrt
     synth.setParams(this.steady ? { rpm: 2200, load: 0.5, speed: 0, overrun: false } : sweepAt((now - this.testStart) / 1000, synth.cfg));
     synth.stale = false;
@@ -627,25 +588,12 @@ Engine.prototype._tick = function () {
   }
   // Synthese direkt in der Rate des Kanals (24 kHz: halbe Rechenzeit, kein Umrechnen)
   if (synth.sr !== RATE / step) this._rebuildSynth(RATE / step);
-  // Mono-Kanal (Overlay): Mittenschutz im Boxenschutz der Synthese
-  const cen = out.fmt.ch === 1;
-  if (this.synth.cfg.center !== cen) this.synth.configure({ center: cen });
-  // Ausgleich des Lautstärkeknopfs: Absenken macht der Player (wirkt sofort, auch auf den Vorlauf), Anheben die Synthese vor
-  // ihrem Begrenzer – so kann positive Verstärkung nie übersteuern (früher hob der Player an und begrenzte blockweise in
-  // 64er-Stücken: Pegelsprünge und Verzerrung). Dasselbe für die Anhebung oben im Drehzahlband (_lift).
-  out.level(Math.min(0, this.outDb));
-  this.synth.cfg.preDb = Math.min(15, Math.max(0, this.outDb) + this._lift());
-  if (now - this.limAt >= 1000) {
-    this.limAt = now;
-    const st = this.synth.stats();
-    this.lim = { grDb: Math.round(st.grDb), pct: Math.round(st.limitedPct / 5) * 5, clips: st.clips };
-  }
-  const gain = isMix(out.opts.device) ? MIX_BASE : 1, sr = RATE / step;
+  out.level(this.outDb + this._lift());
+  const gain = isMix(out.opts.device) ? MIX_BASE : 1;
   while (due >= step && !out.blocked && out.child) {
     let n = Math.min(due, MAX_CHUNK);
     n -= n % step;
-    if (sweeping) this._sweepBlock(n / step, sr);
-    else this.synth.render(this.f32, n / step);
+    this.synth.render(this.f32, n / step);
     out.write(toPcm(this.f32, n / step, out.fmt.ch, gain));
     this.written += n; due -= n;
   }

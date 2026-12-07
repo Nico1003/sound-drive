@@ -694,6 +694,9 @@ Befehle an den Cluster-Renderer (gegen eine Attrappe seines Clients), die Sicher
 WebGL im Browser, seit 1.7.0 alles zusammen im Auto-Simulator (`kit/tools/m_cluster_car.js`, echte App gegen eine
 Nachbildung des Renderers). **Nicht** geprüft, weil es nur im Auto geht:
 
+- **1.8.1, Albumcover:** Stücke des Covers dürfen jetzt in anderer Reihenfolge kommen (erst wenn jedes Byte da ist,
+  wird gelesen), und PNG-Cover werden wie JPEG in kurzen Zeitscheiben gelesen (vorher am Stück, die Zeiger konnten
+  kurz hängen). Ob BMW die Stücke im Auto überhaupt durcheinander schickt, ist offen.
 - **1.8.0, Schaltanzeige:** ob der Renderer die kleine Effektebene ohne Texturen annimmt und kompiliert (im
   Simulator per WebGL geprüft; sonst steht „kombi: Schaltanzeige nicht angelegt“ bzw. ein Shaderfehler im QR-Log,
   die Instrumente laufen dann weiter); ob die Schwellen sich gut anfühlen (Diesel 3500–4750, nicht im Auto

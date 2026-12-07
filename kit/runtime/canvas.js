@@ -109,18 +109,6 @@ class Canvas {
         return this;
     }
 
-    /** Copy an opaque canvas to (x, y) row by row (no blending: memcpy per row), clipped. */
-    copyRows(src, x, y) {
-        x = Math.round(x); y = Math.round(y);
-        const x0 = Math.max(0, x), x1 = Math.min(this.w, x + src.w);
-        if (x1 <= x0) return this;
-        for (let py = Math.max(0, y); py < Math.min(this.h, y + src.h); py++) {
-            const s = ((py - y) * src.w + (x0 - x)) * 4;
-            this.d.set(src.d.subarray(s, s + (x1 - x0) * 4), (py * this.w + x0) * 4);
-        }
-        return this;
-    }
-
     /** src-over blend of colour c with coverage cov (0..1) at integer pixel. */
     _blend(x, y, c, cov) {
         if (x < 0 || y < 0 || x >= this.w || y >= this.h) return;
@@ -596,46 +584,4 @@ function crc32(buf) {
     return c ^ -1;
 }
 
-/**
- * A Canvas of k times the pixels, drawn on in the coordinates of w x h: for a picture the HMI scales
- * up (the home-screen widget), so it stays sharp. Push .canvas.
- */
-class ScaledCanvas {
-    constructor(w, h, k) { this.w = w; this.h = h; this.k = k; this.canvas = new Canvas(Math.round(w * k), Math.round(h * k)); }
-    _pts(pts) { return pts.map((p) => [p[0] * this.k, p[1] * this.k]); }
-    clear(c) { this.canvas.clear(c); return this; }
-    fillRect(x, y, w, h, c) { const k = this.k; this.canvas.fillRect(x * k, y * k, w * k, h * k, c); return this; }
-    gradientRect(x, y, w, h, stops) { const k = this.k; this.canvas.gradientRect(x * k, y * k, w * k, h * k, stops); return this; }
-    roundRect(x, y, w, h, r, c) { const k = this.k; this.canvas.roundRect(x * k, y * k, w * k, h * k, r * k, c); return this; }
-    strokeRoundRect(x, y, w, h, r, width, c) { const k = this.k; this.canvas.strokeRoundRect(x * k, y * k, w * k, h * k, r * k, width * k, c); return this; }
-    card(x, y, w, h, r, stops) { const k = this.k; this.canvas.card(x * k, y * k, w * k, h * k, r * k, stops); return this; }
-    rampRect(x, y, w, h, r, stops, spanX, spanW) {
-        const k = this.k;
-        this.canvas.rampRect(x * k, y * k, w * k, h * k, r * k, stops, spanX === undefined ? spanX : spanX * k, spanW === undefined ? spanW : spanW * k);
-        return this;
-    }
-    circle(cx, cy, r, c) { return this.arc(cx, cy, 0, r, 0, 360, c); }
-    arc(cx, cy, r0, r1, a0, a1, c, opts) { const k = this.k; this.canvas.arc(cx * k, cy * k, r0 * k, r1 * k, a0, a1, c, opts); return this; }
-    line(xa, ya, xb, yb, width, c) { const k = this.k; this.canvas.line(xa * k, ya * k, xb * k, yb * k, width * k, c); return this; }
-    convex(pts, c) { this.canvas.convex(this._pts(pts), c); return this; }
-    quad(pts, c) { return this.convex(pts, c); }
-    triangle(pts, c) { return this.convex(pts, c); }
-    fill(pts, c) { this.canvas.fill(this._pts(pts), c); return this; }
-    fillPolys(polys, c) { this.canvas.fillPolys(polys.map((q) => this._pts(q)), c); return this; }
-    polyline(pts, width, c) { this.canvas.polyline(this._pts(pts), width * this.k, c); return this; }
-    stroke(pts, width, c) { this.canvas.stroke(this._pts(pts), width * this.k, c); return this; }
-    fillUnder(pts, baseY, c) { this.canvas.fillUnder(this._pts(pts), baseY * this.k, c); return this; }
-    drawImage(src, sw, sh, x, y, w, h) { const k = this.k; this.canvas.drawImage(src, sw, sh, x * k, y * k, w * k, h * k); return this; }
-    blit(src, x, y) { return this.drawImage(src.d, src.w, src.h, x, y, src.w, src.h); }
-    text(str, x, y, size, c, opts) {
-        const k = this.k, o = opts && opts.spacing ? Object.assign({}, opts, { spacing: opts.spacing * k }) : opts;
-        return this.canvas.text(str, x * k, y * k, size * k, c, o) / k;
-    }
-    textWidth(str, size, opts) {
-        const k = this.k, o = opts && opts.spacing ? Object.assign({}, opts, { spacing: opts.spacing * k }) : opts;
-        return this.canvas.textWidth(str, size * k, o) / k;
-    }
-    _blit(f, gx, gy, gw, gh, dx, dy, scale, c) { const k = this.k; this.canvas._blit(f, gx, gy, gw, gh, dx * k, dy * k, scale * k, c); }
-}
-
-module.exports = { Canvas, ScaledCanvas, rgba, mix, ramp, withAlpha, RAD };
+module.exports = { Canvas, rgba, mix, ramp, withAlpha, RAD };
