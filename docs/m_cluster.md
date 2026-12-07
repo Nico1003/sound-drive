@@ -195,6 +195,17 @@ Die Skala richtet sich nach dem Motor:
   Renderers (x 800–1120, y 108–144 bei der Standard-Einpassung, ohne Texturen), die mit der M-Anzeige ein- und
   ausblendet. Einstellbar: blinkend, ohne Blinken (rot stehend) oder aus. Bis 1.7.7 färbte sich stattdessen das
   graue Drehzahlband rot und blinkte (Schaltblitz); das Band bleibt jetzt immer grau.
+- **Warmlauf wie BMW M** (`warm.js`, seit 1.9.0, Einstellung „Warmlauf wie BMW M“, Standard an): wie die variable
+  Drehzahlvorwarnung der M-Modelle beginnen der gelbe und der rote Bereich am Drehzahlmesser bei kaltem Öl früher und
+  wandern mit der Öltemperatur (`CDS.statusEngineTemperature`) nach oben; die Schaltanzeige folgt (ihre Felder und der
+  Schaltpunkt liegen dann ebenso tiefer). Bis 30 °C Öl liegt „rot ab“ um ein Viertel tiefer (auf 250 U/min gerundet:
+  Diesel 5000 → 3750, Benziner 7000 → 5250), ab „Öl gilt als kalt unter“ (Standard 75 °C) wieder an der normalen
+  Stelle, dazwischen in Schritten von 250 U/min; erst 1,5 °C Änderung zählt (kein Hin und Her an einer Stufe). Beim
+  kalten Diesel leuchtet das erste Feld der Schaltanzeige damit schon ab 2250 U/min, der Schaltpunkt liegt bei 3500.
+  Das Bild des Bereichs ist immer so groß wie bei kaltem Öl angelegt (ohne freie Zone), bei einer neuen Stufe gehen
+  nur neue Pixel hin. Das QR-Log zeigt jede Stufe („kombi: Warmlauf: rot ab 4250 U/min (Öl 48 °C)“, am Ende
+  „Warmlauf vorbei“), der Bildschirm im Head Unit die Grenze bei der Drehzahlskala. Ohne Öltemperatur bleibt alles wie
+  bisher. Die Stufen und Temperaturen sind eigene Wahl: BMW nennt keine Zahlen, und ein G42 hat die Anzeige selbst nicht
 - **Startanimation** (`intro.js`) beim Erscheinen der M-Anzeige (beim Start und beim Wechsel in einen gewählten
   Fahrmodus):
   - **im Stand:** beide Zeiger laufen einmal bis zum Skalenende und zurück auf den echten Wert (1,4 s, wie beim
@@ -246,8 +257,8 @@ Zeiger, rote Linie und Schimmer zeichnet die App nur im Ring.
 **Nm und kW im Comfort verschwinden mit der M-Anzeige:** Das macht das Kombi selbst. Solange die Fläche „panel“ des
 Cluster-Renderers zu sehen ist, nimmt das Kombi BMWs Widget-Platz (Slot 0x200, dort stehen Nm/kW) vom Bildschirm und
 gibt ihn erst zurück, wenn die Fläche wieder weg ist (README des Cluster-Renderers, im Auto beobachtet). Eine App
-kann das nicht ändern. Abhilfe wäre, Nm und kW selbst zu zeichnen (das Drehmoment gibt es als
-`FES.statusActualValueTorque2`); das macht die App noch nicht.
+kann das nicht ändern. Abhilfe (seit 1.9.0): die Infokarte „Leistung“ zeichnet Nm und kW selbst, in BMWs Form (geknickte Bänder,
+rot gefüllt) aus dem Drehmoment `FES.statusActualValueTorque2`.
 
 ## Kann eine App das Kombi überhaupt bespielen? (geklärt vor dem Bau)
 
@@ -591,8 +602,9 @@ hat):
   daneben (Standard-Einpassung: Ziffern bis x 557, Grundlinie y 401, km/h bis x 614). Die Platte dahinter wächst mit
   der Zahl der Ziffern nach links. **Nur über der Karte**: ohne Karte zeigt BMW sein eigenes Digitaltempo an
   derselben Stelle, dann bleibt das der App weg (es stünde sonst doppelt da);
-- gegenüber im Drehzahlmesser eine **Infokarte** (Einstellung „Infokarte rechts“), so hoch wie ihr Inhalt, mittig
-  neben dem Tempo:
+- gegenüber im Drehzahlmesser eine **Infokarte** (Einstellung „Infokarte rechts“). Seit 1.9.0 ist sie ein festes
+  Rechteck von 264 × 242 px für jede Karte (bis 1.8 höchstens 256 × 212 und so hoch wie ihr Inhalt), vor allem nach
+  oben gewachsen, bis knapp unter Wazes oberen Streifen (y 238); der Inhalt steht mittig darin:
   - **Musik** (seit 1.7.4 neu gestaltet): oben mittig das **Albumcover** (80 px, runde Ecken), darunter mittig
     Titel (fett) und Interpret, rechts die Restzeit „-1:31“ über einem schmalen türkisen Fortschrittsbalken mit
     runden Enden; kein Kopf mehr. Angehalten steht „Pause“ vor der Restzeit. Ohne Cover rücken die Zeilen nach
@@ -607,12 +619,26 @@ hat):
   - **Fahrt:** Reichweite, Verbrauch im Schnitt (l/100 km, mpg oder km/l, wie das Auto es meldet), Schnitt in km/h
     und die Außentemperatur;
   - **Motor:** Öl- und Wassertemperatur, „Öl noch kalt“ in Blau unter der eingestellten Grenze (Standard 75 °C);
-  - **Reifendruck:** „In Ordnung“ oder „Druck prüfen“, darunter je Achse die Räder in bar; eine Achse unter 1,8 bar
-    in Gelb;
+  - **Reifendruck** (seit 1.9.0 als Bild): das Auto von oben, die vier Räder in der Farbe ihres Zustands, daneben
+    auf Höhe der Achse der Druck in bar, darunter der Zustand in Worten. Grün: in Ordnung; orange: unter 1,8 bar oder
+    mindestens 0,3 bar weniger als das Rad auf derselben Achse (schleichender Verlust), „Druck prüfen“; rot: unter
+    1,5 bar, „Druck zu niedrig“; grau: kein Wert. Ein Wert, der nicht in Ordnung ist, steht in derselben Farbe.
+    BMWs Solldruck kennt die App noch nicht (die Suche danach schreibt „reifen-suche“ ins Protokoll, siehe unten);
+    bis dahin feste Grenzen (bis 1.8: zwei Textzeilen, eine Achse unter 1,8 bar gelb);
+  - **Leistung** (seit 1.9.0): wie BMWs eigene Anzeige von Nm und kW, links Nm, rechts kW: je ein nach rechts
+    geknicktes Band („>“), oben und unten waagrecht abgeschlossen, mit weißer Außenkante und Strichen bei ¼, ½ und
+    ¾; rechts oben die Skala, rechts unten 0, darunter fett die Einheit. Innen grau, von unten stufenlos rot gefüllt
+    bis zum Wert (unten dunkler, oben hell, an der Oberkante heller; ganz unten immer ein roter Rand), daneben ein
+    leichter roter Schein; die Füllung steigt schnell und fällt etwas langsamer (bis 30-mal je Sekunde neu). Ein
+    heller Strich hält 1,5 s die Spitze und sinkt dann langsam. Die Skala ist wie bei BMW beim Diesel 400 Nm /
+    160 kW, beim Benziner 550 Nm / 300 kW; erst wenn der Motor sie um mehr als 5 % übersteigt, wächst sie (auf 50
+    gerundet). Das Drehmoment an der Kurbelwelle kommt von `FES.statusActualValueTorque2` (×0,5, −1023,5 Nm; beim
+    Schieben 0), die Leistung rechnet die App: kW = Nm × U/min / 9549,3. Nie automatisch, nur fest gewählt oder mit
+    der BC-Taste; so gibt es Nm und kW auch in der M-Anzeige, in der BMWs eigene (Comfort) verschwinden;
   - **Automatisch** (Standard): Musik, solange etwas läuft; sonst Motor, solange das Öl kalt ist; sonst die Fahrt.
 
 **BC-Taste** (seit 1.7.2, Einstellung „BC-Taste am Blinkerhebel blättert die Infokarte“, Standard an): ein kurzer
-Druck auf die Taste vorn am linken Hebel blättert die Infokarte weiter, im Kreis Musik → Fahrt → Motor → Reifendruck
+Druck auf die Taste vorn am linken Hebel blättert die Infokarte weiter, im Kreis Musik → Fahrt → Motor → Leistung → Reifendruck
 (nur Karten, für die es Werte gibt). Kommt sie dabei wieder an der Karte an, die die Einstellung ohnehin zeigt, gilt
 wieder die Einstellung (so ist „Automatisch“ Teil des Kreises). Lang gehalten (über 1,2 s, BMW setzt damit den
 Bordcomputer zurück) zählt nicht, ebenso wenig, solange die Taste des Fernlichtassistenten gedrückt ist. BMW blättert
@@ -634,8 +660,8 @@ Ist die Datei nicht lesbar, steht einmal je Grund `zusatz: Cover-Datei nicht les
 
 **Übergänge** (seit 1.7.3): Tempo und Infokarte blenden beim Erscheinen in gut 0,3 s weich ein (über die Deckkraft
 der Ebenen, Schritte von 33 ms). Eine neue Karte (BC-Taste, anderer Inhalt, neuer Titel oder neues Cover) blendet aus
-fast durchsichtig ein, und die Platte dahinter wächst oder schrumpft weich auf ihre neue Höhe, statt zu springen;
-ebenso wird die Platte des Tempos weich breiter, wenn eine Ziffer dazukommt. Zahlen, die sich nur ändern (Reichweite,
+fast durchsichtig ein (die Platte dahinter bleibt seit 1.9.0 gleich groß; bis 1.8 wuchs oder schrumpfte sie weich
+auf die Höhe des Inhalts); die Platte des Tempos wird weich breiter, wenn eine Ziffer dazukommt. Zahlen, die sich nur ändern (Reichweite,
 Spielzeit, Tempo), blenden nicht. Ausblenden geht sofort (Check-Control, Karte weg). Der Takt für die Übergänge läuft
 nur, solange einer läuft; mit „Zeigerbewegung direkt“ gibt es keine Übergänge.
 
@@ -704,6 +730,8 @@ seit 1.7.7 das Verkehrszeichen gleich hinter „km/h“ wie im Auto, bis dahin s
 | Emblem oben in der Mitte | in der M-Anzeige | oder auch in BMWs Anzeige mit Karte (seit 1.8.7), oder aus (mit Schaltanzeige aus ist die Mitte dann wieder ganz frei) |
 | Abstandstempomat | zeigen | oder aus (seit 1.8.7: Zeile unter dem Digitaltempo und Marke am Tacho) |
 | Schaltanzeige | Felder unter dem Logo, blinken am Schaltpunkt | oder ohne Blinken, oder aus |
+| Warmlauf wie BMW M | an | oder aus (seit 1.9.0: bei kaltem Öl gelb/roter Bereich und Schaltanzeige früher) |
+| Öl gilt als kalt unter | 75 °C | 60–90 °C: Ende des Warmlaufs und „Öl noch kalt“ der Infokarte (seit 1.9.0 auch ohne Zusatzanzeigen einstellbar) |
 | Startanimation beim Erscheinen | M-Logo und Zeigerausschlag (im Stand) | oder nur M-Logo, oder aus |
 | Größe (Einpassung) | 116 % | 110–122 % |
 | Lage seitlich / senkrecht | 0 / 0 px | ±12 px (seitlich + = nach außen, senkrecht + = nach unten) |
@@ -711,11 +739,10 @@ seit 1.7.7 das Verkehrszeichen gleich hinter „km/h“ wie im Auto, bis dahin s
 | Unter der Karte | Schwarz (BMWs Anzeige scheint nicht durch, BMWs Kartenplatz wird gehalten) | oder durchsichtig (weder noch, wie bis 1.7.4) |
 | Zusatzanzeigen im Kombi | Mit der Waze-Karte | oder immer in der M-Anzeige, oder aus |
 | Digitaltempo über der Karte | an | oder aus (nur die Infokarte) |
-| Infokarte rechts | Automatisch (Musik, kaltes Öl, Fahrt) | oder fest: Musik, Fahrt, Öl und Wasser, Reifendruck; oder aus |
+| Infokarte rechts | Automatisch (Musik, kaltes Öl, Fahrt) | oder fest: Musik, Fahrt, Öl und Wasser, Reifendruck, Leistung (seit 1.9.0); oder aus |
 | BC-Taste am Blinkerhebel blättert die Infokarte | an | oder aus |
 | Hintergrund der Anzeigen | weicher Schatten | oder dunkles Glas, nur Rand, keiner |
 | Tempo (Zeiger und Zahl) | Genau (Signal des Autos) | oder wie BMWs Tacho (+2,5 % +1,5 km/h) |
-| Öl gilt als kalt unter | 75 °C | 60–90 °C |
 | Zeigerbewegung | flüssig (60 Bilder/s) | oder direkt |
 | Demo auf diesem Bildschirm | Auto | nur der Bildschirm des Head Units, nie das Kombi |
 
@@ -725,8 +752,10 @@ Drehzahl `CDS.statusEngineSpeed2` (×0,25), Tempo `Vehicle2.statusCarSpeed2` (×
 `FES.statusFESVehicleDynamicSwitchHMI`, Check-Control `CheckControlMaster.basicList`, Motorart
 `Vehicle2.statusVehiclePartType` (`typeEngine`).
 
-Nur für die Zusatzanzeigen (alle optional, nur mit „Zusatzanzeigen“ an): Öl- und Wassertemperatur
-`CDS.statusEngineTemperature`, Reichweite und Schnitt
+Öl- und Wassertemperatur `CDS.statusEngineTemperature` (Warmlauf seit 1.9.0, Infokarte), Drehmoment
+`FES.statusActualValueTorque2` (Leistungskarte, seit 1.9.0).
+
+Nur für die Zusatzanzeigen (alle optional, nur mit „Zusatzanzeigen“ an): Reichweite und Schnitt
 `KombiIF.statusRangeTankStatus`/`statusBordcomputerAverage`, Außentemperatur
 `EnvironmentalInformation.ExteriorTemperature`, Reifendruck `TPMS.statusTyrePressure` (alle 10 s), Musik
 `HmiMediaState` (`HMI_CID`: `playerMetadata`, `trackProgress`, seit 1.7.2 `coverArt`) und CarPlay `MediaPlayer`
@@ -754,6 +783,22 @@ Seit 1.8.6 abonniert die App FASuS immer (`apps/m_cluster/acc.js`, in app.json o
 des Werts ohne Prüfsumme und Zähler als „acc: {…}“ ins Protokoll (höchstens 60 je Start), nach 30 s auch, ob die
 Schnittstelle da ist. Statt der breiten Suche schreibt `accscan.detail` den Rohtext von FASuS und GapVehicleAhead,
 ihren Eintrag in `instanceIDs` und die Datentypen, auf die sie verweisen (mit den Werten der Aufzählungen).
+
+**Solldruck der Reifen (Suche seit 1.9.0):** BMW zeigt im Fahrzeugstatus je Rad Ist- und Solldruck; die App kennt bisher
+nur `TPMS.statusTyrePressure` mit den vier Istwerten (im Auto 2,1/2,1/2,2/2,2 bar, mehr Teile hat der Wert nicht).
+Wo Solldruck und Warnung je Rad stehen, ist nirgends öffentlich. Darum schreibt `accscan.tyres` Zeilen
+„reifen-suche: …“ ins Protokoll: den Rohtext der ganzen Schnittstelle `de.bmw.infotainment.vehicle.TPMS` mit
+Instanzen und Datentypen (zwei Stufen), ihre Felder, und alle anderen Schnittstellen und Datentypen, deren Name oder
+Felder nach Reifen klingen (tyre, tire, reifen, rdc, tpms, inflation, Solldruck …), höchstens 50 Zeilen. Mit diesem
+QR-Log kann die Infokarte die Räder am Solldruck messen statt an den festen Grenzen 1,8 / 1,5 bar.
+
+**Warum die Suchen bisher nie im QR-Log standen, und was 1.9.0 anders macht:** Das QR-Log nimmt nur das Ende des
+Protokolls (128 kB, höchstens 8 Seiten, das Neueste zuerst). Die Suchen liefen einmal 20 s nach dem Start und waren
+lang (1.8.5: 160 Zeilen, die Einzelheiten von 1.8.6 bis 110); im QR-Log von 1.8.6 fehlten sie darum ganz, es begann
+erst mit der Fahrt. Seit 1.9.0 liest die App den Katalog 20 s nach dem Start und dann alle 30 min wieder, einmal je
+Lauf, und schreibt kurz: „acc-werte: …“ (`accscan.values`, höchstens 40 Zeilen) nennt je Datentyp, auf den FASuS und
+GapVehicleAhead verweisen, nur Kurznamen und Teile bzw. Werte der Aufzählung, also auch, welche Werte
+`displayGapInformation` haben kann (offen: welcher „Fahrzeug davor“ meldet); danach die Reifensuche.
 
 Die Fahrt mit 1.8.6 (QR-Log 7.12.2026: ACC ein, Abstand verstellt, unterbrochen, Begrenzer, aus) zeigte die Werte:
 
@@ -795,13 +840,23 @@ Befehle an den Cluster-Renderer (gegen eine Attrappe seines Clients), die Sicher
 WebGL im Browser, seit 1.7.0 alles zusammen im Auto-Simulator (`kit/tools/m_cluster_car.js`, echte App gegen eine
 Nachbildung des Renderers). **Nicht** geprüft, weil es nur im Auto geht:
 
+- **1.9.0, Warmlauf:** ob die Öltemperatur im G42 schon kurz nach dem Start kommt (sonst bleibt der Bereich bis dahin
+  normal) und ob die Bildebene des Bereichs neue Pixel ohne Flackern übernimmt (im Simulator ja); ob die Stufen sich
+  beim Diesel gut anfühlen (kalt Schaltanzeige ab 2250, Schaltpunkt 3500; nicht im Auto gefahren).
+- **1.9.0, Reifendruck als Bild und größere Karte:** nur im Simulator gesehen; ob Auto und Räder im Kombi scharf
+  genug sind und ob die feste Grenze 1,8 bar zum Solldruck des G42 passt (vorn und hinten oft verschieden).
+- **1.9.0, Leistung:** ob `FES.statusActualValueTorque2` im G42 kommt und mit ×0,5 −1023,5 stimmt (Skalierung aus dem
+  Kit, im Auto mit dieser App nicht gesehen); die Karte erscheint nur mit Drehmoment. Ob die Bänder im Kombi so
+  flüssig laufen wie im Simulator (dort bis 30 Bilder je Sekunde für die Füllung) und ob das Signal oft genug kommt.
 - **1.8.7, Abstandstempomat:** ob `valueRequestSpeed` wirklich das Wunschtempo in km/h ist (im QR-Log 1.8.6
   abgeschnitten; das Protokoll von 1.8.7 zeigt es vorn); welcher Wert von `displayGapInformation` „Fahrzeug davor“
   meldet (in der Fahrt mit 1.8.6 nie ein anderer als `KEINE_ANZEIGE_DER_AI`; vielleicht steckt es in `displayXCC`, das
   einmal 60 statt 56 war); ob die Marke im Auto an der richtigen Stelle steht (Annahme: BMW regelt auf das angezeigte
   Tempo); wie das Symbol und die Marke im Auto aussehen (nur im Simulator gesehen, Shader dort per WebGL kompiliert).
-- **1.8.6, Abstandstempomat:** FASuS liefert im Auto Werte (QR-Log 7.12.2026); ob die Einzelheiten aus dem Katalog die
-  Werte der Aufzählungen zeigen, ist noch offen (im QR-Log 1.8.6 nicht mehr enthalten).
+- **1.8.6, Abstandstempomat:** FASuS liefert im Auto Werte (QR-Log 7.12.2026); die Werte der Aufzählungen aus dem
+  Katalog standen nie im QR-Log (zu früh, zu lang); seit 1.9.0 kurz als „acc-werte“, alle 30 min wiederholt.
+- **1.9.0, Suchen im Katalog:** ob „acc-werte“ und „reifen-suche“ im QR-Log ankommen und wie lange ein Lauf auf dem
+  Head Unit dauert (4,7 MB JSON lesen, alle 30 min; im Simulator gibt es den Katalog nicht).
 - **1.8.7, Karte in BMWs Anzeige:** ob BMWs Zeiger durch den längeren Saum gut zu sehen sind (die Länge der Zeiger,
   110–120 px, ist aus den Fotos geschätzt).
 - **1.8.7, Emblem in BMWs Anzeige:** ob dort oben in der Mitte nichts von BMW liegt, das es verdeckt (im Foto der
@@ -944,10 +999,11 @@ Meldung vollständig zu sehen ist, während die M-Anzeige stehen bleibt.
 | `apps/m_cluster/modes.js` | Fahrmodus erkennen (Name oder Zahl, `SIGNAL_…` = kein Wert), Auswahl der Fahrmodi, Anlernen je Modus (`drivemodes.json`) |
 | `apps/m_cluster/intro.js` | Startanimation: Ablauf des Zeigerausschlags, Bilder des Logos (Zoom, Lichtreflex) |
 | `apps/m_cluster/shift.js` | Schaltanzeige (seit 1.8.0): Felder je Drehzahl, Blinken, Lage unter dem Emblem, Farben (gleich für Vorschau und Shader `shader.shiftFragment`) |
+| `apps/m_cluster/warm.js` | Warmlauf (seit 1.9.0): Drehzahlgrenze zur Öltemperatur (`limit`, `coldest`), mit Hysterese (`Warm`) |
 | `apps/m_cluster/ui.js` | Bildschirm des Head Units (1600 × 520): Status, Chips der Fahrmodi (mit Balken beim lang Drücken), Kacheln der Einstellungen |
 | `apps/m_cluster/motion.js` | Zeigerbewegung: weiche Kurve je Meldung mit mitgenommener Geschwindigkeit, Abstand der Meldungen |
 | `apps/m_cluster/main.js` | Signale, Fahrmodi, Motorart → Drehzahlskala (`scaleOf`, `kit/runtime/engine.js`), Sicherheitsregeln (auch Karte überall nur bei weichem Grund), Bildschirm |
-| `apps/m_cluster/accscan.js` | Suche nach den Signalen des Abstandstempomaten im Katalog des Head Units (1.8.4, schärfer 1.8.5, Einzelheiten 1.8.6, nur Protokoll „acc-suche“) |
+| `apps/m_cluster/accscan.js` | Suche im Katalog des Head Units: Signale des Abstandstempomaten (1.8.4, schärfer 1.8.5, Einzelheiten 1.8.6, Protokoll „acc-suche“), seit 1.9.0 kurz die Werte des Tempomaten („acc-werte“) und Solldruck und Zustand der Reifen („reifen-suche“), 20 s nach dem Start und alle 30 min |
 | `apps/m_cluster/acc.js` | Abstandstempomat: Abo von FASuS, jede Änderung ins Protokoll „acc“ (seit 1.8.6), gedeutet für die Anzeige (`decode`, seit 1.8.7) |
 | `apps/m_cluster/info.js` | Werte der Zusatzanzeigen: Reichweite, Verbrauch, Schnitt, Außentemperatur, Reifendruck, Musik (HmiMediaState, CarPlay, mit Spielzeit und Cover), BC-Taste (Blinkerhebel); Parser ohne Seiteneffekte |
 | `apps/m_cluster/jpeg.js` | eigener JPEG-Leser (Baseline, Progressive, Unterabtastung, Restart-Marken) als Generator; bei großen Bildern nur Gleichanteile (1/8) |

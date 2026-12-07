@@ -11,11 +11,14 @@
  *   mapMask(o)           r8: Deckkraft der Karte über Gm.MAP_RECT, halbe Auflösung (art.mapMask, für den Renderer)
  *   backMask(o)          r8: schwarze Unterlage unter der Karte, ebenso (art.backMask, seit 1.7.5)
  *   bmwMask()            r8: Deckkraft der Karte in BMWs Anzeige, ebenso (art.bmwMask, seit 1.8.3, Form seit 1.8.5)
- *   rpmZone(o)           rgba: roter Bereich der Drehzahl, { w, h, pixels, box } (box = Bildschirm)
+ *   rpmZone(o, lim)      rgba: gelb/roter Bereich der Drehzahl, { w, h, pixels, box } (box = Bildschirm); seit 1.9.0
+ *                        immer so groß wie bei kaltem Öl (warm.coldest), gezeichnet ab der Grenze lim (x1000, Warmlauf;
+ *                        ohne: o.redline): so kommen beim Warmwerden nur neue Pixel, kein neues Rechteck
  * Die r8-Bilder je Seite haben die Größe von geometry.screenRect(side).scr.
  */
 const Gm = require('./geometry');
 const Art = require('./art');
+const Warm = require('./warm');
 const View = require('./view');
 const { Canvas } = require('./kit/canvas');
 
@@ -50,6 +53,10 @@ function zoneBox(o) {
     const x0 = Math.floor(Math.min.apply(null, xs) - M), y0 = Math.floor(Math.min.apply(null, ys) - M);
     return { x: x0, y: y0, w: Math.ceil(Math.max.apply(null, xs) + M) - x0, h: Math.ceil(Math.max.apply(null, ys) + M) - y0 };
 }
-function rpmZone(o) { return rgba('R', zoneBox(o), o, (S) => Art.rpmZone(S, Object.assign({ rpmMax: 8, redline: 7 }, o))); }
+function rpmZone(o, lim) {
+    const z = Object.assign({ rpmMax: 8, redline: 7 }, o), box = zoneBox(Object.assign({}, z, { redline: Warm.coldest(z.redline) }));
+    const red = typeof lim === 'number' && lim > 0 ? Math.min(z.redline, lim) : z.redline;
+    return rgba('R', box, o, (S) => Art.rpmZone(S, Object.assign({}, z, { redline: red })));
+}
 
 module.exports = { mask, band, veil, mapMask, backMask, bmwMask, rpmZone, zoneBox };

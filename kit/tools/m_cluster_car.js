@@ -209,7 +209,7 @@ const FES_RAW = { comfort: 'COMFORT', eco: 'ECO_PRO', sport: 'SPORT_DYNAMIC', sp
 const ENGINE_RAW = { diesel: 'DIESEL_DIREKTEINSPRITZUNG', petrol: 'BENZIN_DIREKTEINSPRITZUNG' };
 const car = {
     drive: 'stand',       // 'stand' | 'test' | 'manual'
-    speed: 0, rpm: 820, gear: 0, mspeed: 50, mrpm: 2000,
+    speed: 0, rpm: 820, gear: 0, mspeed: 50, mrpm: 2000, torque: 0,
     on: true, dataOk: true, fes: 'sportInd', engine: 'diesel',
     cc: [], ccNext: 101,  // aktive Check-Control-Meldungen { id, text, until }
     blinker: 0, lowBeam: true, highBeam: false, belt: true, fuel: 62, outside: 8, limit: 100,
@@ -326,7 +326,15 @@ function sendSlow() {
     if (car.on) car.coolant = Math.min(90, car.coolant + 0.15);
 }
 setInterval(sendSlow, 1000);
-let lastSpeedAt = 0, lastRpmAt = 0;
+let lastSpeedAt = 0, lastRpmAt = 0, lastTqAt = 0, tqSpeed = 0;
+/** Drehmoment (Nm, seit 1.9.0 für die Leistungskarte), grob: Volllastkurve des Motors mal Last aus der Beschleunigung */
+function torqueOf(rpm, accel) {
+    if (!(rpm > 600)) return 0;
+    const diesel = car.engine === 'diesel';
+    const full = diesel ? (rpm < 1750 ? 220 + (rpm - 600) * 0.157 : rpm <= 2500 ? 400 : Math.max(240, 400 - (rpm - 2500) * 0.08))
+        : (rpm < 1600 ? 250 + (rpm - 600) * 0.25 : rpm <= 4500 ? 500 : Math.max(380, 500 - (rpm - 4500) * 0.06));
+    return Math.round(full * Math.max(0, Math.min(1, 0.15 + accel / 10)));
+}
 function carTick() {
     const now = Date.now();
     driveSim.setRedline(car.engine === 'diesel' ? 4800 : 6900);
@@ -342,6 +350,13 @@ function carTick() {
     if (car.dataOk) {
         if (now - lastSpeedAt >= 22) { lastSpeedAt = now; const h = sig('de.bmw.infotainment.vehicle.Vehicle2').statusCarSpeed2; if (h) h({ speedVehicleCentreOfGravity: Math.round(car.speed / 0.015625) }); }
         if (now - lastRpmAt >= 50) { lastRpmAt = now; const h = sig('de.bmw.infotainment.vehicle.CDS').statusEngineSpeed2; if (h) h({ actualValueRPMEngineCrankshaft: Math.round(car.rpm * 4) }); }
+        // Drehmoment 10x je Sekunde (FES, wie Cockpit+ es liest: 0,5 Nm je Schritt, -1023,5 versetzt)
+        if (now - lastTqAt >= 100) {
+            const dt = (now - lastTqAt) / 1000, accel = lastTqAt ? (car.speed - tqSpeed) / dt : 0;
+            lastTqAt = now; tqSpeed = car.speed; car.torque = torqueOf(car.rpm, accel);
+            const h = sig('de.bmw.infotainment.drivingexcitement.FES').statusActualValueTorque2;
+            if (h) h({ actualValueTorqueCrankshaft: Math.round((car.torque + 1023.5) / 0.5) });
+        }
     }
     if (car.speed > 0) { car.odo += car.speed / 3.6 * 0.02 / 1000; car.range = Math.max(0, car.range - car.speed / 3.6 * 0.02 / 1000); }
 }
@@ -470,6 +485,10 @@ function action(a) {
         case 'accGap': car.acc.bars = car.acc.bars > 1 ? car.acc.bars - 1 : 4; sendAcc(); break;
         case 'accTarget': car.acc.target = !car.acc.target; sendAcc(); break;
         case 'oilCold': car.oil = 45; car.coolant = 50; break;
+        // Warmlauf (seit 1.9.0): Öl ganz kalt (Kaltstart) oder warm
+        case 'oilStart': car.oil = 15; car.coolant = 15; break;
+        case 'oilWarm': car.oil = 92; car.coolant = 90; break;
+        case 'oil': car.oil = Math.max(-20, Math.min(140, Number(v))); break;
         case 'tyreLow': car.tyres.rr = car.tyres.rr < 2 ? 2.4 : 1.6; break;
         case 'set': settings.set(a.key, a.v); break;
         case 'toggle': core.toggle(); say(settings.get('mode') === 'off' ? 'M-Anzeige im Kombi aus' : 'M-Anzeige im Kombi an: ' + Modes.wantedText(core.wanted())); break;

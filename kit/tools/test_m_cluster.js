@@ -1019,11 +1019,54 @@ check('Zusatzanzeigen (widgets.js): Schrift aus dem Kit, gekürzte Texte, Infoka
         [c.l2, c.l3].forEach((s) => assert(Wg.width(lab, s, Wg.PX.sub) <= 220, kk + ' zu breit: ' + s));
         assert(Wg.width(lab, c.foot, Wg.PX.foot) <= 220, kk + ' zu breit: ' + c.foot);
     });
-    const p = Wg.card('tpms', x);
-    assert(/VL 2,4/.test(p.l2) && /HR 1,6/.test(p.l3)); assert.strictEqual(p.l1, 'Druck prüfen');
-    assert.deepStrictEqual(p.c3, [1, 0.69, 0.13, 1], 'niedriger Druck hinten nicht gelb'); assert.notDeepStrictEqual(p.c2, p.c3, 'vorn gelb, obwohl nur hinten zu wenig');
-    x.info.tyres.rr = 2.3; assert.strictEqual(Wg.card('tpms', x).l1, 'In Ordnung');
+    // Reifendruck als Bild (seit 1.9.0): je Rad Wert und Zustand; grün, orange (unter 1,8 bar oder 0,3 bar unter dem
+    // Rad derselben Achse), rot (unter 1,5 bar), grau ohne Wert; darunter der schlimmste Zustand in Worten
+    const p = Wg.card('tpms', x), st = (o) => ['fl', 'fr', 'rl', 'rr'].map((kk) => o.tyres[kk].s).join(' ');
+    assert.deepStrictEqual(['fl', 'fr', 'rl', 'rr'].map((kk) => p.tyres[kk].v), ['2,4', '2,4', '2,3', '1,6']);
+    assert.strictEqual(st(p), 'ok ok ok low', 'Zustände: ' + st(p));
+    assert.strictEqual(p.l2, 'Druck prüfen'); assert.deepStrictEqual(p.c2, Wg.TP_COL.low); assert.strictEqual(p.l1, '', 'Zeile über dem Auto');
+    x.info.tyres.rr = 2.3; const pOk = Wg.card('tpms', x);
+    assert.strictEqual(pOk.l2, 'In Ordnung'); assert.strictEqual(st(pOk), 'ok ok ok ok'); assert.deepStrictEqual(pOk.c2, Wg.TP_COL.ok);
+    assert.strictEqual(Wg.tyreState(1.4, 2.4), 'alarm'); assert.strictEqual(Wg.tyreState(2.0, 2.3), 'low', 'schleichender Verlust');
+    assert.strictEqual(Wg.tyreState(2.1, 2.3), 'ok'); assert.strictEqual(Wg.tyreState(null, 2.3), 'none'); assert.strictEqual(Wg.tyreState(2.3, null), 'ok');
+    const pBad = Wg.card('tpms', Object.assign({}, x, { info: { tyres: { fl: 1.3, fr: 2.4, rl: null, rr: 2.4 } } }));
+    assert.strictEqual(pBad.l2, 'Druck zu niedrig'); assert.strictEqual(st(pBad), 'alarm ok none ok'); assert.strictEqual(pBad.tyres.rl.v, '–');
+    // grün, orange, rot wirklich so; die Farben unterscheidbar
+    const [g, o, r] = [Wg.TP_COL.ok, Wg.TP_COL.low, Wg.TP_COL.alarm];
+    assert(g[1] > g[0] && g[1] > g[2], 'nicht grün'); assert(o[0] > 0.9 && o[1] > 0.4 && o[1] < 0.75 && o[2] < 0.3, 'nicht orange'); assert(r[0] > 0.9 && r[1] < 0.35, 'nicht rot');
+    // Shader: GLSL ES 1.00, keine Namen des Renderers, vier Räder
+    ['u_tw', 'u_cfl', 'u_cfr', 'u_crl', 'u_crr', 'u_bd', 'u_bl', 'u_gl', 'gl_FragColor'].forEach((u) => assert(Wg.FS_TPMS.indexOf(u) >= 0, 'ohne ' + u));
+    assert(!/undefined|NaN|\$\{|#version|\bfor\s*\(/.test(Wg.FS_TPMS), 'JS-Rest im Shader');
+    Wg.RESERVED.forEach((u) => assert(!new RegExp('\\b' + u + '\\b').test(Wg.FS_TPMS), 'Name des Renderers ' + u));
+    assert((Wg.FS_TPMS.match(/\(/g) || []).length === (Wg.FS_TPMS.match(/\)/g) || []).length, 'Klammern');
+    assert.strictEqual((Wg.FS_TPMS.match(/o = tyre\(/g) || []).length, 4);
+    // Form: Werte auf Höhe der Achsen links und rechts neben dem Auto, nicht über den Rädern; Zustand darunter
+    const tsh = Wg.shape(p), P = Wg.TP, inner = Wg.BOX.w - 36;
+    assert.strictEqual(tsh.h, Wg.BOX.h);
+    assert.strictEqual(tsh.rows.tpFL + Wg.PX.mainSmall / 2, tsh.rows.tpCar + P.front); assert.strictEqual(tsh.rows.tpRR + Wg.PX.mainSmall / 2, tsh.rows.tpCar + P.rear);
+    const carX = (inner - P.w) / 2, wheelL = carX + P.w / 2 - P.ax - P.rw / 2 - 6, wheelR = carX + P.w / 2 + P.ax + P.rw / 2 + 6;
+    assert(tsh.cols.tpFL[0] + tsh.cols.tpFL[1] <= wheelL && tsh.cols.tpFR[0] >= wheelR, 'Werte über den Rädern: ' + JSON.stringify(tsh.cols));
+    assert(tsh.rows.sub >= tsh.rows.tpCar + P.h && tsh.rows.sub + Wg.PX.sub <= tsh.h - 8, 'Zustand nicht unter dem Auto');
+    ['2,4', '–', '6,5'].forEach((v) => assert(Wg.width(main, v, Wg.PX.mainSmall) <= P.val, 'Wert zu breit: ' + v));
+    ['Druck zu niedrig', 'Druck prüfen'].forEach((v) => assert(Wg.width(lab, v, Wg.PX.sub) <= inner, 'Zustand zu breit: ' + v));
     assert.strictEqual(Wg.card('off', x), null); assert.strictEqual(Wg.card('auto', {}), null);
+    // Leistung (seit 1.9.0): kW aus Drehmoment und Drehzahl, dazu Nm (als Balken, keine Zeilen); ohne Drehmoment keine
+    // Karte, nie automatisch
+    const pw = Wg.card('power', Object.assign({}, x, { torque: 300, rpm: 2000 }));
+    assert.deepStrictEqual([pw.kind, pw.head, pw.l1, pw.l2, pw.l3, pw.foot, Math.round(pw.kw), pw.nm], ['power', '', '', '', '', '', 63, 300]);
+    assert.strictEqual(Wg.card('power', Object.assign({}, x, { torque: -40, rpm: 3000 })).kw, 0, 'Schieben');
+    assert.strictEqual(Math.round(Wg.card('power', Object.assign({}, x, { torque: 520, rpm: 6500 })).kw), 354);
+    assert.strictEqual(Math.round(Wg.kwOf(400, 3342)), 140);
+    // Skala: nach Motor wie BMW (Diesel 400 Nm / 160 kW), wächst erst über 5 % mehr (auf 50)
+    assert.deepStrictEqual(Wg.pwrScale(5, null), { kw: 160, nm: 400 }); assert.deepStrictEqual(Wg.pwrScale(7, null), { kw: 300, nm: 550 });
+    assert.deepStrictEqual(Wg.pwrScale(5, { kw: 140, nm: 410 }), { kw: 160, nm: 400 }, '220d bleibt bei BMWs Skala');
+    assert.deepStrictEqual(Wg.pwrScale(5, { kw: 170, nm: 430 }), { kw: 200, nm: 450 });
+    assert.strictEqual(Wg.card('power', x), null, 'ohne Drehmoment');
+    assert.notStrictEqual(Wg.card('auto', Object.assign({}, x, { torque: 300, rpm: 2000 })).kind, 'power', 'automatisch Leistung');
+    assert(Wg.ORDER.indexOf('power') > Wg.ORDER.indexOf('temps'), 'BC-Taste blättert nicht zur Leistung');
+    const wr = JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8'));
+    assert(wr.settings.filter((it) => it.key === 'wRight')[0].options.some((op) => op[0] === 'power'), 'Infokarte rechts: Leistung fehlt');
+    assert.strictEqual(wr.signals['de.bmw.infotainment.drivingexcitement.FES'].statusActualValueTorque2, 'rs', 'Drehmoment nicht in signals');
     // Tempo: genau oder wie BMWs Tacho; 0 bleibt 0
     assert.strictEqual(Wg.shownSpeed(100, 'car'), 100); assert(Math.abs(Wg.shownSpeed(100, 'oem') - 104) < 1e-9); assert.strictEqual(Wg.shownSpeed(0, 'oem'), 0);
     // Lage: in den Instrumenten, ganz im Kartenfenster (8 px Rand), nie über Kontrollleuchten, der freien Mitte oder den
@@ -1057,9 +1100,14 @@ check('Zusatzanzeigen (widgets.js): Schrift aus dem Kit, gekürzte Texte, Infoka
     assert.deepStrictEqual(Wg.plateFor(L0, 3), { x: L0.plateS.x, y: L0.plateS.y, w: L0.plateS.w, h: L0.plateS.h });
     const p1 = Wg.plateFor(L0, 1), p2 = Wg.plateFor(L0, 2);
     assert(p1.x > p2.x && p2.x > L0.plateS.x && p1.x + p1.w === L0.plateS.x + L0.plateS.w, 'Platte wächst nicht mit den Ziffern');
-    // Infokarte so hoch wie ihr Inhalt (keine Lücke), höchstens so hoch wie in layout; Zeilen ohne Überlappung
+    // Infokarte (seit 1.9.0): festes Rechteck, größer als bis 1.8 (256 x 212) und vor allem nach oben gewachsen; jeder
+    // Inhalt passt hinein; Zeilen ohne Überlappung
+    assert.deepStrictEqual([L0.plateK.w, L0.plateK.h], [Wg.BOX.w, Wg.BOX.h]);
+    assert(Wg.BOX.w > 256 && Wg.BOX.h > 212, 'Karte nicht größer');
+    const cy0 = Gm.fwd([Gm.mx(Gm.C[0]), Gm.C[1]], 'R', { fit: { scale: 116, x: 0, y: 0 } })[1] + 24 * Gm.place('L', { fit: { scale: 116, x: 0, y: 0 } }).s / Gm.FIT.s;
+    assert(L0.plateK.y < Math.round(cy0) - 106 - 15 && L0.plateK.y + L0.plateK.h <= Math.round(cy0) + 106 + 10, 'nicht nach oben gewachsen: ' + JSON.stringify(L0.plateK));
     x.info.media.playing = true; x.info.media.src = 'cp';
-    const forms = ['media', 'trip', 'temps', 'tpms'].map((kk) => Wg.shape(Wg.card(kk, Object.assign({}, x, { oil: 60 }))));
+    const forms = ['media', 'trip', 'temps'].map((kk) => Wg.shape(Wg.card(kk, Object.assign({}, x, { oil: 60 }))));
     forms.forEach((sh) => {
         assert(sh.h <= L0.plateK.h, 'Karte höher als ihr Platz: ' + sh.h);
         const ys = Object.keys(sh.rows).map((n) => [sh.rows[n], sh.rows[n] + (n === 'bar' ? Wg.BAR_H : n === 'cover' ? Wg.COVER : Wg.PX[n === 'sub2' ? 'sub' : n])]).sort((a, b) => a[0] - b[0]);
@@ -1069,6 +1117,112 @@ check('Zusatzanzeigen (widgets.js): Schrift aus dem Kit, gekürzte Texte, Infoka
     delete x.info.media.src;
     const shM = Wg.shape(Wg.card('media', x)), shT = Wg.shape(Wg.card('trip', x));
     assert(shM.h < shT.h && shM.rows.sub2 === undefined && shM.rows.head === undefined && shM.rows.foot === shM.rows.sub + Wg.PX.sub + 2, 'Lücke in der Musikkarte: ' + JSON.stringify(shM));
+});
+check('Leistung wie BMWs Anzeige (seit 1.9.0): je ein geknicktes Band (Nm, kW) mit Außenkante, rot gefüllt, steigt und fällt, Spitze, Skala', () => {
+    // Shader: GLSL ES 1.00, keine Namen des Renderers, die Uniforms da
+    ['u_lv', 'u_pwh', 'u_lo', 'u_hi', 'u_tr', 'u_pk', 'u_ol', 'gl_FragColor'].forEach((u) => assert(Wg.FS_PWR.indexOf(u) >= 0, 'ohne ' + u));
+    // GLSL ES 1.00: keine Schleifen, keine Arrays, Zahlen mit Punkt
+    assert(!/\bfor\s*\(|\[\d|\b\d+\.\d+\.\d/.test(Wg.FS_PWR.replace(/precision[^;]*;/g, '')), 'GLSL');
+    assert(!/undefined|NaN|\$\{|#version/.test(Wg.FS_PWR), 'JS-Rest im Shader');
+    Wg.RESERVED.forEach((u) => assert(!new RegExp('\\b' + u + '\\b').test(Wg.FS_PWR), 'Name des Renderers ' + u));
+    assert((Wg.FS_PWR.match(/\(/g) || []).length === (Wg.FS_PWR.match(/\)/g) || []).length, 'Klammern');
+    // ein Balken je Wert, keine Segmente: die Füllung hängt nur am Wert, nicht an Stufen
+    assert(!/floor\(|fract\(|mod\(/.test(Wg.FS_PWR) && Wg.PWR.segs === undefined, 'Balken aus Segmenten');
+    assert(/clamp\(top - yb \+ 0\.5/.test(Wg.FS_PWR), 'Füllung nicht pixelgenau');
+    // Knick wie BMW: in der Mitte weiter rechts, so breit, dass Band, Kante und Skala in die Spalte passen
+    assert(Wg.PWR.dx > Wg.PWR.bw && Wg.PWR.x0 + Wg.PWR.dx + Wg.PWR.bw + Wg.PWR.lw < Wg.PWR.col, 'Knick passt nicht');
+    assert(Wg.PWR.h > 1.5 * (Wg.PWR.dx + Wg.PWR.bw), 'Band zu flach');
+    // Rot: unten dunkler, oben hell, beide mit viel Rot und wenig Grün/Blau
+    [Wg.PWR_COL.lo, Wg.PWR_COL.hi].forEach((c) => assert(c[0] > 0.45 && c[1] < 0.2 && c[2] < 0.15, 'nicht rot: ' + c));
+    assert(Wg.PWR_COL.hi[0] > Wg.PWR_COL.lo[0], 'oben nicht heller');
+    // Form: Skala oben rechts neben dem Band (auf Höhe des oberen Abschlusses), 0 unten rechts, Einheit darunter; passt
+    // in die Karte
+    const sh = Wg.shape({ kind: 'power' }), full = Wg.shape({ l2: 1, l3: 1, foot: 1, bar: 1 }), P = Wg.PWR;
+    const topLine = sh.rows.pwBars + P.m, botLine = topLine + P.h;
+    assert.strictEqual(sh.h, Wg.BOX.h, 'Bänder füllen die Karte nicht'); assert(full.h <= Wg.BOX.h);
+    assert(sh.rows.pwL <= topLine && sh.rows.pwL + P.labH >= topLine, 'Skala nicht am oberen Abschluss: ' + JSON.stringify(sh));
+    assert(sh.rows.pwL0 <= botLine && sh.rows.pwL0 + P.labH >= botLine, '0 nicht am unteren Abschluss');
+    assert(sh.rows.pwLu >= botLine + P.lw && sh.rows.pwLu + P.unitH <= sh.h, 'Einheit nicht unter dem Band');
+    assert(sh.cols.pwL[0] >= P.x0 + P.bw + P.lw && sh.cols.pwR[0] === P.col + sh.cols.pwL[0], 'Skala auf dem Band');
+    assert.deepStrictEqual(sh.cols.pwRu, [P.col + P.x0, P.col - P.x0]);
+    // Kombi mit Karte, Infokarte fest auf Leistung
+    const clk = { t: 7.5e6 };
+    const x = { speed: 50, rpm: 1500, torque: 100, oil: 95, coolant: 90, info: {} };
+    const { k, run } = kombiWith({ map: 'full', widgets: 'map', wSpeed: 'on', wRight: 'power', wPlate: 'soft', rpmMax: 6, redline: 5 }, clk, { extra: () => x });
+    k.show(true);
+    const cr = ClientMod.ClusterRender.last;
+    cr.hello(Object.assign({ hostLayers: true }, HELLO));
+    cr.emit('hosting', 'map', { state: 'live' });
+    const st = () => k.widgetState(), by = (op) => cr.msgs.filter((m) => m.op === op);
+    assert.strictEqual(st().card, 'power');
+    // links Nm, rechts kW wie BMW; Skala oben (Diesel 400 / 160), 0 unten
+    assert.strictEqual(st().texts.pwLu, 'Nm'); assert.strictEqual(st().texts.pwRu, 'kW'); assert.strictEqual(st().texts.main, undefined, 'Zeile über den Bändern');
+    assert.strictEqual(st().texts.pwL, '400'); assert.strictEqual(st().texts.pwR, '160');
+    assert.strictEqual(st().texts.pwL0, '0'); assert.strictEqual(st().texts.pwR0, '0');
+    const bars = k.wg.fx.pwBars, lv = () => by('uniform').filter((m) => m.ref === bars.ref && m.name === 'u_lv');
+    assert(cr.layers.get(bars.ref).o.visible === true, 'Balken nicht zu sehen');
+    // Vollgas: Bänder füllen sich schnell (nach wenigen Meldungen fast oben)
+    let t0 = lv().length;
+    for (let i = 0; i < 12; i++) { clk.t += 50; k.update({ speed: 60, rpm: 2500, torque: 400 }, 'live'); }
+    const up = st().power;
+    assert(up.nm > 0.85 && up.kw > 0.6, 'steigt zu langsam: ' + JSON.stringify(up));
+    assert(lv().length - t0 <= 12 && lv().length - t0 >= 4, 'u_lv ' + (lv().length - t0) + 'x');
+    // viele Meldungen in kurzer Zeit: höchstens alle 50 ms
+    t0 = lv().length;
+    for (let i = 0; i < 20; i++) { clk.t += 5; k.update({ speed: 60, rpm: 2500 + i * 10, torque: 380 - i * 5 }, 'live'); }
+    assert(lv().length - t0 <= 3, 'zu oft: ' + (lv().length - t0));
+    // Gas weg: fällt, die Spitze bleibt 1,5 s stehen und sinkt dann
+    const peak = st().power.peakNm;
+    for (let i = 0; i < 10; i++) { clk.t += 50; k.update({ speed: 60, rpm: 2000, torque: 0 }, 'live'); }
+    assert(st().power.nm < 0.05 && Math.abs(st().power.peakNm - peak) < 1e-9, 'Spitze nicht gehalten: ' + JSON.stringify(st().power));
+    for (let i = 0; i < 40; i++) { clk.t += 50; k.update({ speed: 60, rpm: 2000, torque: 0 }, 'live'); }
+    assert(st().power.peakNm < peak - 0.3, 'Spitze fällt nicht: ' + JSON.stringify(st().power));
+    // ruhig: kein neues u_lv, wenn sich nichts bewegt
+    for (let i = 0; i < 60; i++) { clk.t += 50; k.update({ speed: 60, rpm: 2000, torque: 0 }, 'live'); }
+    t0 = lv().length; for (let i = 0; i < 10; i++) { clk.t += 50; k.update({ speed: 60, rpm: 2000, torque: 0 }, 'live'); }
+    assert.strictEqual(lv().length, t0, 'u_lv ohne Bewegung');
+    // Skala wächst mit mehr Drehmoment als erwartet (nie zurück)
+    for (let i = 0; i < 10; i++) { clk.t += 50; k.update({ speed: 60, rpm: 4000, torque: 520 }, 'live'); }
+    assert(st().power.nm <= 1 && st().power.nm > 0.9, JSON.stringify(st().power));
+    assert.strictEqual(st().texts.pwL, '550', 'Skala Nm gewachsen'); assert.strictEqual(st().texts.pwR, '250', 'Skala kW gewachsen');
+    // andere Karte: Balken und Zahlen weg
+    k.opts = ((o0) => () => Object.assign(o0(), { wRight: 'trip' }))(k.opts);
+    x.info = { range: 400 }; run(600);
+    assert.strictEqual(st().card, 'trip'); assert.strictEqual(cr.layers.get(bars.ref).o.visible, false, 'Balken bei der Fahrt');
+    assert.strictEqual(st().texts.pwL, undefined);
+});
+check('Reifendruck als Bild (seit 1.9.0): Auto mit vier Rädern in Farbe, Werte daneben, Zustand darunter, Farben nur bei Änderung', () => {
+    const clk = { t: 7.7e6 };
+    const x = { speed: 50, oil: 95, coolant: 90, info: { tyres: { fl: 2.4, fr: 2.4, rl: 2.3, rr: 2.3 } } };
+    const { k, run } = kombiWith({ map: 'full', widgets: 'map', wSpeed: 'on', wRight: 'tpms', wPlate: 'soft' }, clk, { extra: () => x });
+    k.show(true);
+    const cr = ClientMod.ClusterRender.last;
+    cr.hello(Object.assign({ hostLayers: true }, HELLO));
+    cr.emit('hosting', 'map', { state: 'live' });
+    const st = () => k.widgetState(), car = k.wg.fx.tpCar;
+    const cols = () => cr.msgs.filter((m) => m.op === 'uniform' && m.ref === car.ref && /^u_c(fl|fr|rl|rr)$/.test(m.name));
+    assert.strictEqual(st().card, 'tpms');
+    assert.strictEqual(cr.layers.get(car.ref).o.visible, true, 'Auto nicht zu sehen');
+    assert.deepStrictEqual([st().texts.tpFL, st().texts.tpFR, st().texts.tpRL, st().texts.tpRR], ['2,4', '2,4', '2,3', '2,3']);
+    assert.strictEqual(st().texts.sub, 'In Ordnung'); assert.strictEqual(st().texts.main, undefined, 'Zeile über dem Auto');
+    assert.strictEqual(st().tyres, 'ok,ok,ok,ok');
+    const last = (u) => cols().filter((m) => m.name === u).pop().v;
+    assert.deepStrictEqual(last('u_crr'), Wg.TP_COL.ok);
+    // gleiche Werte: keine neuen Farben je Takt
+    const n0 = cols().length; run(2000); assert.strictEqual(cols().length, n0, 'Farben je Takt neu');
+    // hinten rechts verliert Luft: orange, Wert orange, Zustand "Druck prüfen"
+    x.info.tyres.rr = 1.7; run(600);
+    assert.deepStrictEqual(last('u_crr'), Wg.TP_COL.low); assert.deepStrictEqual(last('u_cfl'), Wg.TP_COL.ok);
+    assert.strictEqual(st().texts.sub, 'Druck prüfen'); assert.strictEqual(st().texts.tpRR, '1,7');
+    assert.deepStrictEqual(k.wg.el.tpRR.color, Wg.TP_COL.low); assert.deepStrictEqual(k.wg.el.tpRL.color, [1, 1, 1, 1]);
+    // platt: rot
+    x.info.tyres.rr = 1.1; run(600);
+    assert.deepStrictEqual(last('u_crr'), Wg.TP_COL.alarm); assert.strictEqual(st().texts.sub, 'Druck zu niedrig');
+    // andere Karte: Auto und Werte weg
+    k.opts = ((o0) => () => Object.assign(o0(), { wRight: 'trip' }))(k.opts);
+    x.info.range = 400; run(600);
+    assert.strictEqual(st().card, 'trip'); assert.strictEqual(cr.layers.get(car.ref).o.visible, false, 'Auto bei der Fahrt');
+    assert.strictEqual(st().texts.tpFL, undefined);
 });
 check('Kombi: Zusatzanzeigen nur mit Karte (Standard), Tempo höchstens alle 100 ms ohne Flackern, Balken je Pixel', () => {
     const clk = { t: 7e6 };
@@ -1081,8 +1235,8 @@ check('Kombi: Zusatzanzeigen nur mit Karte (Standard), Tempo höchstens alle 100
     const by = (op) => cr.msgs.filter((m) => m.op === op);
     assert.strictEqual(by('font').length, 3, 'Schriften: ' + by('font').length);
     by('font').forEach((m) => { assert.strictEqual(m.o.target, 'panel'); assert(Buffer.isBuffer(m.o.pixels) && m.o.pixels.length === m.o.w * m.o.h); assert(m.o.line > 0 && m.o.glyphs); });
-    // 7 Zeilen und Tempo, seit 1.8.7 dazu Wunschtempo und "LIM" des Tempomaten
-    assert.strictEqual(by('text').length, 9, 'Textebenen: ' + by('text').length);
+    // 7 Zeilen und Tempo, seit 1.8.7 dazu Wunschtempo und "LIM" des Tempomaten, seit 1.9.0 Skala, 0 und Einheiten der Leistung
+    assert.strictEqual(by('text').length, 19, 'Textebenen: ' + by('text').length);
     assert(by('text').every((m) => m.o.visible === false), 'Text sichtbar, bevor die Karte da ist');
     const textRef = (name) => { const s = k.wg.el[name]; return s && s.ref; };
     assert.strictEqual(k.widgetState().on, false, 'ohne Karte an');
@@ -1093,13 +1247,13 @@ check('Kombi: Zusatzanzeigen nur mit Karte (Standard), Tempo höchstens alle 100
     assert.strictEqual(st.texts.speed, '87'); assert.strictEqual(st.texts.unit, 'km/h'); assert.strictEqual(st.texts.main, 'Song'); assert.strictEqual(st.card, 'media');
     assert.strictEqual(st.texts.foot, '-3:00'); assert(!('gear' in st.texts) && !k.wg.el.gear, 'eigener Gang');
     assert.strictEqual(st.texts.head, undefined, 'Kopf über der Musik');
-    // Platte des Tempos für zwei Ziffern, Karte so hoch wie die Musik, mittig neben dem Tempo
+    // Platte des Tempos für zwei Ziffern; die Karte bleibt ihr festes Rechteck, die Musik mittig darin
     const L = Wg.layout(k.opts()), lastSet = (ref) => by('set').filter((m) => m.ref === ref && m.o.y !== undefined).pop();
     assert.strictEqual(k.wg.fx.plateS.r.x, Wg.plateFor(L, 2).x, 'Platte nicht auf zwei Ziffern');
     const shM = Wg.shape(Wg.card('media', x)), pk = k.wg.fx.plateK.r;
-    assert.strictEqual(pk.h, shM.h); assert(Math.abs(pk.y + pk.h / 2 - L.plateK.cy) <= 1, 'Karte nicht mittig');
-    assert.strictEqual(lastSet(k.wg.fx.plateK.ref).o.h, shM.h);
-    assert.strictEqual(k.wg.el.foot.r.y, pk.y + shM.rows.foot, 'Spielzeit nicht an ihrer Zeile');
+    assert.deepStrictEqual([pk.y, pk.h], [L.plateK.y, Wg.BOX.h], 'Platte nicht fest');
+    assert(!lastSet(k.wg.fx.plateK.ref) || lastSet(k.wg.fx.plateK.ref).o.h === Wg.BOX.h, 'Platte mit der Musik verkleinert');
+    assert.strictEqual(k.wg.el.foot.r.y, pk.y + Math.round((pk.h - shM.h) / 2) + shM.rows.foot, 'Spielzeit nicht an ihrer Zeile (Inhalt mittig)');
     // Balken: u_prog (keine Dauer-Animation im Renderer), neu nur je Pixel; nie u_p (auf iDrive 7 eine Matrix des Renderers)
     const bars = () => by('uniform').filter((m) => m.name === Wg.U_PROG && m.ref === k.wg.fx.bar.ref);
     assert.strictEqual(by('animate').filter((m) => m.o.name === Wg.U_PROG).length, 0, 'Balken als Dauer-Animation');
@@ -1295,7 +1449,8 @@ check('Infokarte mit Cover und Blättern mit der BC-Taste (widgets.js)', () => {
     assert.strictEqual(k.widgetState().cover, true); assert.strictEqual(k.widgetState().texts.head, undefined);
     const K = k.wg.fx.plateK.r;
     assert.strictEqual(k.wg.fx.cover.r.x, K.x + Math.round((K.w - C) / 2), 'Cover nicht mittig');
-    assert.strictEqual(k.wg.fx.cover.r.y, K.y + 12, 'Cover nicht oben in der Karte');
+    const shC = Wg.shape(Wg.card('media', x));
+    assert.strictEqual(k.wg.fx.cover.r.y, K.y + Math.round((K.h - shC.h) / 2) + 12, 'Cover nicht oben im Inhalt');
     const aligns = (name) => by('textStyle').filter((m) => m.ref === k.wg.el[name].ref && m.o.align).map((m) => m.o.align).pop();
     assert.deepStrictEqual([aligns('main'), aligns('sub'), aligns('foot')], ['center', 'center', 'right']);
     run(1500); assert.strictEqual(by('pixels').filter((m) => m.ref === ref).length, 1, 'Cover je Takt neu geschickt');
@@ -1344,19 +1499,16 @@ check('Übergänge der Zusatzanzeigen (seit 1.7.3): weich einblenden, neue Karte
     for (let i = 1; i < o.length; i++) assert(o[i] >= o[i - 1], 'Einblenden nicht stetig: ' + o.join(' '));
     assert.strictEqual(k.widgetState().moving, 0, 'Übergang endet nicht');
     assert(!q.some((t) => t.every === Wg.STEP_MS), 'Takt der Übergänge läuft weiter');
-    // neue Karte (BC-Taste): Inhalt ab SWAP_FROM, Platte wächst in Schritten auf ihre neue Höhe
-    const pk = W.fx.plateK, h0 = pk.d.h, n0 = opas(main).length;
+    // neue Karte (BC-Taste): Inhalt ab SWAP_FROM; die Platte bleibt (seit 1.9.0 ein festes Rechteck)
+    const pk = W.fx.plateK, n0 = opas(main).length, hs0 = cr.msgs.filter((m) => m.op === 'set' && m.ref === pk.ref && m.o.h !== undefined).length;
     x.info.bc++; run(Wg.TICK_MS);
-    const sh = Wg.shape(Wg.card('trip', x));
-    assert.strictEqual(k.widgetState().card, 'trip'); assert.strictEqual(pk.r.h, sh.h, 'Ziel der Platte');
+    assert.strictEqual(k.widgetState().card, 'trip'); assert.strictEqual(pk.r.h, Wg.BOX.h, 'Platte nicht fest');
     run(Wg.SWAP_MS + 100);
     o = opas(main).slice(n0);
     assert(o[0] === Wg.SWAP_FROM && o[o.length - 1] === 1 && o.length >= 4, 'neue Karte blendet nicht ein: ' + o.join(' '));
-    const hs = cr.msgs.filter((m) => m.op === 'set' && m.ref === pk.ref && m.o.h !== undefined).map((m) => m.o.h);
-    const mid = hs.filter((hh) => hh > Math.min(h0, sh.h) && hh < Math.max(h0, sh.h));
-    assert(mid.length >= 2 && hs[hs.length - 1] === sh.h, 'Platte springt: ' + hs.join(' '));
+    assert.strictEqual(cr.msgs.filter((m) => m.op === 'set' && m.ref === pk.ref && m.o.h !== undefined).length, hs0, 'Platte ändert die Höhe');
     const box = cr.msgs.filter((m) => m.op === 'uniform' && m.ref === pk.ref && m.name === 'u_box').pop().v;
-    assert.deepStrictEqual(box.slice(0, 2), [pk.r.w, sh.h], 'Rand der Platte passt nicht zur Höhe');
+    assert.deepStrictEqual(box.slice(0, 2), [pk.r.w, Wg.BOX.h], 'Rand der Platte passt nicht zur Höhe');
     // Werte, die sich ändern (Reichweite): kein Einblenden
     const n1 = opas(main).length; x.info.range = 405; run(Wg.TICK_MS + 300);
     assert.strictEqual(opas(main).length, n1, 'neue Zahl blendet ein');
@@ -1470,6 +1622,58 @@ check('Einzelheiten zum Abstandstempomaten (seit 1.8.6): Rohtext von FASuS und G
     const lines = [], lg = { info: (m) => lines.push(m), warn: (m) => lines.push('W ' + m) };
     A.run(lg, { readFile: (f, enc, cb) => cb(null, JSON.stringify(cat)) });
     assert(/^acc-suche: Einzelheiten/.test(lines[0]), lines[0]);
+    // seit 1.9.0 kurz: je Datentyp Kurzname und Werte (so steht im QR-Log, was displayXCC usw. sein kann)
+    cat.interfaces['de.bmw.dass.GapVehicleAhead'] = { GapVehicleAhead: { GapVehicleDrivingAhead: { dataRef: 'GapVehicleDrivingAheadWrapper' } } };
+    delete cat.interfaces['de.bmw.infotainment.fasus.FASuS'].big;
+    const V = A.values(JSON.stringify(cat)), vall = V.join(' | ');
+    assert(V.some((l) => /^DisplayDriverAssistenceSystemLongitudinalGuidanceWrapper: displayXCC, valueRequestSpeed, activeFunctionDriverAssistenceSystemLDM$/.test(l)), vall);
+    assert(V.some((l) => l === 'DisplayXCC: ACC_AKTIV, ACC_AUS'), 'Werte der Aufzählung: ' + vall);
+    assert(V.some((l) => l === 'ActiveFunctionDriverAssistenceSystemLDM: XCC_AKTIV, SLD_AKTIV'), vall);
+    assert(V.some((l) => /^GapVehicleDrivingAheadWrapper: gapVehicleDrivingAhead$/.test(l)), vall);
+    assert(!/Unused|\{/.test(vall) && V.length <= 40, 'kein Rohtext, kurz: ' + vall);
+    // run 'search': einmal gelesen, erst acc-werte, dann reifen-suche
+    const sl = [], reads = [];
+    A.run({ info: (m) => sl.push(m), warn: (m) => sl.push('W ' + m) }, { mode: 'search', readFile: (f, enc, cb) => { reads.push(f); cb(null, JSON.stringify(cat)); } });
+    assert.strictEqual(reads.length, 1, 'Katalog mehrmals gelesen');
+    const firstR = sl.findIndex((l) => /^reifen-suche: /.test(l));
+    assert(firstR > 0 && sl.slice(0, firstR).every((l) => /^acc-werte: /.test(l)) && sl.slice(firstR).every((l) => /^reifen-suche: /.test(l)), sl.join(' | '));
+    const bad = []; A.run({ info: (m) => bad.push(m), warn: (m) => bad.push('W ' + m) }, { mode: 'search', readFile: (f, enc, cb) => cb(null, 'kaputt') });
+    assert(bad.length === 1 && /kein JSON/.test(bad[0]), bad.join(' | '));
+});
+check('Suche nach Solldruck der Reifen (seit 1.9.0): ganze Schnittstelle TPMS mit Datentypen, andere Reifen-Treffer, run mit eigenem Präfix', () => {
+    const A = require(path.join(APP, 'accscan'));
+    const T = 'de.bmw.infotainment.tpmstypes.TPMSTypes.';
+    const cat = { version: 3, instanceIDs: { 'de.bmw.infotainment.vehicle.TPMS': ['1'] }, datatypes: {},
+        interfaces: {
+            'de.bmw.infotainment.vehicle.TPMS': { fields: [{ name: 'statusTyrePressure', dataRef: T + 'StatusTyrePressure' }, { name: 'statusTyrePressureTarget', dataRef: T + 'StatusTyrePressureTarget' }] },
+            'de.bmw.infotainment.vehicle.VehicleStatus': { fields: [{ name: 'statusRdcWarning', dataRef: 'uint8' }, { name: 'statusDoors', dataRef: 'uint8' }] },
+            'de.bmw.infotainment.media.Player': { fields: [{ name: 'title' }] } } };
+    cat.datatypes[T + 'StatusTyrePressure'] = { members: [{ name: 'actualValuePressureTyreFLH', dataRef: 'uint8' }] };
+    cat.datatypes[T + 'StatusTyrePressureTarget'] = { members: [{ name: 'targetValuePressureTyreFLH', dataRef: 'uint8' }, { name: 'state', dataRef: T + 'TyreState' }] };
+    cat.datatypes[T + 'TyreState'] = { values: ['OK', 'WARNUNG', 'PANNE'] };
+    cat.datatypes['de.bmw.other.Types.TireInflationMode'] = { values: ['RESET'] };
+    cat.datatypes['de.bmw.other.Types.Unrelated'] = { values: ['X'] };
+    const L = A.tyres(JSON.stringify(cat)), all = L.join(' | ');
+    assert(/^Reifen: 3 Schnittstellen, 5 Datentypen$/.test(L[0]), L[0]);
+    assert(L.some((l) => /^Roh de\.bmw\.infotainment\.vehicle\.TPMS: \{"fields"/.test(l)), all);
+    assert(L.some((l) => /^Instanzen de\.bmw\.infotainment\.vehicle\.TPMS: \["1"\]$/.test(l)), all);
+    assert(L.some((l) => /^Typ .*StatusTyrePressureTarget: .*targetValuePressureTyreFLH/.test(l)), 'Datentyp des Solldrucks: ' + all);
+    assert(L.some((l) => /^Typ .*TyreState: .*PANNE/.test(l)), 'Zustände (zweite Stufe): ' + all);
+    assert(L.some((l) => /^Felder de\.bmw\.infotainment\.vehicle\.TPMS: .*statusTyrePressureTarget/.test(l)), 'Felder: ' + all);
+    assert(L.some((l) => /^de\.bmw\.infotainment\.vehicle\.VehicleStatus: statusRdcWarning$/.test(l)), 'Treffer in anderer Schnittstelle: ' + all);
+    assert(L.some((l) => /^Typ de\.bmw\.other\.Types\.TireInflationMode/.test(l)), 'passender Datentyp: ' + all);
+    assert(!/Player|statusDoors|Unrelated/.test(all), 'Fehltreffer: ' + all);
+    assert(L.length <= 50 && L.every((l) => l.length <= 260), 'zu lang fürs QR-Log: ' + L.length);
+    delete cat.interfaces['de.bmw.infotainment.vehicle.TPMS'];
+    assert(A.tyres(JSON.stringify(cat)).some((l) => l === 'de.bmw.infotainment.vehicle.TPMS: nicht im Katalog'));
+    assert(/kein JSON/.test(A.tyres('kaputt')[0]));
+    const lines = [], lg = { info: (m) => lines.push(m), warn: (m) => lines.push('W ' + m) };
+    A.run(lg, { mode: 'tyres', readFile: (f, enc, cb) => cb(null, JSON.stringify(cat)) });
+    assert(lines.length && lines.every((l) => l.indexOf('reifen-suche: ') === 0), lines.join(' | '));
+    // die App sucht seit 1.9.0 beides (Werte des Tempomaten, Reifen), nach dem Start und alle 30 min wieder
+    const mainSrc = fs.readFileSync(path.join(APP, 'main.js'), 'utf8');
+    assert(/setTimeout\(\(\) => AccScan\.run\(log, \{ mode: 'search' \}\)/.test(mainSrc) && /setInterval\(\(\) => AccScan\.run\(log, \{ mode: 'search' \}\), AccScan\.SEARCH_MS\)/.test(mainSrc), 'main.js sucht nicht wiederholt');
+    assert.strictEqual(A.SEARCH_MS, 30 * 60 * 1000);
 });
 check('Abstandstempomat (seit 1.8.6): FASuS immer abonniert, jede Änderung ohne Zähler ins Protokoll, höchstens 60', () => {
     const { Acc, IF, FIELD, compact } = require(path.join(APP, 'acc'));
@@ -2180,6 +2384,67 @@ check('Kern: Karte überall nur bei weichem Grund (Fahrmodus/Einstellung), nie b
         assert(!h2['de.bmw.infotainment.KombiIF'] && !h2[Info.IF.hmi] && !h2[Info.IF.tpms], 'Zusatzanzeigen aus, trotzdem abonniert');
     } finally { Date.now = realNow; }
 });
+check('Warmlauf wie BMW M (seit 1.9.0): bei kaltem Öl gelb/roter Bereich und Schaltanzeige früher, Stufen von 250, nur neue Pixel', () => {
+    const W = require(path.join(APP, 'warm')), S = require(path.join(APP, 'shift'));
+    // Grenze: Diesel 5000 -> kalt 3750, Benziner 7000 -> 5250; bis 30 °C ganz unten, ab "Öl gilt als kalt unter" ganz oben
+    assert.strictEqual(W.coldest(5), 3.75); assert.strictEqual(W.coldest(7), 5.25); assert.strictEqual(W.coldest(8), 6);
+    [[5, 10, 3.75], [5, 30, 3.75], [5, 75, 5], [5, 110, 5], [7, 0, 5.25], [7, 75, 7]].forEach((c) => assert.strictEqual(W.limit(c[0], c[1], 75), c[2], JSON.stringify(c)));
+    // dazwischen in Vierteln, nie fallend; höheres coldOil: später warm; ohne Öltemperatur die volle Grenze
+    let prev = 0;
+    for (let t = -10; t <= 100; t += 0.5) {
+        const l = W.limit(5, t, 75);
+        assert(l * 4 === Math.round(l * 4) && l >= prev && l >= 3.75 && l <= 5, t + ' °C: ' + l);
+        prev = l;
+    }
+    assert(W.limit(5, 70, 90) < W.limit(5, 70, 75), 'coldOil ohne Wirkung');
+    assert.strictEqual(W.limit(5, null, 75), 5); assert.strictEqual(W.limit(5, NaN, 75), 5); assert.strictEqual(W.limit(5, 40, undefined), W.limit(5, 40, 75));
+    // Hysterese: an einer Stufe (34,5 °C) kein Hin und Her, erst 1,5 °C Änderung zählt
+    const w = new W.Warm(), o = { coldOil: 75 };
+    assert.strictEqual(w.at(34.4, 5, o), 3.75); assert.strictEqual(w.at(34.6, 5, o), 3.75); assert.strictEqual(w.at(36, 5, o), 4);
+    assert.strictEqual(w.at(34.6, 5, o), 4); assert.strictEqual(w.at(33, 5, o), 3.75);
+    assert.strictEqual(w.at(20, 5, { warm: 'off' }), 5); assert.strictEqual(w.at(null, 5, o), 5);
+    // Bild des Bereichs: immer so groß wie kalt, kalt mehr farbige Pixel; nie in einer freien Zone
+    [[6, 5], [8, 7], [5, 4], [7, 6]].forEach((c) => {
+        const oo = { rpmMax: c[0], redline: c[1], fit: { scale: 116, x: 0, y: 0 } }, hot = F.rpmZone(oo), cold = F.rpmZone(oo, W.coldest(c[1]));
+        assert.deepStrictEqual(hot.box, cold.box, c + ': anderes Rechteck');
+        const n = (z) => { let k = 0; for (let i = 3; i < z.pixels.length; i += 4) if (z.pixels[i] > 200) k++; return k; };
+        assert(n(cold) > n(hot) * 1.4, c + ': kalt kaum mehr Farbe (' + n(cold) + ' / ' + n(hot) + ')');
+        zonesNow().forEach((z) => assert(!overlap(z, cold.box), c + ': Bereich in Zone ' + z.name));
+    });
+    // Kombi: Diesel, Öl 20 °C -> Bild kalt beim Anlegen, Schaltanzeige ab 2250; warm geworden: neue Pixel, ab 3500
+    let oil = 20;
+    const clk = { t: 8e6 }, { k, logs } = kombiWith({ rpmMax: 6, redline: 5, shift: 'flash', coldOil: 75 }, clk, { oil: () => oil });
+    k.show(true);
+    const cr = ClientMod.ClusterRender.last;
+    cr.hello(HELLO);
+    const zone = k.refs.img.zone, zpx = () => cr.msgs.filter((m) => m.op === 'pixels' && m.ref === zone).length;
+    const opaque = () => { const p = cr.layers.get(zone).px; let c = 0; for (let i = 3; i < p.length; i += 4) if (p[i] > 200) c++; return c; };
+    const coldPx = opaque(), n0 = zpx(), lit = () => { const u = cr.msgs.filter((m) => m.op === 'uniform' && m.ref === k.refs.fx.S && m.name === 'u_lit'); return u.length ? u[u.length - 1].v[0] : 0; };
+    assert.strictEqual(k.shift.lim, 3.75, 'kalt: Grenze ' + k.shift.lim);
+    k.update({ speed: 40, rpm: 2600 }, 'live');
+    assert(lit() > 1, 'kalt bei 2600 keine Schaltanzeige: ' + lit());
+    k.update({ speed: 40, rpm: 2600 }, 'slow');
+    assert.strictEqual(zpx(), n0, 'ohne neue Stufe neue Pixel');
+    oil = 90; k.update({ speed: 40, rpm: 2600 }, 'slow');
+    assert.strictEqual(k.shift.lim, 5); assert.strictEqual(zpx(), n0 + 1, 'warm: keine neuen Pixel');
+    assert(opaque() < coldPx, 'warm nicht weniger Farbe');
+    assert(lit() === 0, 'warm bei 2600 noch Schaltanzeige: ' + lit());
+    assert(logs.some((l) => /Warmlauf vorbei: rot ab 5000 U\/min \(Öl 90 °C\)/.test(l)), logs.filter((l) => /Warmlauf/.test(l)).join(' | '));
+    // gleiches Rechteck, kein neues Anlegen
+    assert.strictEqual(cr.msgs.filter((m) => m.op === 'image').length, 2, 'Bildebenen neu angelegt');
+    // Einstellung aus: volle Grenze auch kalt
+    oil = 20; const o0 = k.opts; k.opts = () => Object.assign(o0(), { warm: 'off' }); k.update({ speed: 40, rpm: 2600 }, 'slow');
+    assert.strictEqual(k.shift.lim, 5, 'trotz Einstellung aus');
+    // ohne Öltemperatur (kein Signal): wie bisher
+    const clk2 = { t: 9e6 }, r2 = kombiWith({ rpmMax: 6, redline: 5 }, clk2);
+    r2.k.show(true); ClientMod.ClusterRender.last.hello(HELLO);
+    assert.strictEqual(r2.k.shift.lim, 5);
+    // Einstellungen in app.json: warm (an/aus) und coldOil auch ohne Zusatzanzeigen
+    const app = JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8')), it = (key) => app.settings.filter((x) => x.key === key)[0];
+    assert(it('warm') && it('warm').default === 'on' && it('warm').options.map((x) => x[0]).join() === 'on,off', 'Einstellung warm');
+    assert(it('coldOil') && !it('coldOil').when && it('coldOil').default === 75, 'coldOil nur mit Zusatzanzeigen');
+    assert.strictEqual(S.state(2250, 3.75, 'flash', 0).lit, 0); assert(S.state(2400, 3.75, 'flash', 0).lit > 0.5);
+});
 check('Schaltanzeige (seit 1.8.0): Felder je Drehzahl und Einstellung, Lage unter dem Emblem, freie Mitte darunter', () => {
     const S = require(path.join(APP, 'shift')), E = require(path.join(APP, 'emblem'));
     const off = { lit: 0, red: 0, on: 1 };
@@ -2367,9 +2632,10 @@ check('Kern: nur echte Daten, Check-Control, Modus, eingefrorene Drehzahl, Auto 
         now += 100;
         assert.strictEqual(shown(), false, 'Demo-Daten im Kombi');
         host.settings.set('demo', 'off');
-        // Zeiger: nur Tempo und Drehzahl; Öl, Reichweite usw. nur für die Zusatzanzeigen (extra), nie die Navigation
+        // Zeiger: nur Tempo und Drehzahl, dazu (seit 1.9.0) das Drehmoment für die Leistungsbalken; Öl, Reichweite usw. nur
+        // für die Zusatzanzeigen (extra), nie die Navigation
         const s = core.snapshot();
-        assert.deepStrictEqual(Object.keys(s).sort(), ['demo', 'rpm', 'speed']);
+        assert.deepStrictEqual(Object.keys(s).sort(), ['demo', 'rpm', 'speed', 'torque']);
         assert(!handlers['de.bmw.infotainment.navigation.guiding.Guidance'], 'unnötige Signale abonniert');
         assert(handlers['de.bmw.infotainment.KombiIF'] && handlers['de.bmw.infotainment.KombiIF'].statusRangeTankStatus, 'Zusatzanzeigen (Standard an): KombiIF nicht abonniert');
         assert.deepStrictEqual(core.opts().fit, { scale: 116, x: 0, y: 0 });

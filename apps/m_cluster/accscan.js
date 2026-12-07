@@ -21,8 +21,14 @@
  *
  *   scan(text)          -> [Zeilen] (ohne "acc-suche: "), die breite Suche (1.8.5)
  *   detail(text)        -> [Zeilen], Rohtext der gefundenen Schnittstellen und ihrer Datentypen (seit 1.8.6)
+ *   values(text|ctx)    -> [Zeilen], kurz (seit 1.9.0): je Datentyp, auf den FASuS und GapVehicleAhead verweisen
+ *                       (zwei Stufen), seine Teile bzw. die Werte der Aufzählung (etwa die von displayGapInformation)
+ *   tyres(text|ctx)     -> [Zeilen], Suche nach Solldruck und Zustand der Reifen (seit 1.9.0): Rohtext von
+ *                       de.bmw.infotainment.vehicle.TPMS mit seinen Datentypen, dazu andere Schnittstellen und Datentypen,
+ *                       deren Name oder Felder nach Reifen klingen
  *   run(log, opts)      liest die Datei (opts.file, Standard CATALOG, MK_SOMEIP_CATALOG; opts.readFile für Tests) und schreibt
- *                       detail() ins Protokoll (opts.mode 'scan': die breite Suche); wirft nie
+ *                       detail() ins Protokoll (opts.mode 'scan': die breite Suche; 'tyres': die Reifen, Zeilen
+ *                       "reifen-suche: ..."; 'search': einmal gelesen values() als "acc-werte: ..." und tyres()); wirft nie
  *
  * Node 8: kein ?., ??, Objekt-Spread.
  */
@@ -161,10 +167,11 @@ function rawLines(head, node, n, out) {
     }
     if (at < raw.length) out.push('  … (' + (raw.length - at) + ' Zeichen mehr)');
 }
-function detail(text) {
+// Katalog lesen und für describe() vorbereiten; ein Text bei Fehler
+function context(text) {
     let db;
-    try { db = JSON.parse(text); } catch (e) { return ['Katalog kein JSON: ' + (e && e.message)]; }
-    if (!db || typeof db !== 'object') return ['Katalog leer'];
+    try { db = JSON.parse(text); } catch (e) { return 'Katalog kein JSON: ' + (e && e.message); }
+    if (!db || typeof db !== 'object') return 'Katalog leer';
     const ifs = collect(db.interfaces || db), types = collect(db.datatypes || {}), tnames = Object.keys(types);
     const byShort = {};
     tnames.forEach((n) => { const k = short(n); (byShort[k] || (byShort[k] = [])).push(n); });
@@ -181,12 +188,15 @@ function detail(text) {
         }
         return out;
     };
-    const lines = ['Einzelheiten: ' + Object.keys(ifs).length + ' Schnittstellen, ' + tnames.length + ' Datentypen'];
-    const seen = {};
-    DETAIL.forEach((name) => {
+    return { db, ifs, types, tnames, refs, seen: {} };
+}
+// Rohtext einer Schnittstelle, ihr Eintrag in instanceIDs und die Datentypen, auf die sie verweist (zwei Stufen)
+function describe(name, ctx, lines, rawN) {
+    const db = ctx.db, ifs = ctx.ifs, types = ctx.types, refs = ctx.refs, seen = ctx.seen;
+    {
         const f = ifs[name];
         if (!f) { lines.push(name + ': nicht im Katalog'); return; }
-        rawLines('Roh ' + name + ': ', f.node, RAW_LINES, lines);
+        rawLines('Roh ' + name + ': ', f.node, rawN || RAW_LINES, lines);
         const ids = db.instanceIDs;
         if (ids && typeof ids === 'object') {
             let inst = Array.isArray(ids) ? ids.filter((x) => JSON.stringify(x).indexOf(name) >= 0) : ids[name];
@@ -206,21 +216,93 @@ function detail(text) {
             });
             level = next;
         }
-    });
+    }
+}
+function detail(text) {
+    const ctx = context(text);
+    if (typeof ctx === 'string') return [ctx];
+    const lines = ['Einzelheiten: ' + Object.keys(ctx.ifs).length + ' Schnittstellen, ' + ctx.tnames.length + ' Datentypen'];
+    DETAIL.forEach((name) => describe(name, ctx, lines));
     if (lines.length > DETAIL_LINES) { const n = lines.length - DETAIL_LINES + 1; lines.length = DETAIL_LINES - 1; lines.push('… ' + n + ' Zeilen mehr'); }
+    return lines;
+}
+
+/* ---------- Reifen (seit 1.9.0) ----------
+ * BMW zeigt im Fahrzeugstatus je Rad Ist- und Solldruck. Die App liest bisher nur TPMS.statusTyrePressure (die vier
+ * Istwerte, im Auto 2,1/2,1/2,2/2,2 bar). Wo der Solldruck und die Warnung je Rad stehen, ist nirgends öffentlich:
+ * tyres() schreibt die ganze Schnittstelle TPMS (Felder, Datentypen) und alles andere, was nach Reifen klingt. */
+const TYRE_IF = 'de.bmw.infotainment.vehicle.TPMS';
+const TYRE = /tyre|tire|reifen|rdc|tpms|inflation|solldruck|targetpressure|pressuretarget|nominalpressure|pressurenominal|setpressure|pressureset/i;
+const TYRE_RAW = 8, TYRE_LINES = 50;
+function tyres(text) {
+    const ctx = typeof text === 'string' ? context(text) : text;
+    if (typeof ctx === 'string') return [ctx];
+    const ifs = ctx.ifs, names = Object.keys(ifs).sort();
+    const lines = ['Reifen: ' + names.length + ' Schnittstellen, ' + ctx.tnames.length + ' Datentypen'];
+    describe(TYRE_IF, ctx, lines, TYRE_RAW);
+    if (ifs[TYRE_IF]) wrap('Felder ' + TYRE_IF + ': ', fields(ifs[TYRE_IF], false), lines);
+    // andere Schnittstellen: Name passt (alle Felder) oder Felder passen (nur die)
+    names.forEach((n) => {
+        if (n === TYRE_IF) return;
+        const own = TYRE.test(short(n));
+        const fl = own ? fields(ifs[n], false) : Object.keys(ifs[n].parts).filter((p) => p.split('.').length <= 2 && TYRE.test(p)).slice(0, FIELDS);
+        if (!own && !fl.length) return;
+        wrap(n + ': ', fl, lines);
+    });
+    // Datentypen, deren Name passt, mit ihren Teilen (die von TPMS stehen schon oben)
+    ctx.tnames.filter((n) => TYRE.test(short(n)) && !ctx.seen[n]).sort().forEach((n) => wrap('Typ ' + n + ': ', fields(ctx.types[n], false), lines));
+    if (lines.length > TYRE_LINES) { const n = lines.length - TYRE_LINES + 1; lines.length = TYRE_LINES - 1; lines.push('… ' + n + ' Zeilen mehr'); }
+    return lines;
+}
+
+/* ---------- Werte des Tempomaten, kurz (seit 1.9.0) ----------
+ * Die Einzelheiten von 1.8.6 (Rohtext, bis 110 Zeilen) standen nie im QR-Log: es nimmt nur das Ende des Protokolls
+ * (128 kB, 8 Seiten), und 20 s nach dem Start war zu früh. Offen ist vor allem, welcher Wert von displayGapInformation
+ * "Fahrzeug davor" meldet: values() schreibt je verwiesenem Datentyp nur seinen Kurznamen und seine Teile/Werte. */
+const VALUE_LINES = 40;
+function values(text) {
+    const ctx = typeof text === 'string' ? context(text) : text;
+    if (typeof ctx === 'string') return [ctx];
+    const lines = [], seen = {};
+    DETAIL.forEach((name) => {
+        const f = ctx.ifs[name];
+        if (!f) { lines.push(short(name) + ': nicht im Katalog'); return; }
+        let level = ctx.refs(JSON.stringify(f.node));
+        if (!level.length) wrap(short(name) + ': ', fields(f, false), lines);
+        for (let d = 0; d < 2 && level.length; d++) {
+            const next = [];
+            level.forEach((t) => {
+                if (seen[t]) return;
+                seen[t] = true;
+                wrap(short(t) + ': ', fields(ctx.types[t], false), lines);
+                ctx.refs(JSON.stringify(ctx.types[t].node)).forEach((r) => { if (!seen[r] && next.indexOf(r) < 0) next.push(r); });
+            });
+            level = next;
+        }
+    });
+    if (lines.length > VALUE_LINES) { const n = lines.length - VALUE_LINES + 1; lines.length = VALUE_LINES - 1; lines.push('… ' + n + ' Zeilen mehr'); }
     return lines;
 }
 
 function run(log, opts) {
     const file = (opts && opts.file) || CATALOG, read = (opts && opts.readFile) || fs.readFile;
+    const mode = opts && opts.mode, tag = mode === 'tyres' || mode === 'search' ? 'reifen-suche: ' : 'acc-suche: ';
     try {
         read(file, 'utf8', (e, text) => {
             try {
-                if (e) { log.info('acc-suche: Katalog nicht lesbar (' + file + '): ' + (e.code || e.message)); return; }
-                ((opts && opts.mode === 'scan') ? scan(text) : detail(text)).forEach((l) => log.info('acc-suche: ' + l));
-            } catch (x) { log.warn('acc-suche: ' + (x && x.stack || x)); }
+                if (e) { log.info(tag + 'Katalog nicht lesbar (' + file + '): ' + (e.code || e.message)); return; }
+                if (mode === 'search') {
+                    // einmal lesen, beides schreiben: erst die Werte des Tempomaten, dann die Reifen
+                    const ctx = context(text);
+                    if (typeof ctx === 'string') { log.info(tag + ctx); return; }
+                    values(ctx).forEach((l) => log.info('acc-werte: ' + l));
+                    tyres(ctx).forEach((l) => log.info('reifen-suche: ' + l));
+                    return;
+                }
+                (mode === 'scan' ? scan(text) : mode === 'tyres' ? tyres(text) : detail(text)).forEach((l) => log.info(tag + l));
+            } catch (x) { log.warn(tag + (x && x.stack || x)); }
         });
-    } catch (e) { log.warn('acc-suche: ' + (e && e.stack || e)); }
+    } catch (e) { log.warn(tag + (e && e.stack || e)); }
 }
 
-module.exports = { scan, detail, run, hit, CATALOG, DETAIL };
+module.exports = { scan, detail, values, tyres, run, hit, CATALOG, DETAIL, TYRE_IF, TYRE, SEARCH_MS: 30 * 60 * 1000 };

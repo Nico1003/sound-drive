@@ -54,8 +54,9 @@ const Ui = require('./ui');
 const { Info } = require('./info');
 const { Acc } = require('./acc');
 const AccScan = require('./accscan');
+const Warm = require('./warm');
 
-const VERSION = '1.8.7';
+const VERSION = '1.9.0';
 const FES = 'de.bmw.infotainment.drivingexcitement.FES';
 const CCM = 'de.bmw.infotainment.checkcontrol.CheckControlMaster';
 const STALE_MS = 2500;
@@ -120,6 +121,8 @@ function makeCore(host) {
             coldOil: Number(settings.get('coldOil')) || 75,
             // Abstandstempomat (seit 1.8.7, acc.js): unter dem Digitaltempo und als Marke am Tacho; 'off' weder noch
             acc: settings.get('acc') === 'off' ? 'off' : 'on',
+            // Warmlauf wie BMW M (seit 1.9.0, warm.js): bei kaltem Öl gelb/roter Bereich und Schaltanzeige früher
+            warm: settings.get('warm') === 'off' ? 'off' : 'on',
             // Feinjustage der Einpassung auf BMWs Bögen (Standard: vermessen)
             fit: { scale: Number(settings.get('fitScale')) || 116, x: Number(settings.get('fitX')) || 0, y: Number(settings.get('fitY')) || 0 },
         };
@@ -131,8 +134,8 @@ function makeCore(host) {
     let rpmAt = 0;
     const now = () => Date.now();
 
-    // temps nur für die Zusatzanzeigen (Öl/Wasser); den Gang zeigt BMW selbst
-    const car = new Car(host, ['speed', 'rpm', 'condition', 'temps'], {
+    // temps für die Zusatzanzeigen (Öl/Wasser) und den Warmlauf, torque für die Leistungskarte; den Gang zeigt BMW selbst
+    const car = new Car(host, ['speed', 'rpm', 'condition', 'temps', 'torque'], {
         [FES]: { statusFESVehicleDynamicSwitchHMI: (v) => { if (drive.set(v && typeof v === 'object' ? v.actualValueModeDrivingExperience : v)) { eff.at = now(); log.info('Fahrmodus: ' + (drive.mode ? Modes.NAMES[drive.mode] : 'unbekannt')); decide(); } } },
         [CCM]: { basicList: (v) => checkControl(v) },
         [Engine.SIGNAL[0]]: engine.handlers(),
@@ -150,11 +153,13 @@ function makeCore(host) {
         kombi.reconfigure();
     });
 
-    /** Kurz für die Karte: "rot ab 5000 · Diesel erkannt" */
+    /** Kurz für die Karte: "rot ab 5000 · Diesel erkannt"; im Warmlauf (seit 1.9.0) "rot ab 3750 (Öl 42 °C) · ..." */
     function scaleSub() {
         const s = scaleOf(engine), mode = settings.get('engine') || 'auto', det = engine.detected();
         const why = mode !== 'auto' ? ENGINE_NAME[engine.profile()] + ' (eingestellt)' : det ? ENGINE_NAME[det] + ' erkannt' : 'Motor noch unbekannt';
-        return 'rot ab ' + Math.round(s.redline * 1000) + ' · ' + why;
+        const d = car.data(), o = opts(), lim = d.demo || o.warm === 'off' ? s.redline : Warm.limit(s.redline, d.oil, o.coldOil);
+        const warm = lim < s.redline ? ' (Öl ' + Math.round(d.oil) + ' °C)' : '';
+        return 'rot ab ' + Math.round(lim * 1000) + warm + ' · ' + why;
     }
     /** Für die Anzeige: welche Skala und warum */
     function engineInfo() {
@@ -201,7 +206,7 @@ function makeCore(host) {
     /** Stand zum Zeichnen (live oder Demo für den Bildschirm) */
     function snapshot() {
         const d = car.data();
-        return { demo: !!d.demo, speed: d.speed || 0, rpm: d.rpm || 0 };
+        return { demo: !!d.demo, speed: d.speed || 0, rpm: d.rpm || 0, torque: d.demo ? null : d.torque };
     }
 
     /* Musik, Fahrt, Außentemperatur, Reifendruck für die Zusatzanzeigen: abonniert erst, wenn sie an sind */
@@ -214,7 +219,7 @@ function makeCore(host) {
     function extra() {
         const d = car.data();
         if (d.demo) return { info: info.data() };
-        return { speed: d.speed, oil: d.oil, coolant: d.coolant, info: info.data(), acc: acc.state() };
+        return { speed: d.speed, rpm: d.rpm, torque: d.torque, oil: d.oil, coolant: d.coolant, info: info.data(), acc: acc.state() };
     }
 
     /* Ob das Kombi die M-Anzeige zeigt, und warum nicht; alone: nur die Waze-Karte in BMWs Anzeige (map "always") */
@@ -260,7 +265,9 @@ function makeCore(host) {
         kombi.show(show, show || soft, show && !was ? introKind() : null);
     }
 
-    const kombi = new Kombi({ log, app: 'm_cluster', opts, cacheDir: host.dataDir, extra, acc: () => acc.state() });
+    const kombi = new Kombi({ log, app: 'm_cluster', opts, cacheDir: host.dataDir, extra, acc: () => acc.state(),
+        // Öltemperatur für den Warmlauf (nur echte Daten)
+        oil: () => { const d = car.data(); return d.demo ? null : d.oil; } });
     // Tempomat geändert: Marke am Tacho und Zeile unter dem Digitaltempo gleich nachziehen (nicht erst im Takt)
     acc.onChange = () => kombi.accNow();
     // BC-Taste gedrückt oder neues Cover: die Infokarte gleich nachziehen (nicht erst im Takt)
@@ -269,7 +276,7 @@ function makeCore(host) {
     setTimeout(() => { try { kombi.prepare(); } catch (e) { log.warn('Kombi vorbereiten: ' + e.message); } }, 1500);
     function changed(kind) {
         if (state.show) kombi.update(snapshot(), kind || 'live');
-        else if (state.alone) kombi.widgetSpeed(snapshot().speed);
+        else if (state.alone) { const s = snapshot(); kombi.widgetSpeed(s.speed, s); }
     }
     // Testbild: 10 s die ganze Fläche der App schwarz (zeigt, was sie abdeckt)
     function test() {
@@ -332,9 +339,13 @@ function makeCore(host) {
     setInterval(() => { try { decide(); if (state.show) kombi.update(snapshot(), 'slow'); } catch (e) { log.warn('Takt: ' + (e && e.stack || e)); } }, 250);
     decide();
     log.info('M Kombi ' + VERSION + ' läuft');
-    // Katalog des Head Units (seit 1.8.4, nur Protokoll): einmal 20 s nach dem Start; seit 1.8.6 die Einzelheiten der
-    // gefundenen Schnittstellen des Tempomaten (accscan.detail), nicht mehr die breite Suche
-    { const t = setTimeout(() => AccScan.run(log), 20000); if (t && t.unref) t.unref(); }
+    // Katalog des Head Units (seit 1.8.4, nur Protokoll). Seit 1.9.0 kurz die Werte des Tempomaten (accscan.values, etwa
+    // displayGapInformation) und die Suche nach dem Solldruck der Reifen (accscan.tyres), 20 s nach dem Start und dann
+    // alle 30 min wieder: das QR-Log nimmt nur das Ende des Protokolls, die Zeilen vom Start fielen bisher heraus
+    {
+        const t = setTimeout(() => AccScan.run(log, { mode: 'search' }), 20000); if (t && t.unref) t.unref();
+        const iv = setInterval(() => AccScan.run(log, { mode: 'search' }), AccScan.SEARCH_MS); if (iv && iv.unref) iv.unref();
+    }
     return { car, kombi, state, opts, snapshot, extra, info, acc, test, decide, engine, engineInfo, scaleSub, drive, toggle, learn, chooseMode, playIntro, cycle, wanted: () => Modes.wanted(settings) };
 }
 

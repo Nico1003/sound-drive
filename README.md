@@ -231,7 +231,7 @@ oder „Overlay-Mix: verbunden“ stehen. Wenn nicht, **Audio-Diagnose** öffnen
 |---|---|
 | Sound Drive (App) | 1.2.2 |
 | Sound Drive Audio (Tool) | 1.2.2 |
-| M Kombi (App) | 1.8.7 |
+| M Kombi (App) | 1.9.0 |
 | Cluster-Renderer (M Kombi) | 0.9.1003 |
 | Maps on cluster (M Kombi) | 0.15.1002 |
 | Fahrstil-Coach (App) | 1.0.3 |
@@ -240,6 +240,16 @@ oder „Overlay-Mix: verbunden“ stehen. Wenn nicht, **Audio-Diagnose** öffnen
 zurückhaltend, Vollgas oben, Schub leiser). Ausgebaut sind wieder Begrenzer mit Vorschau, Boxenschutz, Klapperfrequenz,
 Resonanz-Suche, Motorordnungen, Rauigkeit und Schalteffekt; der Lautstärkeknopf gleicht wieder wie bis 1.1.3 im Player
 aus. Am PC gemessen ist Power Four bei Vollgas so laut wie 1.1.3, bei Teillast 2–3 dB leiser. Im Auto noch nicht geprüft.
+
+**M Kombi 1.9.0:** Warmlauf wie bei BMW M: bei kaltem Öl beginnen der gelbe und der rote Bereich am Drehzahlmesser
+früher (Diesel bis 30 °C ab 3750 statt 5000 U/min) und wandern mit dem Warmwerden in Schritten von 250 U/min nach
+oben, die Schaltanzeige folgt (Einstellung „Warmlauf wie BMW M“, Ende bei „Öl gilt als kalt unter“). Neu ist auch die
+Infokarte **Leistung** wie BMWs Sportanzeige: Nm und kW in BMWs Form, als geknickte Bänder mit Skala, die sich stufenlos
+rot mit der Leistung füllen (aus dem Drehmoment des Motors; fest wählbar oder mit der BC-Taste). Die Infokarte rechts
+ist größer und nach oben gewachsen, ein festes Rechteck für alle Karten. Der Reifendruck ist jetzt ein Bild: das Auto
+von oben mit vier Rädern in Grün, Orange oder Rot und dem Druck daneben; eine Suche im Katalog des Head Units schreibt
+ins QR-Log, wo BMW den Solldruck der Reifen ablegt, und welche Werte der Tempomat für „Fahrzeug davor“ kennt (alle
+30 min wiederholt, damit es im QR-Log ankommt). Im Auto noch nicht geprüft.
 
 **M Kombi 1.8.7:** der Abstandstempomat ist zu sehen. Unter dem Digitaltempo über der Karte stehen wie bei BMW das
 Auto davor mit den Strichen der Abstandsstufe und das Wunschtempo, grün solange er regelt, grau unterbrochen, „LIM“

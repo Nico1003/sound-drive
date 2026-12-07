@@ -6,7 +6,10 @@
  *     wirklich läuft, denn nur dann deckt sie BMWs eigenes Digitaltempo ab (sonst stünde es doppelt da);
  *   - gegenüber im Drehzahlmesser eine Infokarte (dort, wo BMW sein Widget rechts hat): Musik mit Titel, Interpret,
  *     Spielzeit, Fortschritt und (seit 1.7.2) dem Albumcover; Fahrt mit Reichweite, Verbrauch und Schnitt; Öl- und
- *     Wassertemperatur; Reifendruck. Die BC-Taste am Blinkerhebel blättert weiter (Einstellung wBc; _next).
+ *     Wassertemperatur; Reifendruck; seit 1.9.0 Leistung in der Form von BMWs Nm/kW-Anzeige: zwei geknickte Bänder
+ *     (links Nm, rechts kW aus Drehmoment und Drehzahl) mit Außenkante, Strichen und Skala, stufenlos rot gefüllt, mit
+ *     Spitzenmarke (power(), bis zu 30x je Sekunde; BMWs eigene Nm/kW
+ *     verschwinden im Comfort mit der M-Anzeige). Die BC-Taste am Blinkerhebel blättert weiter (Einstellung wBc; _next).
  *   - seit 1.8.7 unter dem Digitaltempo der Abstandstempomat wie bei BMW (acc.js): das Auto davor mit den Strichen der
  *     gewählten Abstandsstufe und rechts daneben das Wunschtempo; grün, solange er regelt, grau unterbrochen; das Auto
  *     grün, wenn ein Fahrzeug davor erkannt ist. Beim Begrenzer "LIM" und das Tempo. Die Platte des Tempos wächst
@@ -47,7 +50,7 @@ const SHOW_MS = 320;         // Anzeigen erscheinen
 const SWAP_MS = 260;         // neue Karte, neuer Titel, neues Cover
 const SWAP_FROM = 0.1;       // ab dieser Deckkraft blendet der neue Inhalt ein
 const GROW_MS = 200;         // Platte des Tempos bei 9 <-> 10 <-> 100 km/h
-const CARD = ['head', 'main', 'sub', 'sub2', 'foot', 'bar', 'cover'];
+const CARD = ['head', 'main', 'sub', 'sub2', 'foot', 'bar', 'cover', 'pwL', 'pwR', 'pwL0', 'pwR0', 'pwLu', 'pwRu', 'pwBars', 'tpCar', 'tpFL', 'tpFR', 'tpRL', 'tpRR'];
 // Name der Uniform des Fortschritts (nie u_p: das ist auf iDrive 7 die Projektionsmatrix des Renderers)
 const U_PROG = 'u_prog';
 /** Uniforms, die der Renderer selbst füllt (mat4); kein Shader der App darf sie anders deklarieren */
@@ -55,6 +58,19 @@ const RESERVED = ['u_mvp', 'u_mv', 'u_m', 'u_v', 'u_p', 'u_normal'];
 const ease = (k) => 1 - Math.pow(1 - k, 3);
 const COLD_OIL = 75;
 const LOW_BAR = 1.8;
+/* Reifendruck (Bild seit 1.9.0): rot unter ALARM bar; orange unter LOW_BAR oder DIFF bar weniger als das Rad auf derselben
+ * Achse (schleichender Verlust); sonst grün; ohne Wert grau. Das Auto von oben TP.w x TP.h, die Achsen bei FRONT und
+ * REAR (px von oben), die Räder RW x RH im Abstand AX von der Mitte; die Werte daneben in Spalten VAL breit. */
+const TP = { w: 120, h: 152, front: 36, rear: 116, ax: 34, rw: 14, rh: 32, val: 66, alarm: 1.5, diff: 0.3 };
+const TP_COL = { ok: [0.30, 0.85, 0.42, 1], low: [1, 0.6, 0.1, 1], alarm: [1, 0.25, 0.2, 1], none: [0.45, 0.48, 0.52, 1],
+    body: [0.2, 0.23, 0.27, 0.95], line: [0.72, 0.76, 0.81, 1], glass: [0.07, 0.09, 0.12, 1] };
+/** Zustand eines Rads: v bar, w Rad auf derselben Achse */
+function tyreState(v, w) {
+    if (typeof v !== 'number' || !isFinite(v)) return 'none';
+    if (v < TP.alarm) return 'alarm';
+    if (v < LOW_BAR || (typeof w === 'number' && isFinite(w) && w - v >= TP.diff - 1e-9)) return 'low';
+    return 'ok';
+}
 const COL = {
     text: [1, 1, 1, 1], dim: [0.78, 0.82, 0.87, 1], head: [0.56, 0.62, 0.70, 1],
     cold: [0.45, 0.72, 1, 1], warn: [1, 0.69, 0.13, 1], ok: [0.49, 0.85, 0.56, 1], bar: [0.25, 0.82, 0.96, 1], track: [1, 1, 1, 0.22],
@@ -82,7 +98,31 @@ const FONTS = {
 };
 const PX = { speed: 132, unit: 28, head: 22, main: 36, mainSmall: 30, sub: 28, foot: 22, acc: 36 };
 // Reihenfolge der Karten beim Blättern mit der BC-Taste
-const ORDER = ['media', 'trip', 'temps', 'tpms'];
+const ORDER = ['media', 'trip', 'temps', 'power', 'tpms'];
+const KW_PER_NM_RPM = 1 / 9549.3;
+/* Infokarte (seit 1.9.0): ein festes Rechteck W x H für jede Karte (der Inhalt mittig darin), gegenüber 1.8 größer und vor
+ * allem nach oben gewachsen: UP px mehr über der Mitte des Instruments als darunter; nie in Wazes Streifen (WAZE_KEEP) */
+const BOX = { w: 264, h: 242, up: 128 };
+/* Leistung wie BMWs Anzeige von Nm und kW (seit 1.9.0): je Spalte (COL px) ein geknicktes Band BW breit, H hoch, in der
+ * Mitte DX nach rechts (Knick weich mit K), Außenkante LW, Striche TICK lang; oben rechts die Skala (größter Wert), unten
+ * rechts 0, darunter die Einheit (fett). Füllung höchstens alle MS ms (bis 30x je Sekunde);
+ * steigend schnell, fallend etwas weicher (UP / DOWN je Schritt); die Spitze bleibt HOLD ms stehen und fällt dann mit
+ * FALL (Anteil der Skala je Sekunde). Skala: nach Motor (rot ab bis 5,5: Diesel 400 Nm / 160 kW wie BMW, sonst
+ * 550 Nm / 300 kW), wächst erst, wenn der Motor sie um mehr als 5 % übersteigt (auf 50 gerundet), und nie zurück. */
+const PWR = { col: (BOX.w - 36) / 2, top: 26, h: 0, m: 5, x0: 6, bw: 30, dx: 56, k: 0.2, lw: 3, tick: 11, labH: 26, unitGap: 8, unitH: 26, bottom: 12, ms: 33, up: 0.6, down: 0.33, hold: 1500, fall: 0.7 };
+// die Bänder füllen die Karte: H aus der Höhe der Karte
+PWR.h = BOX.h - PWR.top - PWR.lw - PWR.unitGap - PWR.unitH - PWR.bottom;
+const PWR_COL = { lo: [0.62, 0.02, 0.04, 1], hi: [1.0, 0.13, 0.08, 1], track: [0.35, 0.39, 0.42, 0.92], peak: [1, 0.66, 0.6, 1], line: [0.93, 0.94, 0.95, 1] };
+const PWR_MIN = { diesel: { kw: 160, nm: 400 }, petrol: { kw: 300, nm: 550 } };
+/** kW aus Drehmoment (Nm, beim Schieben 0) und Drehzahl, oder null */
+function kwOf(nm, rpm) { return typeof nm === 'number' && isFinite(nm) && typeof rpm === 'number' && isFinite(rpm) ? Math.max(0, nm) * Math.max(0, rpm) * KW_PER_NM_RPM : null; }
+/** Skala der Bänder: nach Motor (redline x1000) wie BMW (Diesel 400 Nm / 160 kW); erst wenn das Gesehene sie um
+ * mehr als 5 % übersteigt, auf 50 aufgerundet darüber */
+function pwrScale(redline, seen) {
+    const m = redline > 0 && redline <= 5.5 ? PWR_MIN.diesel : PWR_MIN.petrol;
+    const up = (min, v) => (v > min * 1.05 ? Math.ceil(v / 50) * 50 : min);
+    return { kw: up(m.kw, (seen && seen.kw) || 0), nm: up(m.nm, (seen && seen.nm) || 0) };
+}
 /* Waze on Cluster legt seine eigenen Hinweise in einen sicheren Bereich in der Mitte der Karte (unsere Werkzeuge:
  * 920 x 414 ab 356,136 des Bilds 1632 x 720 = im Kombi x 500-1420, y 136-550). Den Abbiegehinweis setzen die Apps oben
  * hinein, Ankunft und Tempo unten: diese beiden Streifen bleiben frei (WAZE_KEEP). Tempo und Infokarte ragen wie bei
@@ -216,20 +256,31 @@ function card(kind, x, coldOil) {
             l2: o && w ? 'Wasser ' + Math.round(x.coolant) + ' °C' : '', l3: isCold ? 'Öl noch kalt' : '', foot: outside,
             c1: isCold ? COL.cold : COL.text, c2: COL.dim, c3: COL.cold, bar: null };
     };
+    // Leistung (seit 1.9.0): Balken wie BMWs Sportanzeige; kW = Nm x U/min / 9549,3 (Drehmoment an der Kurbelwelle,
+    // beim Schieben 0). Keine Zeilen: Zahlen, Balken und Einheiten zeichnet power()
+    const power = () => {
+        const kw = kwOf(x && x.torque, x && x.rpm);
+        if (kw === null) return null;
+        return { kind: 'power', head: '', l1: '', l2: '', l3: '', foot: '', c1: COL.text, bar: null, kw, nm: Math.max(0, x.torque) };
+    };
     const tpms = () => {
+        // seit 1.9.0 als Bild: das Auto von oben, die Räder grün/orange/rot, der Druck daneben, darunter der Zustand
         const t = i.tyres;
         if (!t) return null;
-        const b = (v) => (has(v) ? de(v, 1) : '–'), low = (k) => has(t[k]) && t[k] < LOW_BAR;
-        const front = low('fl') || low('fr'), rear = low('rl') || low('rr');
-        return { kind: 'tpms', head: 'REIFENDRUCK  ·  BAR', l1: front || rear ? 'Druck prüfen' : 'In Ordnung',
-            l2: 'VL ' + b(t.fl) + '    VR ' + b(t.fr), l3: 'HL ' + b(t.rl) + '    HR ' + b(t.rr), foot: '',
-            c1: front || rear ? COL.warn : COL.ok, c2: front ? COL.warn : COL.text, c3: rear ? COL.warn : COL.text, bar: null };
+        const mate = { fl: 'fr', fr: 'fl', rl: 'rr', rr: 'rl' }, tyres = {};
+        Object.keys(mate).forEach((k) => { tyres[k] = { v: has(t[k]) ? de(t[k], 1) : '–', s: tyreState(t[k], t[mate[k]]) }; });
+        const ss = Object.keys(tyres).map((k) => tyres[k].s);
+        const worst = ss.indexOf('alarm') >= 0 ? 'alarm' : ss.indexOf('low') >= 0 ? 'low' : 'ok';
+        const l2 = worst === 'alarm' ? 'Druck zu niedrig' : worst === 'low' ? 'Druck prüfen' : 'In Ordnung';
+        return { kind: 'tpms', head: 'REIFENDRUCK  ·  BAR', l1: '', l2, l3: '', foot: '', c1: COL.text, c2: TP_COL[worst], bar: null,
+            center: true, tyres, worst };
     };
     if (kind === 'off') return null;
     if (kind === 'media') return media();
     if (kind === 'trip') return trip();
     if (kind === 'temps') return temps();
     if (kind === 'tpms') return tpms();
+    if (kind === 'power') return power();
     if (m.title && m.playing) return media();
     if (has(x && x.oil) && x.oil < cold) return temps();
     return trip() || temps() || tpms();
@@ -260,6 +311,89 @@ const FS_BAR = HEAD.concat([
     '  float k = clamp(' + U_PROG + ' * u_wh.x - p.x + 0.5, 0.0, 1.0);',
     '  vec4 c = mix(u_bg, u_col, k);',
     '  gl_FragColor = vec4(c.rgb, c.a * a);',
+    '}']).join('\n');
+
+/* Leistung (seit 1.9.0) wie BMWs Anzeige von Nm und kW: je Spalte ein nach rechts geknicktes Band (wie ">"), oben und
+ * unten waagrecht abgeschlossen, rechts eine weiße Außenkante mit Strichen bei 1/4, 1/2 und 3/4; innen grau, von unten
+ * rot gefüllt bis zum Wert (auf den Pixel genau, unten dunkler, oben hell, an der Oberkante heller; ganz unten immer ein
+ * roter Rand wie bei BMW), links daneben ein weicher roter Schein; die Spitze als helle Linie. Links Nm, rechts kW.
+ * Gezeichnet in px (u_pwh: Breite, Höhe der Ebene; das Band PWR.m unter der Oberkante bis PWR.m über der Unterkante).
+ *   u_lv   x, y: Anteil kW, Nm (0..1); z, w: Spitze kW, Nm     u_lo, u_hi: Rot unten / oben
+ *   u_tr   Grau des Bands     u_pk: Spitze und Oberkante der Füllung     u_ol: Außenkante und Striche */
+const FS_PWR = HEAD.concat([
+    'uniform vec4 u_lv;', 'uniform vec2 u_pwh;', 'uniform vec4 u_lo;', 'uniform vec4 u_hi;', 'uniform vec4 u_tr;', 'uniform vec4 u_pk;', 'uniform vec4 u_ol;',
+    'vec4 over(vec4 d, vec4 s) { float a = s.a + d.a * (1.0 - s.a); return vec4((s.rgb * s.a + d.rgb * d.a * (1.0 - s.a)) / max(a, 0.0001), a); }',
+    'float tick(float yb, float at) { return clamp(1.5 - abs(yb - at), 0.0, 1.0); }',
+    'void main() {',
+    '  vec2 p = v_uv * u_pwh;',
+    '  bool right = p.x >= ' + PWR.col.toFixed(1) + ';',
+    '  float lx = right ? p.x - ' + PWR.col.toFixed(1) + ' : p.x;',
+    '  float hb = u_pwh.y - ' + (2 * PWR.m).toFixed(1) + ', yb = u_pwh.y - ' + PWR.m.toFixed(1) + ' - p.y;',
+    '  float v = right ? u_lv.x : u_lv.y, pk = right ? u_lv.z : u_lv.w;',
+    // Knick: weich (K), die linke Kante bei X0 oben und unten, DX weiter rechts in der Mitte
+    '  float kk = ' + PWR.k.toFixed(2) + ', s = 2.0 * yb / hb - 1.0, q = sqrt(s * s + kk * kk), n0 = sqrt(1.0 + kk * kk), nr = n0 - kk;',
+    '  float f = (n0 - q) / nr, sl = ' + PWR.dx.toFixed(1) + ' * (-s / q) / nr * 2.0 / hb;',
+    '  float xl = ' + PWR.x0.toFixed(1) + ' + ' + PWR.dx.toFixed(1) + ' * f, xr = xl + ' + PWR.bw.toFixed(1) + ', sc = inversesqrt(1.0 + sl * sl);',
+    '  float dl = (xl - lx) * sc, dr = (lx - xr) * sc;',
+    '  float inv = clamp(yb + 0.5, 0.0, 1.0) * clamp(hb - yb + 0.5, 0.0, 1.0);',
+    '  float inb = clamp(0.5 - max(dl, dr), 0.0, 1.0) * inv;',
+    // Füllung von unten bis zum Wert, mindestens 3 px
+    '  float top = max(v * hb, 3.0), lit = clamp(top - yb + 0.5, 0.0, 1.0);',
+    '  float edge = lit * clamp(1.0 - (top - yb) / 3.0, 0.0, 1.0) * step(0.02, v);',
+    '  vec3 fill = mix(u_lo.rgb, u_hi.rgb, clamp(yb / hb, 0.0, 1.0));',
+    '  fill = mix(fill, u_pk.rgb, 0.5 * edge);',
+    '  vec4 b = mix(u_tr, vec4(fill, 1.0), lit);',
+    '  float pm = pk > 0.02 ? clamp(1.6 - abs(yb - pk * hb), 0.0, 1.0) : 0.0;',
+    '  b.rgb = mix(b.rgb, u_pk.rgb, pm);',
+    // Striche bei 1/4, 1/2, 3/4 von der Außenkante nach innen
+    '  float tk = max(tick(yb, 0.25 * hb), max(tick(yb, 0.5 * hb), tick(yb, 0.75 * hb))) * clamp(lx - xr + ' + PWR.tick.toFixed(1) + ' + 0.5, 0.0, 1.0);',
+    '  b.rgb = mix(b.rgb, u_ol.rgb, tk);',
+    // Außenkante rechts, oben und unten waagrecht zurück bis zum Anfang des Bands
+    '  float lw = ' + PWR.lw.toFixed(1) + ';',
+    '  float ln = clamp(0.5 * lw + 0.5 - abs(dr - 0.5 * lw), 0.0, 1.0) * clamp(yb + lw + 0.5, 0.0, 1.0) * clamp(hb + lw - yb + 0.5, 0.0, 1.0);',
+    '  float cx = clamp(lx - ' + PWR.x0.toFixed(1) + ' + 0.5, 0.0, 1.0) * clamp(' + (PWR.x0 + PWR.bw).toFixed(1) + ' + lw - lx + 0.5, 0.0, 1.0);',
+    '  float cap = cx * max(clamp(0.5 * lw + 0.5 - abs(yb - hb - 0.5 * lw), 0.0, 1.0), clamp(0.5 * lw + 0.5 - abs(yb + 0.5 * lw), 0.0, 1.0));',
+    // Schein links neben dem gefüllten Teil
+    '  float glow = exp(-max(dl, 0.0) / 4.0) * 0.3 * step(0.0, dl) * step(0.0, yb) * step(yb, top) * step(0.02, v);',
+    '  vec4 c = vec4(u_hi.rgb, glow);',
+    '  c = over(c, vec4(b.rgb, b.a * inb));',
+    '  c = over(c, vec4(u_ol.rgb, u_ol.a * max(ln, cap)));',
+    '  gl_FragColor = c;',
+    '}']).join('\n');
+
+/* Reifendruck (seit 1.9.0): das Auto von oben (Karosserie mit heller Kante, Front- und Heckscheibe, Dach), die vier Räder
+ * in der Farbe ihres Zustands mit weichem Schein. Gezeichnet in px (u_tw: Breite, Höhe der Ebene; vorn oben).
+ *   u_cfl, u_cfr, u_crl, u_crr  Farben der Räder     u_bd, u_bl, u_gl  Karosserie, Kante, Scheiben */
+const FS_TPMS = HEAD.concat([
+    'uniform vec2 u_tw;', 'uniform vec4 u_cfl;', 'uniform vec4 u_cfr;', 'uniform vec4 u_crl;', 'uniform vec4 u_crr;', 'uniform vec4 u_bd;', 'uniform vec4 u_bl;', 'uniform vec4 u_gl;',
+    'float rbox(vec2 p, vec2 c, vec2 h, float r) { vec2 q = abs(p - c) - h + vec2(r); return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }',
+    'vec4 over(vec4 d, vec4 s) { float a = s.a + d.a * (1.0 - s.a); return vec4((s.rgb * s.a + d.rgb * d.a * (1.0 - s.a)) / max(a, 0.0001), a); }',
+    'vec4 tyre(vec4 d, vec2 p, vec2 c, vec4 col) {',
+    '  float t = rbox(p, c, vec2(' + (TP.rw / 2).toFixed(1) + ', ' + (TP.rh / 2).toFixed(1) + '), 4.0);',
+    '  d = over(d, vec4(col.rgb, 0.35 * exp(-max(t, 0.0) / 4.0) * step(0.0, t)));',
+    '  return over(d, vec4(col.rgb, clamp(0.5 - t, 0.0, 1.0)));',
+    '}',
+    'void main() {',
+    '  vec2 p = v_uv * u_tw, c = 0.5 * u_tw;',
+    '  float fy = ' + TP.front.toFixed(1) + ', ry = ' + TP.rear.toFixed(1) + ', ax = ' + TP.ax.toFixed(1) + ';',
+    '  vec4 o = vec4(0.0);',
+    // Räder zuerst: die Karosserie liegt innen etwas darüber
+    '  o = tyre(o, p, vec2(c.x - ax, fy), u_cfl);',
+    '  o = tyre(o, p, vec2(c.x + ax, fy), u_cfr);',
+    '  o = tyre(o, p, vec2(c.x - ax, ry), u_crl);',
+    '  o = tyre(o, p, vec2(c.x + ax, ry), u_crr);',
+    // Karosserie: vorn etwas schmaler und runder
+    '  float w = mix(26.0, 30.0, smoothstep(10.0, 60.0, p.y));',
+    '  float b = rbox(vec2(c.x + (p.x - c.x) * 30.0 / w, p.y), vec2(c.x, c.y), vec2(30.0, 72.0), 18.0);',
+    '  o = over(o, vec4(u_bd.rgb, u_bd.a * clamp(0.5 - b, 0.0, 1.0)));',
+    '  o = over(o, vec4(u_bl.rgb, u_bl.a * clamp(1.3 - abs(b + 0.8), 0.0, 1.0)));',
+    // Frontscheibe, Dach (heller), Heckscheibe
+    '  float g1 = rbox(p, vec2(c.x, c.y - 22.0), vec2(21.0, 9.0), 5.0);',
+    '  float rf = rbox(p, vec2(c.x, c.y + 6.0), vec2(20.0, 18.0), 4.0);',
+    '  float g2 = rbox(p, vec2(c.x, c.y + 33.0), vec2(19.0, 6.0), 4.0);',
+    '  o = over(o, vec4(u_gl.rgb, clamp(0.5 - min(g1, g2), 0.0, 1.0)));',
+    '  o = over(o, vec4(mix(u_bd.rgb, u_bl.rgb, 0.18), clamp(0.5 - rf, 0.0, 1.0)));',
+    '  gl_FragColor = o;',
     '}']).join('\n');
 
 /* Abstandstempomat (seit 1.8.7): das Auto davor von hinten, darunter vier Striche in Perspektive (zu uns hin breiter);
@@ -318,6 +452,21 @@ function accDigitsW(n) {
  * stehen (so viel weiter rechts und schmaler). Mit Cover höchstens 199 hoch, ohne 211.
  */
 function shape(c) {
+    if (c && c.kind === 'tpms') {
+        // Reifendruck: Kopf, das Auto mittig, die Werte links und rechts auf Höhe der Achsen, darunter der Zustand
+        const car = 40, vh = PX.mainSmall, f = car + TP.front - Math.round(vh / 2), r = car + TP.rear - Math.round(vh / 2);
+        const L = [0, TP.val], R = [BOX.w - 36 - TP.val, TP.val];
+        return { h: BOX.h, rows: { head: 12, tpCar: car, tpFL: f, tpFR: f, tpRL: r, tpRR: r, sub: car + TP.h + 6 }, side: {},
+            cols: { tpFL: L, tpRL: L, tpFR: R, tpRR: R } };
+    }
+    if (c && c.kind === 'power') {
+        // Leistung: je Spalte das Band, rechts neben dem oberen Abschluss die Skala, neben dem unteren 0, darunter die
+        // Einheit (cols: Versatz, Breite; links Nm, rechts kW)
+        const t = PWR.top, bot = t + PWR.h, lab = Math.round(PWR.labH / 2), u = bot + PWR.lw + PWR.unitGap;
+        const nx = PWR.x0 + PWR.bw + PWR.lw + 5, n1 = [nx, PWR.col - nx], n2 = [PWR.col + nx, PWR.col - nx], u1 = [PWR.x0, PWR.col - PWR.x0], u2 = [PWR.col + PWR.x0, PWR.col - PWR.x0];
+        return { h: u + PWR.unitH + PWR.bottom, rows: { pwBars: t - PWR.m, pwL: t - lab, pwR: t - lab, pwL0: bot - lab + 1, pwR0: bot - lab + 1, pwLu: u, pwRu: u }, side: {},
+            cols: { pwL: n1, pwR: n2, pwL0: n1, pwR0: n2, pwLu: u1, pwRu: u2 } };
+    }
     if (c && c.center) {
         // Musik: Cover mittig oben, darunter Titel, Interpret, Restzeit (rechts) und Balken
         const rows = {};
@@ -341,8 +490,8 @@ function shape(c) {
  * Lage aller Teile (Bildschirm), bezogen auf die Mitten der Instrumente (folgt der Einpassung; Abstände mit dem
  * Maßstab). Standard-Einpassung: Tempo bei x 386-630, y 302-430 (Grundlinie der Ziffern y 401, Ziffern rechtsbündig
  * bis x 557, km/h rechts daneben bis x 614 wie BMW bzw. Cockpit+: 334-630 x 318-426); die Platte reicht je nach Zahl
- * der Ziffern nach links (plateFor). Die Infokarte spiegelgleich gegenüber ab x 1290, 256 breit, mittig auf y 366,
- * höchstens 211 hoch (shape). Ziffern: num 150 in Zeilen von PX.speed (Oberlänge 140 von 169, die Ziffern 109 hoch).
+ * der Ziffern nach links (plateFor). Die Infokarte spiegelgleich gegenüber ab x 1286, ein festes Rechteck BOX (264 x 242, y 238-480),
+ * der Inhalt (shape) mittig darin. Ziffern: num 150 in Zeilen von PX.speed (Oberlänge 140 von 169, die Ziffern 109 hoch).
  */
 function layout(o) {
     const tL = Gm.place('L', o), k = tL.s / Gm.FIT.s, r = Math.round;
@@ -353,8 +502,9 @@ function layout(o) {
     const sx = digits - digitsW(3) - 24;
     const S = { x: sx, y: r(cL[1] - 40 * k), w: right - sx, h: 128 };
     const cy = r(cR[1] + 24 * k);
-    const hMax = shape({ l2: 1, l3: 1, foot: 1, bar: 1 }).h;      // die vollste Karte
-    const K = { x: r(cR[0] - 115 * k), y: cy - Math.round(hMax / 2), w: 256, h: hMax, cy };
+    // Karte: festes Rechteck, nach oben gewachsen, zwischen Wazes Streifen oben und unten
+    const kTop = Math.min(Math.max(cy - BOX.up, WAZE_KEEP[0].y + WAZE_KEEP[0].h + 2), WAZE_KEEP[1].y - 2 - BOX.h);
+    const K = { x: r(cR[0] - 115 * k) - (BOX.w - 256) / 2, y: kTop, w: BOX.w, h: BOX.h, cy: kTop + BOX.h / 2 };
     const row = (dy, h) => ({ x: K.x + 18, y: K.y + dy, w: K.w - 36, h });
     // Tempomat: Zeile unter dem Tempo, das Wunschtempo rechtsbündig unter den Ziffern, das Symbol links davor
     const aTop = S.y + S.h - 6, aW = accDigitsW(3), aX = digits - aW;
@@ -370,6 +520,13 @@ function layout(o) {
         foot: row(K.h - 52, PX.foot),
         bar: { x: K.x + 18, y: K.y + K.h - 24, w: K.w - 36, h: BAR_H },
         cover: { x: K.x + Math.round((K.w - COVER) / 2), y: K.y + 12, w: COVER, h: COVER },
+        pwBars: { x: K.x + 18, y: K.y + PWR.top - PWR.m, w: 2 * PWR.col, h: PWR.h + 2 * PWR.m },
+        tpCar: { x: K.x + 18 + Math.round((K.w - 36 - TP.w) / 2), y: K.y + 40, w: TP.w, h: TP.h },
+        tpFL: { x: K.x + 18, y: K.y, w: TP.val, h: PX.mainSmall }, tpRL: { x: K.x + 18, y: K.y, w: TP.val, h: PX.mainSmall },
+        tpFR: { x: K.x + K.w - 18 - TP.val, y: K.y, w: TP.val, h: PX.mainSmall }, tpRR: { x: K.x + K.w - 18 - TP.val, y: K.y, w: TP.val, h: PX.mainSmall },
+        pwL: { x: K.x + 18, y: K.y, w: PWR.col, h: PWR.labH }, pwR: { x: K.x + 18 + PWR.col, y: K.y, w: PWR.col, h: PWR.labH },
+        pwL0: { x: K.x + 18, y: K.y, w: PWR.col, h: PWR.labH }, pwR0: { x: K.x + 18 + PWR.col, y: K.y, w: PWR.col, h: PWR.labH },
+        pwLu: { x: K.x + 18, y: K.y, w: PWR.col, h: PWR.unitH }, pwRu: { x: K.x + 18 + PWR.col, y: K.y, w: PWR.col, h: PWR.unitH },
         accSpeed: { x: aX, y: aTop + Math.round((ACC_H - PX.acc) / 2) + 1, w: aW, h: PX.acc },
         accIcon: { x: aX - 12 - ACC_ICON.w, y: aTop + Math.round((ACC_H - ACC_ICON.h) / 2), w: ACC_ICON.w, h: ACC_ICON.h },
         accLim: { x: aX - 12 - ACC_ICON.w, y: aTop + Math.round((ACC_H - PX.unit) / 2) + 2, w: ACC_ICON.w, h: PX.unit },
@@ -387,6 +544,8 @@ class Widgets {
         this.bcSeen = null;      // Stand des Zählers der BC-Taste (info.bc) beim letzten Takt
         this.coverId = null;     // welches Cover die Bildebene hat
         this.acc = null;         // was der Tempomat gerade zeigt ({ key, ... }) oder null
+        // Leistung (seit 1.9.0): gezeigt (Anteile, Spitzen), Zeitpunkte, gesehenes Maximum (Skala)
+        this.tpKey = ''; this.pw = null; this.pwAt = 0; this.pwSeen = { kw: 0, nm: 0 }; this.o = o;
         this.ok = this._build(o);
     }
 
@@ -409,6 +568,14 @@ class Widgets {
         ['plateS', 'plateK'].forEach((k) => effect(k, P[k], FS_PLATE, 1));
         effect('bar', P.bar, FS_BAR, 2);
         effect('accIcon', P.accIcon, FS_ACC, 2);
+        effect('pwBars', P.pwBars, FS_PWR, 2);
+        effect('tpCar', P.tpCar, FS_TPMS, 2);
+        if (this.fx.tpCar) {
+            const r = this.fx.tpCar.ref;
+            cr.uniform(r, 'u_tw', [P.tpCar.w, P.tpCar.h]); cr.uniform(r, 'u_bd', TP_COL.body); cr.uniform(r, 'u_bl', TP_COL.line); cr.uniform(r, 'u_gl', TP_COL.glass);
+            ['u_cfl', 'u_cfr', 'u_crl', 'u_crr'].forEach((u) => cr.uniform(r, u, TP_COL.none));
+        }
+        if (this.fx.pwBars) { const r = this.fx.pwBars.ref; cr.uniform(r, 'u_pwh', [P.pwBars.w, P.pwBars.h]); cr.uniform(r, 'u_lo', PWR_COL.lo); cr.uniform(r, 'u_hi', PWR_COL.hi); cr.uniform(r, 'u_tr', PWR_COL.track); cr.uniform(r, 'u_pk', PWR_COL.peak); cr.uniform(r, 'u_ol', PWR_COL.line); cr.uniform(r, 'u_lv', [0, 0, 0, 0]); }
         if (this.fx.accIcon) { const r = this.fx.accIcon.ref; cr.uniform(r, 'u_bars', [0]); cr.uniform(r, 'u_bc', ACC_COL.on); cr.uniform(r, 'u_cc', ACC_COL.car); cr.uniform(r, 'u_cf', [0]); }
         const img = cr.image({ target: T, klass: 'content', z: 2, x: P.cover.x, y: P.cover.y, w: COVER, h: COVER, iw: COVER, ih: COVER, fps: 1, visible: false, contend: true });
         if (img) { this.fx.cover = { ref: img, r: P.cover }; this.refs.push(img); this.vis.cover = false; }
@@ -426,6 +593,19 @@ class Widgets {
         text('foot', 'label', P.foot, 'left', COL.dim, 40);
         text('accSpeed', 'main', P.accSpeed, 'right', ACC_COL.on, 4);
         text('accLim', 'label', P.accLim, 'right', COL.dim, 4, 1);
+        // Leistung: links Nm, rechts kW; Skala oben, 0 unten, Einheit darunter
+        text('pwL', 'label', P.pwL, 'left', COL.text, 4);
+        text('pwR', 'label', P.pwR, 'left', COL.text, 4);
+        text('pwL0', 'label', P.pwL0, 'left', COL.text, 2);
+        text('pwR0', 'label', P.pwR0, 'left', COL.text, 2);
+        text('pwLu', 'main', P.pwLu, 'left', COL.text, 4);
+        text('pwRu', 'main', P.pwRu, 'left', COL.text, 4);
+        this._set('pwL0', '0'); this._set('pwR0', '0'); this._set('pwLu', 'Nm'); this._set('pwRu', 'kW');
+        // Reifendruck: links die linken Räder (rechtsbündig ans Auto), rechts die rechten
+        text('tpFL', 'main', P.tpFL, 'right', COL.text, 4);
+        text('tpRL', 'main', P.tpRL, 'right', COL.text, 4);
+        text('tpFR', 'main', P.tpFR, 'left', COL.text, 4);
+        text('tpRR', 'main', P.tpRR, 'left', COL.text, 4);
         this._set('unit', 'km/h');
         this._set('accLim', 'LIM');
         this.style(o);
@@ -592,7 +772,7 @@ class Widgets {
         }
         this._stopMo();
         Object.keys(this.vis).forEach((k) => this._vis(k, false));
-        this.card = null; this.bar = null; this.spOn = false; this.bcSeen = null; this.swapKey = null; this.acc = null;
+        this.card = null; this.bar = null; this.spOn = false; this.bcSeen = null; this.swapKey = null; this.acc = null; this.pw = null;
     }
 
     /** Tempo (km/h, schon wie angezeigt): höchstens alle SPEED_MS, nur bei neuer Zahl; an der Grenze x,5 wechselt die
@@ -654,35 +834,31 @@ class Widgets {
         fx.r = r;
         this._morph('plateS', r, GROW_MS);
     }
-    /** Infokarte so hoch wie ihr Inhalt, mittig neben dem Tempo; Zeilen und Platte nur bei neuer Form verschieben
-     * (Zeilen neben dem Cover auch waagrecht: weiter rechts und schmaler) */
+    /** Inhalt der Infokarte mittig in ihrem festen Rechteck (seit 1.9.0; vorher wuchs die Platte mit dem Inhalt); Zeilen
+     * nur bei neuer Form verschieben (Zeilen neben dem Cover auch waagrecht: weiter rechts und schmaler) */
     _shape(c) {
-        const sh = shape(c), top = this.L.plateK.cy - Math.round(sh.h / 2), K = this.L.plateK;
-        const key = top + ':' + sh.h + ':' + Object.keys(sh.rows).map((n) => n + sh.rows[n] + '/' + (sh.side[n] || 0)).join(',');
+        const K = this.L.plateK, sh = shape(c), top = K.y + Math.round((K.h - sh.h) / 2);
+        const key = top + ':' + sh.h + ':' + Object.keys(sh.rows).map((n) => n + sh.rows[n] + '/' + (sh.side[n] || 0) + (sh.cols && sh.cols[n] ? '/' + sh.cols[n].join('+') : '')).join(',');
         if (key === this.shapeKey) return;
         this.shapeKey = key;
         Object.keys(sh.rows).forEach((n) => {
             const e = this.el[n] || this.fx[n], y = top + sh.rows[n];
             if (!e) return;
             const ch = { y };
-            if (this.el[n]) { ch.x = K.x + 18 + (sh.side[n] || 0); ch.w = K.w - 36 - (sh.side[n] || 0); }
+            if (this.el[n] && sh.cols && sh.cols[n]) { ch.x = K.x + 18 + sh.cols[n][0]; ch.w = sh.cols[n][1]; }
+            else if (this.el[n]) { ch.x = K.x + 18 + (sh.side[n] || 0); ch.w = K.w - 36 - (sh.side[n] || 0); }
             else if (n === 'cover') ch.x = K.x + Math.round((K.w - COVER) / 2);
             if (e.r.y === ch.y && (ch.x === undefined || (e.r.x === ch.x && e.r.w === ch.w))) return;
             e.r = Object.assign({}, e.r, ch);
             this.cr.set(e.ref, e.dy ? Object.assign({}, ch, { y: ch.y + e.dy }) : ch);
         });
-        const p = this.fx.plateK;
-        if (p && (p.r.y !== top || p.r.h !== sh.h)) {
-            p.r = Object.assign({}, p.r, { y: top, h: sh.h });
-            // sichtbar: weich auf die neue Höhe (der Inhalt blendet dabei ein); sonst gleich
-            if (this.first) this._rect('plateK', p.r); else this._morph('plateK', p.r, SWAP_MS);
-        }
     }
 
     /** Takt (TICK_MS) und jeder Wechsel der Karte: Sichtbarkeit, Tempo, Infokarte; x: { speed, oil, coolant, info, mapLive } */
     tick(x, o) {
         if (!this.on) return;
         x = x || {};
+        this.o = o;
         const live = !!x.mapLive;
         if (live !== this.live) { this.live = live; this._fill(live); }
         // eigenes Digitaltempo nur über der Karte: ohne sie zeigt BMW seins an derselben Stelle
@@ -720,13 +896,60 @@ class Widgets {
             this._color('main', c.c1); this._color('sub', c.c2 || COL.dim); this._color('sub2', c.c3 || COL.dim);
             if (c.cover && this.fx.cover && c.cover.id !== this.coverId && this.cr.pixels(this.fx.cover.ref, null, c.cover.pixels)) this.coverId = c.cover.id;
         }
-        this._vis('head', !!c && !!c.head); this._vis('main', !!c);
+        const pw = !!c && c.kind === 'power', tp = !!c && c.kind === 'tpms';
+        ['pwL', 'pwR', 'pwL0', 'pwR0', 'pwLu', 'pwRu', 'pwBars'].forEach((k) => this._vis(k, pw));
+        if (pw) this.power(x.torque, x.rpm, true); else this.pw = null;
+        if (tp) this._tyres(c.tyres);
+        ['tpCar', 'tpFL', 'tpFR', 'tpRL', 'tpRR'].forEach((k) => this._vis(k, tp));
+        this._align('head', tp ? 'center' : 'left');
+        this._vis('head', !!c && !!c.head); this._vis('main', !!c && !pw && !tp);
         this._vis('sub', !!c && !!c.l2); this._vis('sub2', !!c && !!c.l3); this._vis('foot', !!c && !!c.foot);
         this._vis('cover', !!c && !!c.cover && this.coverId === c.cover.id);
         this._vis('plateK', !!c && (this.plates || !live));
         this._bar(c && c.bar);
         if (swap) this._fadeIn(CARD, SWAP_FROM, SWAP_MS);
         if (kIn && this.vis.plateK) this._fadeIn(['plateK'], 0, SWAP_MS);
+    }
+
+    /**
+     * Leistung (seit 1.9.0, Karte "power"): Balken nach Drehmoment nm und Drehzahl rpm, höchstens alle PWR.ms (force: jetzt),
+     * die Skala daneben. cluster.js ruft das bei jeder Meldung von Tempo oder Drehzahl; u_lv geht nur, wenn sich
+     * ein Balken um mehr als ein halbes Pixel bewegt.
+     */
+    power(nm, rpm, force) {
+        const fx = this.fx.pwBars;
+        if (!this.on || !fx || !this.card || this.card.kind !== 'power') return;
+        const now = this.clock();
+        if (!force && now - this.pwAt < PWR.ms) return;
+        const kw = kwOf(nm, rpm);
+        if (kw === null) return;
+        const dt = this.pwAt ? Math.min(0.5, Math.max(0, now - this.pwAt) / 1000) : 0;
+        this.pwAt = now;
+        nm = Math.max(0, nm);
+        this.pwSeen.kw = Math.max(this.pwSeen.kw, kw); this.pwSeen.nm = Math.max(this.pwSeen.nm, nm);
+        const S = pwrScale((this.o && this.o.redline) || 0, this.pwSeen), P = this.pw || { k: 0, n: 0, pk: 0, pn: 0, pkAt: 0, pnAt: 0, sent: null };
+        const step = (cur, to) => cur + (to - cur) * (to > cur ? PWR.up : PWR.down);
+        P.k = step(P.k, Math.min(1, kw / S.kw)); P.n = step(P.n, Math.min(1, nm / S.nm));
+        const peak = (v, p, at, key) => { if (v >= p) { P[key] = now; return v; } return now - at > PWR.hold ? Math.max(v, p - PWR.fall * dt) : p; };
+        P.pk = peak(P.k, P.pk, P.pkAt, 'pkAt'); P.pn = peak(P.n, P.pn, P.pnAt, 'pnAt');
+        this.pw = P;
+        const q = [P.k, P.n, P.pk, P.pn].map((v) => Math.round(v * 1000) / 1000), half = 0.5 / PWR.h;
+        if (!P.sent || q.some((v, i) => Math.abs(v - P.sent[i]) > half)) { P.sent = q; this.cr.uniform(fx.ref, 'u_lv', q); }
+        // Skala oben an den Bändern (ändert sich nur, wenn der Motor mehr zeigt)
+        this._set('pwL', String(S.nm)); this._set('pwR', String(S.kw));
+    }
+
+    /** Reifendruck: Werte neben die Räder (orange/rot, wenn nicht in Ordnung), Farben der Räder nur bei Änderung */
+    _tyres(t) {
+        const ks = ['fl', 'fr', 'rl', 'rr'], key = ks.map((k) => t[k].s).join(',');
+        ks.forEach((k) => {
+            const n = 'tp' + k.toUpperCase();
+            this._set(n, t[k].v); this._color(n, t[k].s === 'ok' ? COL.text : TP_COL[t[k].s]);
+        });
+        const fx = this.fx.tpCar;
+        if (!fx || key === this.tpKey) return;
+        this.tpKey = key;
+        ks.forEach((k) => this.cr.uniform(fx.ref, 'u_c' + k, TP_COL[t[k].s]));
     }
 
     /** BC-Taste: die nächste Karte mit Inhalt (Reihenfolge ORDER, im Kreis); zeigt die Einstellung dieselbe, gilt wieder
@@ -757,7 +980,7 @@ class Widgets {
 
     /** Namen der Ebenen (für das Log, wenn der Renderer eine meldet) */
     names() {
-        const out = {}, nm = { speed: 'Tempo', unit: 'km/h', head: 'Kopf', main: 'Titel', sub: 'Zeile 2', sub2: 'Zeile 3', foot: 'Spielzeit', plateS: 'Platte Tempo', plateK: 'Platte Karte', bar: 'Balken', cover: 'Cover', accIcon: 'Tempomat', accSpeed: 'Wunschtempo', accLim: 'LIM' };
+        const out = {}, nm = { speed: 'Tempo', unit: 'km/h', head: 'Kopf', main: 'Titel', sub: 'Zeile 2', sub2: 'Zeile 3', foot: 'Spielzeit', plateS: 'Platte Tempo', plateK: 'Platte Karte', bar: 'Balken', cover: 'Cover', accIcon: 'Tempomat', accSpeed: 'Wunschtempo', accLim: 'LIM', pwL: 'Skala Nm', pwR: 'Skala kW', pwL0: '0 Nm', pwR0: '0 kW', pwLu: 'Einheit Nm', pwRu: 'Einheit kW', pwBars: 'Leistungsbänder', tpCar: 'Auto mit Rädern', tpFL: 'Druck VL', tpFR: 'Druck VR', tpRL: 'Druck HL', tpRR: 'Druck HR' };
         Object.keys(this.el).forEach((k) => { out[this.el[k].ref] = nm[k] || k; });
         Object.keys(this.fx).forEach((k) => { out[this.fx[k].ref] = nm[k] || k; });
         Object.keys(this.fonts || {}).forEach((k) => { out[this.fonts[k].ref] = 'Schrift ' + k; });
@@ -767,7 +990,9 @@ class Widgets {
     /** für Simulator und Tests: was zu sehen ist */
     state() {
         const out = { on: this.on, card: this.card ? this.card.kind : null, pick: this.pick, cover: !!this.vis.cover, moving: Object.keys(this.mo).length, texts: {}, bar: this.bar ? { p: this.bar.p, playing: this.bar.playing } : null,
-            acc: this.acc ? { key: this.acc.key, icon: !!this.vis.accIcon } : null };
+            acc: this.acc ? { key: this.acc.key, icon: !!this.vis.accIcon } : null,
+            power: this.pw && this.vis.pwBars ? { kw: this.pw.k, nm: this.pw.n, peakKw: this.pw.pk, peakNm: this.pw.pn, sent: this.pw.sent } : null,
+            tyres: this.vis.tpCar ? this.tpKey : null };
         Object.keys(this.el).forEach((k) => { if (this.vis[k]) out.texts[k] = this.txt[k]; });
         return out;
     }
@@ -780,4 +1005,4 @@ class Widgets {
     }
 }
 
-module.exports = { Widgets, pack, prep, fit, tidy, width, card, clock, shownSpeed, layout, shape, plateFor, digitsW, accDigitsW, ease, FONTS, PX, ORDER, COVER, CARD, BAR_H, PLATE, U_PROG, RESERVED, FS_PLATE, FS_BAR, FS_ACC, ACC_H, ACC_ICON, ACC_COL, WAZE_KEEP, SPEED_MS, TICK_MS, STEP_MS, SHOW_MS, SWAP_MS, SWAP_FROM, GROW_MS, COLD_OIL, LOW_BAR };
+module.exports = { Widgets, pack, prep, fit, tidy, width, card, clock, shownSpeed, layout, shape, plateFor, digitsW, accDigitsW, ease, FONTS, PX, ORDER, BOX, COVER, CARD, BAR_H, PLATE, U_PROG, RESERVED, FS_PLATE, FS_BAR, FS_ACC, FS_PWR, PWR, PWR_COL, PWR_MIN, kwOf, pwrScale, FS_TPMS, TP, TP_COL, tyreState, ACC_H, ACC_ICON, ACC_COL, WAZE_KEEP, SPEED_MS, TICK_MS, STEP_MS, SHOW_MS, SWAP_MS, SWAP_FROM, GROW_MS, COLD_OIL, LOW_BAR };

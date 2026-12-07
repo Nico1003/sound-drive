@@ -65,6 +65,9 @@
  * Schaltanzeige (seit 1.8.0, shift.js, Einstellung shift): eigene kleine Effektebene unter dem Emblem (refs.fx.S, Shader
  * Sh.shiftFragment) mit u_lit / u_red / u_on, im Blinken mit eigenem Takt; blendet mit u_fade wie die Instrumente. Bis
  * 1.7.7 färbte sich das Drehzahlband rot (u_shift, Schaltblitz).
+ * Warmlauf (seit 1.9.0, warm.js, Einstellung warm): bei kaltem Öl beginnt der gelb/rote Bereich der Drehzahl früher und
+ * die Schaltanzeige folgt (wie BMW M). Das Bild des Bereichs ist immer so groß wie bei kaltem Öl; ändert sich die Grenze
+ * (Schritte von 250 U/min), gehen nur neue Pixel hin (_warmSync, im Takt von update). Die Öltemperatur gibt o.oil().
  * Startanimation (intro.js, show(true, fade, intro)): beim Erscheinen ein eigener Takt (je T.frame ms): neue Bilder des
  * Emblems und (nur 'full') Zeigerbewegungen von der jetzigen Stelle zum Ausschlag; Meldungen des Autos warten so lang.
  * Fährt das Auto los oder kommt verborgen, endet sie sofort.
@@ -85,6 +88,7 @@ const Shift = require('./shift');
 const Intro = require('./intro');
 const Motion = require('./motion');
 const Wg = require('./widgets');
+const Warm = require('./warm');
 
 const CLIENT = process.env.MK_CR_CLIENT || '/var/opt/cluster-render/current/cluster_render_client.js';
 const SOCK = process.env.MK_CR_SOCK || '/dev/shm/cluster-render/render.sock';
@@ -97,6 +101,7 @@ const EMBLEM_OFF_MS = 80;   // Emblem in BMWs Anzeige: so spät weg (kommt gleic
 const CHECK_MS = 4000;     // so lange nach dem Zeigen kommt der Stand der Ebenen ins Log
 const LAYER_LOG = 40;      // höchstens so viele Zeilen über Zustände von Ebenen je Verbindung
 const SLOT_LOG = 30;       // höchstens so viele Zeilen über BMWs Kartenplatz je Verbindung
+const WARM_LOG = 12;       // höchstens so viele Zeilen über den Warmlauf je Start
 const BLINK_MS = 1000 / Shift.HZ / 2;
 const KEY_MS = 40;          // höchstens so weit liegen die Schlüssel einer Zeigerbewegung auseinander
 // Zeiger "flüssig": die App rechnet die weiche Bewegung (motion.js) selbst und setzt u_nd alle FRAME_MS direkt (bis 1.4.5
@@ -241,6 +246,9 @@ class Kombi {
         // Änderung hin
         this.accOf = o.acc || (() => null);
         this.accSent = null;
+        // Warmlauf (seit 1.9.0, warm.js): o.oil() gibt die Öltemperatur (°C) oder null; die Grenze steht in shift.lim
+        this.oilOf = o.oil || (() => null);
+        this.warm = new Warm.Warm(); this.zoneLim = null; this.warmLog = 0;
     }
 
     /** Verbinden und alles unsichtbar anlegen, bevor es gebraucht wird (beim Start der App): der erste Wechsel in die
@@ -401,10 +409,11 @@ class Kombi {
         this.fxOn = vis;
         this.shift.sent = null; this.shift.red = false;
         this.anim = {};
-        // roter Bereich der Drehzahl als kleine Bildebene
-        const zf = F.rpmZone(o), zb = zf.box;
+        // gelb/roter Bereich der Drehzahl als kleine Bildebene (so groß wie bei kaltem Öl, ab der Grenze des Warmlaufs)
+        const lim0 = this._limit(o), zf = F.rpmZone(o, lim0), zb = zf.box;
+        this.shift.lim = lim0; this.zoneLim = null;
         const zr = cr.image({ target: TARGET, klass: 'content', z: 3, x: zb.x, y: zb.y, w: zb.w, h: zb.h, iw: zb.w, ih: zb.h, fps: 1, visible: vis, contend: true });
-        if (zr && cr.pixels(zr, null, zf.pixels)) { refs.img.zone = zr; this.names[zr] = 'Drehzahlbereich'; }
+        if (zr && cr.pixels(zr, null, zf.pixels)) { refs.img.zone = zr; refs.zoneWH = [zb.w, zb.h]; this.zoneLim = lim0; this.names[zr] = 'Drehzahlbereich'; }
         // Emblem (emblem.png) oben in der Mitte, über der freien Mitte (Emblem.zones)
         const em = o.emblem ? Emblem.load() : null;
         if (em) {
@@ -716,6 +725,7 @@ class Kombi {
             this._later(FADE_MS / 2, () => this._setImg(false));
             this._later(FADE_MS + 30, () => this._setFx(false));
         }
+        if (on) this._safe('warmlauf', () => this._warmSync());
         this.log.info('kombi: ' + (on ? 'gezeigt' : 'verborgen, BMWs Anzeige zurück') + (fade ? ' (überblendet)' : ''));
         this.checkAt = on ? this.clock() + CHECK_MS : 0;
         this._mapSync();
@@ -764,7 +774,7 @@ class Kombi {
             if (fR !== null) {
                 this._move('L', fS, Intro.T.frame * Motion.SPAN);
                 this._move('R', fR, Intro.T.frame * Motion.SPAN);
-                this._shiftShow(Shift.state(fR * o.rpmMax * 1000, o.redline, o.shift === 'off' ? 'off' : 'glow', 0));
+                this._shiftShow(Shift.state(fR * o.rpmMax * 1000, this.shift.lim || o.redline, o.shift === 'off' ? 'off' : 'glow', 0));
             }
         }
         if (t >= Intro.T.total) {
@@ -793,11 +803,35 @@ class Kombi {
         if (st.on !== s.on) { s.on = st.on; this.cr.uniform(fx, 'u_on', [st.on]); }
     }
     _shiftNow() {
-        const o = this.opts(), mode = o.shift || 'flash';
-        const st = Shift.state(this.shift.rpm, o.redline, mode, this.clock(), this.shift.red);
+        const o = this.opts(), mode = o.shift || 'flash', red = this.shift.lim || o.redline;
+        const st = Shift.state(this.shift.rpm, red, mode, this.clock(), this.shift.red);
         this.shift.red = !!st.red;
         this._shiftShow(st);
-        this._blink(this.visible && Shift.blinking(this.shift.rpm, o.redline, mode, this.shift.red));
+        this._blink(this.visible && Shift.blinking(this.shift.rpm, red, mode, this.shift.red));
+    }
+
+    /* ---------- Warmlauf (seit 1.9.0) ---------- */
+    /** Grenze (x1000 U/min) zur jetzigen Öltemperatur (warm.js; ohne Öltemperatur oder warm "off": o.redline) */
+    _limit(o) {
+        let oil = null;
+        try { oil = this.oilOf(); } catch (e) { oil = null; }
+        return this.warm.at(oil, o.redline, o);
+    }
+    /** Grenze nachziehen: Schaltanzeige gleich, Bild des Bereichs nur bei einer neuen Stufe (neue Pixel, gleiches Rechteck) */
+    _warmSync() {
+        const r = this.refs;
+        if (!r || !this.cr) return;
+        const o = this.opts(), lim = this._limit(o);
+        this.shift.lim = lim;
+        if (lim === this.zoneLim || !r.img.zone || !r.zoneWH) return;
+        const zf = F.rpmZone(o, lim);
+        if (zf.w !== r.zoneWH[0] || zf.h !== r.zoneWH[1] || this.cr.pixels(r.img.zone, null, zf.pixels) === false) return;
+        const was = this.zoneLim;
+        this.zoneLim = lim;
+        if (this.warmLog >= WARM_LOG) return;
+        this.warmLog++;
+        const oil = this.warm.t, rpm = Math.round(lim * 1000);
+        this.log.info('kombi: Warmlauf' + (lim >= o.redline ? ' vorbei' : '') + ': rot ab ' + rpm + ' U/min' + (oil !== null ? ' (Öl ' + Math.round(oil) + ' °C)' : '') + (was !== null && lim < was ? ', wieder kälter' : ''));
     }
     /** eigener Takt nur, solange es blinkt */
     _blink(on) {
@@ -898,7 +932,7 @@ class Kombi {
         if (this.checkAt && this.clock() >= this.checkAt) this._safe('ebenen', () => this._checkLayers());
         // Tempo wie eingestellt (Signal oder wie BMWs Tacho): Zeiger und Digitaltempo gleich
         const sp = Wg.shownSpeed(st.speed, this.opts().speedShow);
-        if (this.wg && this.wg.on) this._safe('tempo', () => this.wg.speed(sp));
+        if (this.wg && this.wg.on) this._safe('tempo', () => { this.wg.speed(sp); this.wg.power(st.torque, st.rpm); });
         this.lastSt = { speed: sp, rpm: st.rpm || 0 };
         // Startanimation: die Zeiger gehören ihr; fährt das Auto los, endet sie sofort
         if (this.intro && this.intro.kind === 'full') {
@@ -927,7 +961,8 @@ class Kombi {
             // Glühen nur im Stand: sanft ein- und ausblenden
             const still = Glow.standstill(st.speed || 0);
             if (Math.abs(still - this.tw.still.to[0]) > 0.02) this._animate('still', [still], 350);
-            // Schaltanzeige
+            // Warmlauf (Grenze für Bereich und Schaltanzeige), dann die Schaltanzeige
+            this._warmSync();
             this.shift.rpm = st.rpm || 0;
             this._shiftNow();
             this._accSync();
@@ -966,10 +1001,11 @@ class Kombi {
         this._keepSync();
         this._wSync();
     }
-    /** Tempo für die Zusatzanzeigen, solange die M-Anzeige nicht zu sehen ist (Karte in BMWs Anzeige) */
-    widgetSpeed(v) {
+    /** Tempo (und seit 1.9.0 die Leistungsbalken, st: { torque, rpm }) für die Zusatzanzeigen, solange die M-Anzeige
+     * nicht zu sehen ist (Karte in BMWs Anzeige) */
+    widgetSpeed(v, st) {
         if (!this.wg || !this.wg.on || this.visible) return;
-        this._safe('tempo', () => this.wg.speed(Wg.shownSpeed(v, this.opts().speedShow)));
+        this._safe('tempo', () => { this.wg.speed(Wg.shownSpeed(v, this.opts().speedShow)); if (st) this.wg.power(st.torque, st.rpm); });
     }
     /** Halter der Karte: nur sichtbar, solange die Karte ohne M-Anzeige liegt */
     _keepSync() {
