@@ -722,6 +722,16 @@ Nur für die Zusatzanzeigen (alle optional, nur mit „Zusatzanzeigen“ an): Ö
 `Light.IndicatorSteeringColumn`/`IndicatorSteeringColumnComplete` (`operationColumnStalks`, Bit 0x40). Fehlt dem
 Auto ein Feld, nimmt die Installation es heraus; dann fehlt nur das, wofür es da war.
 
+**Abstandstempomat (Suche seit 1.8.4, Anzeige geplant):** Für eine Anzeige wie bei BMW (im Digitaltempo das Auto davor
+mit den Abstandsstrichen und das Wunschtempo, in der M-Anzeige eine grüne Marke am Tacho) fehlen die Namen der
+Schnittstellen: öffentlich steht nichts, Cockpit+ liest nur den Abstand zum Vordermann (`de.bmw.dass.GapVehicleAhead`).
+Sie stehen im Katalog des Head Units (`/etc/oap/someip/someip-interfaces.json`). `apps/m_cluster/accscan.js` liest ihn
+15 s nach dem Start und noch einmal nach 3 min und schreibt Zeilen „acc-suche: …“ ins Protokoll: zuerst Größe, Zahl
+der Schnittstellen und oberste Schlüssel (das Format ist unbekannt, die Suche läuft allgemein durch), dann je
+Schnittstelle die Felder und Bestandteile, deren Name nach Tempomat, ACC, Abstand, Limiter oder Wunschtempo klingt
+(trifft schon der Name der Schnittstelle, alle ihre Teile). Abonniert wird nichts. Darf die App den Katalog nicht lesen,
+steht „Katalog nicht lesbar“ mit dem Grund im Log.
+
 ## Im Auto noch ungetestet
 
 Am PC geprüft: Geometrie und Einpassung (gegen BMWs Rahmen aus dem Foto), Schrift, Texturen, Shader-Text, alle
@@ -729,6 +739,9 @@ Befehle an den Cluster-Renderer (gegen eine Attrappe seines Clients), die Sicher
 WebGL im Browser, seit 1.7.0 alles zusammen im Auto-Simulator (`kit/tools/m_cluster_car.js`, echte App gegen eine
 Nachbildung des Renderers). **Nicht** geprüft, weil es nur im Auto geht:
 
+- **1.8.4, Suche nach dem Abstandstempomaten:** ob die App den Katalog lesen darf und ob die Suche dort etwas findet
+  (am PC nur mit einem ausgedachten Katalog geprüft); wie lang das Einlesen auf dem Head Unit dauert (einmal, 15 s
+  nach dem Start).
 - **1.8.3, Karte in BMWs Anzeige:** ob der Renderer neue Pixel der Maske beim Wechsel der Ansicht gleich übernimmt
   (im Simulator ja); wie die zwei Stufen am Ring im Auto wirken (BMWs Ziffern lesbar? Werte in `art.BMW`); ob oben das
   Symbol des Tempomaten und unten Digitaltempo und Verkehrszeichen ganz frei bleiben (Lage aus einem Foto mit Cockpit+
@@ -870,6 +883,7 @@ Meldung vollständig zu sehen ist, während die M-Anzeige stehen bleibt.
 | `apps/m_cluster/ui.js` | Bildschirm des Head Units (1600 × 520): Status, Chips der Fahrmodi (mit Balken beim lang Drücken), Kacheln der Einstellungen |
 | `apps/m_cluster/motion.js` | Zeigerbewegung: weiche Kurve je Meldung mit mitgenommener Geschwindigkeit, Abstand der Meldungen |
 | `apps/m_cluster/main.js` | Signale, Fahrmodi, Motorart → Drehzahlskala (`scaleOf`, `kit/runtime/engine.js`), Sicherheitsregeln (auch Karte überall nur bei weichem Grund), Bildschirm |
+| `apps/m_cluster/accscan.js` | Suche nach den Signalen des Abstandstempomaten im Katalog des Head Units (1.8.4, nur Protokoll „acc-suche“) |
 | `apps/m_cluster/info.js` | Werte der Zusatzanzeigen: Reichweite, Verbrauch, Schnitt, Außentemperatur, Reifendruck, Musik (HmiMediaState, CarPlay, mit Spielzeit und Cover), BC-Taste (Blinkerhebel); Parser ohne Seiteneffekte |
 | `apps/m_cluster/jpeg.js` | eigener JPEG-Leser (Baseline, Progressive, Unterabtastung, Restart-Marken) als Generator; bei großen Bildern nur Gleichanteile (1/8) |
 | `apps/m_cluster/cover.js` | Albumcover: Stücke zusammensetzen, in Zeitscheiben lesen, Vorschaubild 80 px mit runden Ecken, Vorrat |

@@ -52,8 +52,9 @@ const { Kombi } = require('./cluster');
 const Modes = require('./modes');
 const Ui = require('./ui');
 const { Info } = require('./info');
+const AccScan = require('./accscan');
 
-const VERSION = '1.8.3';
+const VERSION = '1.8.4';
 const FES = 'de.bmw.infotainment.drivingexcitement.FES';
 const CCM = 'de.bmw.infotainment.checkcontrol.CheckControlMaster';
 const STALE_MS = 2500;
@@ -320,6 +321,9 @@ function makeCore(host) {
     setInterval(() => { try { decide(); if (state.show) kombi.update(snapshot(), 'slow'); } catch (e) { log.warn('Takt: ' + (e && e.stack || e)); } }, 250);
     decide();
     log.info('M Kombi ' + VERSION + ' läuft');
+    // Suche nach den Signalen des Abstandstempomaten im Katalog des Head Units (1.8.4, nur Protokoll): kurz nach dem
+    // Start und noch einmal später, damit die Zeilen sicher im QR-Log stehen
+    [15000, 180000].forEach((ms) => { const t = setTimeout(() => AccScan.run(log), ms); if (t && t.unref) t.unref(); });
     return { car, kombi, state, opts, snapshot, extra, info, test, decide, engine, engineInfo, scaleSub, drive, toggle, learn, chooseMode, playIntro, cycle, wanted: () => Modes.wanted(settings) };
 }
 

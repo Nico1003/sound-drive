@@ -1392,6 +1392,36 @@ check('Shader der App (seit 1.7.4): keine Namen, die der Renderer selbst belegt 
     const line = cr.msgs.filter((m) => m.op === 'uniform' && m.name === 'u_line' && m.ref === k.wg.fx.plateK.ref).pop().v;
     assert.strictEqual(line[3], 0, 'weicher Schatten mit Rand');
 });
+check('Suche nach dem Abstandstempomaten (seit 1.8.4): findet passende Schnittstellen und Felder im Katalog, nicht access/account; wirft nie', () => {
+    const A = require(path.join(APP, 'accscan'));
+    ['ACCStatus', 'statusAcc', 'accState', 'statusACC_Active', 'CruiseControl', 'speedDesired', 'GapVehicleDrivingAhead', 'statusSpeedLimiter'].forEach((w) => assert(A.hit(w), 'nicht gefunden: ' + w));
+    ['access', 'accept', 'account', 'AccumulatedEnergy', 'statusShowTimeDate', 'targetTemperature'].forEach((w) => assert(!A.hit(w), 'fälschlich gefunden: ' + w));
+    const cat = { version: 3, interfaces: [
+        { name: 'de.bmw.dass.GapVehicleAhead', fields: [{ name: 'GapVehicleDrivingAhead', type: 'u8' }] },
+        { name: 'de.bmw.infotainment.KombiIF', fields: [{ name: 'statusDisplayCruiseControl', type: { members: [{ name: 'speedDesired' }, { name: 'statusAccActive' }] } }, { name: 'statusShowTimeDate' }] },
+        { name: 'de.bmw.body.Access', fields: [{ name: 'accessCode' }] }],
+        'de.bmw.chassis.CruiseControl': { fields: { statusSpeed: {}, statusDistanceLevel: {} } } };
+    const L = A.scan(JSON.stringify(cat));
+    assert(/4 Schnittstellen/.test(L[0]), L[0]);
+    assert(L.some((l) => /^de\.bmw\.chassis\.CruiseControl \(2 Teile\): statusSpeed, statusDistanceLevel$/.test(l)), 'Schnittstelle mit passendem Namen nicht ganz: ' + L.join(' | '));
+    assert(L.some((l) => /KombiIF: .*statusDisplayCruiseControl\.speedDesired/.test(l) && !/statusShowTimeDate/.test(l)), L.join(' | '));
+    assert(!L.some((l) => /Access/.test(l)), 'Access gelistet');
+    assert.deepStrictEqual(A.scan('{"x":1}'), ['Katalog: 0 kB, 0 Schnittstellen, oben: x', 'nichts gefunden']);
+    assert(/kein JSON/.test(A.scan('kaputt')[0]));
+    // lange Listen umgebrochen, höchstens 40 Zeilen
+    const many = { interfaces: [] };
+    for (let i = 0; i < 60; i++) many.interfaces.push({ name: 'de.bmw.x.Cruise' + i, fields: [{ name: 'cruiseSetSpeedValueWithAVeryLongName' + i }] });
+    const M = A.scan(JSON.stringify(many));
+    assert(M.length <= 40 && /Zeilen mehr/.test(M[M.length - 1]) && M.every((l) => l.length <= 280), M.length);
+    // Datei fehlt: eine Zeile, kein Fehler
+    const lines = [], lg = { info: (m) => lines.push(m), warn: (m) => lines.push('W ' + m) };
+    A.run(lg, { file: '/x.json', readFile: (f, enc, cb) => { const e = new Error('nope'); e.code = 'EACCES'; cb(e); } });
+    assert(lines.length === 1 && /nicht lesbar \(\/x\.json\): EACCES/.test(lines[0]), lines.join(' | '));
+    lines.length = 0; A.run(lg, { readFile: (f, enc, cb) => cb(null, JSON.stringify(cat)) });
+    assert(lines.length === L.length && lines.every((l) => l.indexOf('acc-suche: ') === 0), lines.join(' | '));
+    lines.length = 0; A.run(lg, { readFile: () => { throw new Error('kaputt'); } });
+    assert(lines.length === 1 && /^W acc-suche/.test(lines[0]), 'wirft');
+});
 check('Karte in BMWs Anzeige (seit 1.8.3): bis an BMWs Ringe, am Ring durchsichtig, Kontrollleuchten, Tempomat und Leiste unten frei', () => {
     const Art = require(path.join(APP, 'art')), o = { fit: { scale: 116, x: 0, y: 0 } }, m = Art.bmwMask(o), M = Gm.MAP_RECT;
     const at = (x, y) => { const i = Math.floor((x - M.x) / m.scale), j = Math.floor((y - M.y) / m.scale); return i < 0 || j < 0 || i >= m.w || j >= m.h ? 0 : m.pixels[j * m.w + i] / 255; };
