@@ -36,14 +36,20 @@ class ClusterRender extends EventEmitter {
     image(o) { return this._add('image', o); }
     font(o) { return this._add('font', o); }
     text(o) { return this._add('text', o); }
-    bind(ref, s, a) { this.msgs.push({ op: 'bind', ref, s, a }); }
+    bind(ref, s, a) { this.msgs.push({ op: 'bind', ref, s, a }); const l = this.layers.get(ref); if (l) { l.binds = l.binds || {}; l.binds[s] = a; } }
     uniform(ref, name, v) { this.msgs.push({ op: 'uniform', ref, name, v }); }
     animate(ref, o) { this.msgs.push({ op: 'animate', ref, o }); return o.anim || 7; }
     set(ref, o) { this.msgs.push({ op: 'set', ref, o }); const l = this.layers.get(ref); if (l) Object.assign(l.o, o); }
     setText(ref, t) { this.msgs.push({ op: 'setText', ref, t }); const l = this.layers.get(ref); if (l) l.text = t; return true; }
     textStyle(ref, o) { this.msgs.push({ op: 'textStyle', ref, o }); return true; }
     cutout(target, r, id) { this.msgs.push({ op: 'cutout', target, r, id }); }
-    drop(ref) { this.msgs.push({ op: 'drop', ref }); this.layers.delete(ref); }
+    // wie der Dienst: ein Bild, aus dem eine Ebene liest (bind), oder eine Schrift, aus der ein Text zeichnet, bleibt ("in use")
+    drop(ref) {
+        let used = false;
+        this.layers.forEach((l) => { if (l.o.font === ref) used = true; Object.keys(l.binds || {}).forEach((s) => { if (l.binds[s] === ref) used = true; }); });
+        this.msgs.push({ op: used ? 'refused' : 'drop', ref });
+        if (!used) this.layers.delete(ref);
+    }
     close() { this.closed = true; }
 }
 module.exports = { ClusterRender, DEFAULT_PATH: '/tmp/none.sock' };
@@ -231,12 +237,13 @@ check('Masken: Größe der Zeichenflächen, Zeichnung vorhanden', () => {
         const at = (p) => { const q = Gm.fwd(p, s, {}), x = Math.round(q[0]) - R.x, y = Math.round(q[1]) - R.y; return x < 0 || y < 0 || x >= R.w || y >= R.h ? -1 : m.pixels[y * R.w + x]; };
         const inPoly = (poly, p) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
         const dist = (pts, p) => Math.min.apply(null, pts.slice(0, -1).map((a, i) => { const b = pts[i + 1], vx = b[0] - a[0], vy = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / (vx * vx + vy * vy || 1))); return Math.hypot(p[0] - a[0] - t * vx, p[1] - a[1] - t * vy); }));
-        const panel = Gm.panel(s), edge = Gm.panelEdge(s), face = Gm.facePoly(s);
+        const panel = Gm.panel(s), edge = Gm.panelEdge(s), face = Gm.facePoly(s), needle = Gm.needleM().map((p) => Gm.S(p, s));
         let solid = 0, open = 0;
         for (let x = 400; x < 930; x += 12) for (let y = 180; y < 620; y += 12) {
             const p = Gm.S([x, y], s);
             if (dist(edge, p) < 4) continue;
             if (inPoly(panel, p)) { assert(at(p) >= 1, s + ': Seitenfläche nicht deckend bei ' + p); solid++; }
+            else if (inPoly(needle, p)) assert(at(p) >= 1, s + ': BMWs Ruhenadel nicht abgedeckt bei ' + p);
             else if (inPoly(face, p) || (y > 565 && x > 640)) { assert.strictEqual(at(p), 0, s + ': Mitte nicht durchsichtig bei ' + p); open++; }
         }
         assert(solid > 300 && open > 300, s + ': zu wenig geprüft (' + solid + ' deckend, ' + open + ' durchsichtig)');
@@ -1385,6 +1392,41 @@ check('Shader der App (seit 1.7.4): keine Namen, die der Renderer selbst belegt 
     const line = cr.msgs.filter((m) => m.op === 'uniform' && m.name === 'u_line' && m.ref === k.wg.fx.plateK.ref).pop().v;
     assert.strictEqual(line[3], 0, 'weicher Schatten mit Rand');
 });
+check('Karte in BMWs Anzeige (seit 1.8.3): bis an BMWs Ringe, am Ring durchsichtig, Kontrollleuchten, Tempomat und Leiste unten frei', () => {
+    const Art = require(path.join(APP, 'art')), o = { fit: { scale: 116, x: 0, y: 0 } }, m = Art.bmwMask(o), M = Gm.MAP_RECT;
+    const at = (x, y) => { const i = Math.floor((x - M.x) / m.scale), j = Math.floor((y - M.y) / m.scale); return i < 0 || j < 0 || i >= m.w || j >= m.h ? 0 : m.pixels[j * m.w + i] / 255; };
+    assert.strictEqual(m.w * m.h, Art.mapMask(o).w * Art.mapMask(o).h, 'anderes Raster als das Kartenfenster');
+    // innen in beiden Instrumenten und in der Mitte deckend, weiter als das Kartenfenster der M-Anzeige
+    [[515, 342], [960, 340], [1405, 342], [960, 140]].forEach((p) => assert(at(p[0], p[1]) > 0.95, 'nicht deckend bei ' + p + ': ' + at(p[0], p[1]).toFixed(2)));
+    const sum = (px) => px.reduce((t, v) => t + v, 0), big = sum(m.pixels) / sum(Art.mapMask(o).pixels);
+    assert(big > 1.15, 'kaum größer als das Kartenfenster der M-Anzeige (' + big.toFixed(2) + ')');
+    assert(at(960, 125) > 0.5 && Art.mapMask(o).pixels[Math.floor((125 - M.y) / 2) * m.w + Math.floor((960 - M.x) / 2)] === 0, 'oben in der Mitte nicht höher als das Kartenfenster');
+    // am Ring (dort BMWs Ziffern und Nadel) höchstens zu einem Drittel, auf dem Ring nichts
+    ['L', 'R'].forEach((s) => Gm.inline(s).filter((p, i) => i % 10 === 0).forEach((q) => {
+        const p = Gm.fwd(q, s, o);
+        if (p[1] < Art.BMW.top || p[1] > Art.BMW.bottom) return;
+        assert(at(p[0], p[1]) < 0.02, s + ': auf dem Ring deckend bei ' + p.map(Math.round));
+        const c = s === 'L' ? [515, 342] : [1405, 342], d = Math.hypot(c[0] - p[0], c[1] - p[1]), u = 50 / d, x = p[0] + (c[0] - p[0]) * u, y = p[1] + (c[1] - p[1]) * u;
+        assert(at(x, y) <= 0.36, s + ': 50 px innen am Ring zu deckend bei ' + [x, y].map(Math.round) + ': ' + at(x, y).toFixed(2));
+    }));
+    // Kontrollleuchten außen, Tempomat über dem rechten Ring, Leiste unten, Verkehrszeichen: nichts
+    zonesNow().filter((z) => z.name !== 'Mitte').forEach((z) => { for (let y = M.y; y < M.y + M.h; y += 8) for (let x = z.x; x < z.x + z.w; x += 8) assert.strictEqual(at(x, y), 0, 'in ' + z.name); });
+    for (let x = M.x; x < M.x + M.w; x += 8) { assert.strictEqual(at(x, 100), 0, 'oben bei ' + x); assert.strictEqual(at(x, 570), 0, 'unten bei ' + x); }
+    assert.strictEqual(at(1266, 97), 0, 'über dem Symbol des Tempomaten');
+});
+(SHADER_READY ? check : pending)('Neu anlegen (seit 1.8.3): nichts bleibt im Renderer liegen, auch nicht die Maske der Unterlage (sonst voll, Schrift abgelehnt)', () => {
+    const clk = { t: 1e6 }, o = { map: 'full', widgets: 'map', wSpeed: 'on', wRight: 'media' };
+    const { k } = kombiWith(o, clk, { extra: () => ({}) });
+    k.show(true);
+    const cr = ClientMod.ClusterRender.last; cr.hello(Object.assign({}, HELLO, { hostLayers: true, hostMaskAsset: true }));
+    assert(k.refs && k.refs.back, 'keine Unterlage');
+    assert(k.wg, 'keine Zusatzanzeigen');
+    const n = cr.layers.size;
+    for (let i = 0; i < 4; i++) { cr.msgs.length = 0; o.rpmMax = i % 2 ? 8 : 7; k.reconfigure();
+        assert.deepStrictEqual(cr.msgs.filter((m) => m.op === 'refused').map((m) => m.ref), [], 'Löschen abgelehnt (in use)');
+        assert.strictEqual(cr.layers.size, n, 'Neuanlegen ' + (i + 1) + ': ' + (cr.layers.size - n) + ' Ebenen/Bilder liegen geblieben'); }
+    k.close(); assert.strictEqual(cr.layers.size, 0, 'nach close liegt noch etwas');
+});
 (SHADER_READY ? check : pending)('Kartenbild (seit 1.8.2): ohne Bild vom Handy keine Zusatzanzeigen, Seitenfläche grau, BMWs Mitte frei, obwohl der Renderer "live" meldet', () => {
     // im Auto ohne Handy: hosting blieb "live" (unsere Einbindung steht), Digitaltempo und Infokarte kamen trotzdem. Ob
     // ein Bild kommt, steht in der Statusdatei von Maps on cluster ("showing"); hier gestellt
@@ -1510,6 +1552,9 @@ check('Kombi: Waze-Karte überall – auch in BMWs Anzeige (mit unsichtbarem Hal
     k.mapAlone(true);
     assert.strictEqual(hosts().length, 1, 'in BMWs Anzeige nicht gehostet');
     assert(hosts()[0].o.mask, 'ohne Maske');
+    // in BMWs Anzeige die große Form bis an die Ringe (seit 1.8.3), in der M-Anzeige das Kartenfenster: dasselbe Asset
+    const maskPx = () => cr.layers.get(hosts()[0].o.mask).px, F = require(path.join(APP, 'fields')), o0 = { fit: { scale: 116, x: 0, y: 0 } };
+    assert(maskPx().equals(F.bmwMask(o0).pixels), 'in BMWs Anzeige nicht die Form bis an die Ringe');
     const keepVis = () => { const s = cr.msgs.filter((m) => m.op === 'set' && m.ref === keep.ref).pop(); return !!(s && s.o.visible); };
     assert.strictEqual(keepVis(), true, 'Halter nicht sichtbar');
     assert(cr.msgs.filter((m) => m.op === 'effect').every((m) => m.o.visible === false), 'M-Anzeige sichtbar');
@@ -1518,9 +1563,11 @@ check('Kombi: Waze-Karte überall – auch in BMWs Anzeige (mit unsichtbarem Hal
     // in die M-Anzeige: die Karte bleibt (kein neues Hosten), der Halter geht
     k.show(true);
     assert.strictEqual(hosts().length, 1, 'beim Wechsel neu gehostet'); assert.strictEqual(unh().length, 0);
+    assert(maskPx().equals(F.mapMask(o0).pixels), 'in der M-Anzeige nicht das Kartenfenster');
     assert.strictEqual(keepVis(), false, 'Halter in der M-Anzeige sichtbar');
     // zurück in BMWs Anzeige (weicher Grund): Karte bleibt, Halter wieder
     k.show(false, true); assert.strictEqual(unh().length, 0); assert.strictEqual(keepVis(), true);
+    assert(maskPx().equals(F.bmwMask(o0).pixels), 'zurück in BMWs Anzeige nicht die große Form');
     // Sicherheit (main.js nimmt "allein" weg): Karte zurück, Halter weg
     k.mapAlone(false); assert.strictEqual(unh().length, 1, 'Karte bleibt ohne "allein"'); assert.strictEqual(keepVis(), false);
     // "nur M-Anzeige": allein ändert nichts

@@ -183,6 +183,14 @@ function edgeM(side) {
     return [[830, 121], [845, 135], [TOP_X, 152], [TOP_X, 170], [846, 184]].concat(e, [[last[0] + 0.18 * (b - last[1]), b]]);
 }
 function coverM(side) { return [[bottomX(side), M.BOTTOM[side] - CUT]].concat(ringM(side), edgeM(side)); }
+/* Ruhenadel (seit 1.8.3): BMWs eigener Zeiger in Ruhestellung (Comfort, im Auto bei 0 km/h bzw. 0 U/min fotografiert)
+ * ist ein orangener Keil, breit an der Skala unten (y ~588), spitz nach oben (y ~546). Er liegt gleich rechts neben der
+ * steilen Kante der Deckfläche unten, unter dem Kartenfenster: dort schien er im Auto orange hervor. Ein kleiner
+ * Keil der Deckfläche darüber (gespiegelte Koordinaten, aus dem Foto mit ~5 px Rand), nicht an der Kante selbst: die
+ * Seitenfläche und ihre Fase bleiben wie sie sind. Rechts davon bleibt BMWs Verkehrszeichen frei (um 680, 596, Halbmesser
+ * 26: links bis x 654). */
+const NEEDLE_M = [[617, 538], [626, 541], [640, 568], [647, 588], [647, 600], [628, 604], [619, 560]];
+function needleM() { return NEEDLE_M.map((p) => p.slice()); }
 /** eigene Seitenfläche (gespiegelte Koordinaten): die Zifferblattfläche, soweit sie in der Deckfläche liegt */
 function panelM(side) {
     const f = FACE_M[side === 'R' ? 'R' : 'L'], e = edgeM(side), yb = f[0][1], yt = f[f.length - 1][1];
@@ -299,6 +307,6 @@ function boxOn(box, side, o) {
 module.exports = {
     W, H, AXIS, C, PIVOT, A0, A1, RIM, SPEED_MAX, POS: M.POS, LABELS: M.LABELS, STEP: M.STEP, BOTTOM: M.BOTTOM, KNOTS: M.KNOTS,
     RECT_L, RECT_R, FIT, ZONES, MAP_RECT, WIN,
-    dir, polar, rc, at, toPivot, angleOf, fOf, mirror, mx, S, offset, outline, inline, outlineM, coverM, panel, panelEdge, CUT, speedTicks, rpmTicks,
+    dir, polar, rc, at, toPivot, angleOf, fOf, mirror, mx, S, offset, outline, inline, outlineM, coverM, needleM, panel, panelEdge, CUT, speedTicks, rpmTicks,
     facePoly, mapWindow, freeZones, place, fwd, screenRect, boxOn, labels,
 };

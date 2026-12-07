@@ -292,7 +292,9 @@ Fest eingebaut, nicht abschaltbar:
 **Was verdeckt ist:** was BMW im Ring der beiden Instrumente und auf seiner Seitenfläche innen zeichnet (Nadel,
 Skala, Ziffern, die Fläche selbst; falls BMW dort Markierungen wie ein ACC-Wunschtempo zeigt, auch diese), dazu ein
 kleines Stück rechts neben der obersten Ziffer, wo im Foto ein graues Symbol von BMW lag (vermutlich Tempomat bzw.
-Begrenzer in Bereitschaft; keine Kontrollleuchte, die liegen außen). **Testbild 10 s** macht die
+Begrenzer in Bereitschaft; keine Kontrollleuchte, die liegen außen), und seit 1.8.3 ein kleiner Keil unten gleich
+rechts neben der Kante zur Mitte, über BMWs oranger Ruhenadel neben der 0 (im Auto in Comfort zu sehen; links vom
+Verkehrszeichen bleibt Platz). **Testbild 10 s** macht die
 ganze Fläche der App 10 s lang schwarz, so dass man im Stand sieht, was sie abdeckt.
 
 ## Flüssig, ohne Ruckeln
@@ -481,7 +483,23 @@ alle lesbar) und zeigt Karte und Zusatzanzeigen nur, wenn dort `"state": "showin
 gehen sie nach 3 s aus (kurze Lücken beim Umschalten bleiben unsichtbar), die Seitenflächen werden wieder grau, und
 nach 20 s ist BMWs Mitte frei wie oben. Im QR-Log steht „kombi: Maps on cluster: idle“ und „kombi: Kartenbild weg
 (kein Bild vom Handy)“, der Status „Waze-Karte wartet (kein Bild vom Handy)“. Fehlt die Datei (ältere Werkzeuge),
-bleibt alles wie bis 1.8.1.
+bleibt alles wie bis 1.8.1. Im Auto bestätigt (QR-Log 7.12.2026): die App liest die Datei, „showing“ und „idle“
+wechseln mit dem Handy.
+
+**Karte in BMWs Anzeige (seit 1.8.3, „überall“):** Ist die M-Anzeige verborgen (anderer Fahrmodus), reicht die Karte
+wie bei Cockpit+ bis an BMWs Ringe: innen in beiden Instrumenten und in der Mitte dazwischen, oben bei y 106 (darüber
+zeigt BMW über dem rechten Ring das Symbol des Tempomaten) und unten bei y 566 gerade (darunter BMWs untere Ziffern,
+sein Digitaltempo, das Verkehrszeichen und die Leiste). Zum Ring hin läuft sie in zwei Stufen aus: bis etwa 64 px
+vom Ring höchstens zu einem Drittel deckend (dort stehen BMWs Ziffern und seine Nadel), deckend erst ab 140 px
+(`art.bmwMask`, `BMW`). In der M-Anzeige bleibt das Kartenfenster wie bisher. Beim Wechsel der Ansicht bekommt die Maske
+der Karte neue Pixel (dasselbe Asset, kein neues Hosten). Bis 1.8.2 lag die Karte auch in BMWs Anzeige im kleineren
+Kartenfenster der M-Anzeige.
+
+**Neu anlegen ohne Reste (seit 1.8.3):** Beim Wechsel des Fahrmodus legt die App ihre Ebenen neu an. Bis 1.8.2 löschte
+sie dabei die Bilder vor den Ebenen; die Maske der schwarzen Unterlage (seit 1.8.0) lehnte der Renderer dann ab, weil die
+Unterlage noch aus ihr las („abgelehnt drop: asset in use“ im QR-Log), und sie blieb liegen. Nach drei, vier Wechseln
+war der Bildspeicher des Renderers voll („the service's pixel memory is full“), die Schrift der Zusatzanzeigen wurde
+abgelehnt, und Tempo und Infokarte blieben leere Kästen. Jetzt gehen erst die Ebenen, dann die Bilder.
 
 **Was die App nicht ändern kann:** Ob eine Route, Abbiegehinweise und Ziel auf der Karte stehen, entscheidet das
 Handy (Waze, Google Maps, Apple Maps) und Maps on cluster, das das Bild ins Kombi holt; die App legt nur das fertige
@@ -711,6 +729,12 @@ Befehle an den Cluster-Renderer (gegen eine Attrappe seines Clients), die Sicher
 WebGL im Browser, seit 1.7.0 alles zusammen im Auto-Simulator (`kit/tools/m_cluster_car.js`, echte App gegen eine
 Nachbildung des Renderers). **Nicht** geprüft, weil es nur im Auto geht:
 
+- **1.8.3, Karte in BMWs Anzeige:** ob der Renderer neue Pixel der Maske beim Wechsel der Ansicht gleich übernimmt
+  (im Simulator ja); wie die zwei Stufen am Ring im Auto wirken (BMWs Ziffern lesbar? Werte in `art.BMW`); ob oben das
+  Symbol des Tempomaten und unten Digitaltempo und Verkehrszeichen ganz frei bleiben (Lage aus einem Foto mit Cockpit+
+  geschätzt).
+- **1.8.3, Ruhenadel:** ob der kleine Keil neben der 0 (`geometry.needleM`, Lage aus dem Nachtfoto mit ~5 px Rand)
+  BMWs orange Nadel ganz abdeckt, auf beiden Seiten.
 - **1.8.2, Kartenbild:** ob die App (Nutzer von OAP) `/run/waze-on-cluster/status.json` im Auto lesen darf (laut
   Maps on cluster für alle lesbar; sonst steht „Maps on cluster: keine Statusdatei“ im QR-Log und es bleibt wie bis
   1.8.1) und ob „showing“ mit echtem Handy zuverlässig kommt und beim Trennen wechselt (im Simulator geprüft).
@@ -797,7 +821,8 @@ Nachbildung des Renderers). **Nicht** geprüft, weil es nur im Auto geht:
 - ob das Verkehrszeichen unten und BMWs Unterkante mit Stufe jetzt ganz frei sind und „1/min x1000“ zweizeilig unter
   der 0 gut lesbar ist;
 - was das graue Symbol rechts neben „330“ ist, das jetzt abgedeckt wird (im Foto im Stand zu sehen);
-- ob BMWs Nadel innen nicht doch ein Stück aus dem Ring herausragt (Zeigerlänge aus dem Nachtfoto);
+- ob BMWs Nadel innen nicht doch ein Stück aus dem Ring herausragt (Zeigerlänge aus dem Nachtfoto; in Ruhestellung
+  ragte sie unten neben der 0 heraus, seit 1.8.3 deckt das ein Keil ab);
 - wie der G42 Sport Individual meldet (Comfort und Sport sind aus den Logs bekannt) und ob es am Namen erkannt wird;
   sonst den Chip einmal lang drücken. Bis das klappt, zeigt der Standard „Nur in Sport Individual“ die M-Anzeige
   nicht (dann „Immer“ wählen);

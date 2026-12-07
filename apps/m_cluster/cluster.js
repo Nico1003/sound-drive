@@ -364,7 +364,14 @@ class Kombi {
             this.names[fx] = side; this.names[am] = side + ' Zeichnung'; this.names[ab] = side + ' Band'; if (av) this.names[av] = side + ' Seitenfläche';
         });
         // Maske der Karte (über ihrem Rechteck, halbe Auflösung, weich gestreckt): nur der Renderer liest sie (host mask)
-        if (mapOn(o)) refs.mapMask = asset(this._field('mapmask', 'C', o), 'bilinear') || 0;
+        if (mapOn(o)) {
+            const mf = this._field('mapmask', 'C', o);
+            refs.mapMask = asset(mf, 'bilinear') || 0;
+            // "überall": dazu die Maske für BMWs Anzeige (bis an BMWs Ringe, seit 1.8.3); sie kommt beim Wechsel der
+            // Ansicht in dasselbe Asset (_maskSync), so muss die Karte nicht neu gehostet werden
+            const bf = refs.mapMask && o.map === 'always' ? this._field('bmwmask', 'C', o) : null;
+            if (bf && bf.w === mf.w && bf.h === mf.h) refs.maskPx = { m: mf.pixels, bmw: bf.pixels, now: 'm' };
+        }
         if (refs.mapMask) this.names[refs.mapMask] = 'Maske der Karte';
         // schwarze Unterlage unter der Karte (ganz unten, exclusive: die Karte kommt gleich darüber)
         if (mapOn(o) && o.mapBack !== 'off') {
@@ -446,7 +453,7 @@ class Kombi {
 
     /** vorberechnetes Bild (fields.js), aus dem Zwischenspeicher im Datenordner, sonst gerechnet und dort abgelegt */
     _field(kind, side, o) {
-        const make = () => (kind === 'mask' ? F.mask(side, o) : kind === 'veil' ? F.veil(side, o) : kind === 'mapmask' ? F.mapMask(o) : kind === 'backmask' ? F.backMask(o) : F.band(side, o));
+        const make = () => (kind === 'mask' ? F.mask(side, o) : kind === 'veil' ? F.veil(side, o) : kind === 'mapmask' ? F.mapMask(o) : kind === 'backmask' ? F.backMask(o) : kind === 'bmwmask' ? F.bmwMask(o) : F.band(side, o));
         return this.cache ? this.cache.get(kind, side, o, make) : make();
     }
 
@@ -473,6 +480,7 @@ class Kombi {
     /** Karte hosten oder freigeben (sie geht dann zurück in BMWs Kartenbereich, wo Waze on Cluster sie sonst zeigt) */
     _mapSync() {
         if (!this.cr) return;
+        this._maskSync();
         const want = this._mapWanted();
         if (want === this.map.hosted) { this._backSync(); return; }
         if (want) {
@@ -496,6 +504,17 @@ class Kombi {
         this._slotSync();
         this._backSync();
         this._wSync();
+    }
+    /** Form der Karte (seit 1.8.3, nur "überall"): in der M-Anzeige ihr Kartenfenster, in BMWs Anzeige bis an BMWs Ringe
+     * (art.bmwMask). Neue Pixel ins Asset der Maske; der Renderer liest es beim Zeichnen */
+    _maskSync() {
+        const r = this.refs;
+        if (!r || !r.maskPx || !r.mapMask) return;
+        const want = this.visible ? 'm' : 'bmw';
+        if (r.maskPx.now === want) return;
+        if (this.cr.pixels(r.mapMask, null, r.maskPx[want]) === false) return;
+        r.maskPx.now = want;
+        this.log.info('kombi: Karte ' + (want === 'bmw' ? 'in BMWs Anzeige bis an die Ringe' : 'im Kartenfenster der M-Anzeige'));
     }
     /** Liegt die Karte wirklich mit Bild bei uns? Renderer "live" und Maps on cluster zeigt ein Bild (oder meldet nichts) */
     _live() { return !!(this.map.hosted && this.map.state === 'live' && this.map.pic !== false); }
@@ -648,7 +667,10 @@ class Kombi {
         if (this.wg) { try { this.wg.drop(); } catch (e) { /* weg */ } this.wg = null; }
         const r = this.refs;
         if (!r) return;
-        const all = [].concat(Object.keys(r.img).map((k) => r.img[k]), Object.keys(r.fx).map((k) => r.fx[k]), r.assets, r.keep ? [r.keep] : [], r.back ? [r.back] : []);
+        // erst die Ebenen, dann die Bilder: ein Bild, aus dem noch eine Ebene liest, lehnt der Dienst ab ("asset in use")
+        // und es bliebe liegen (bis 1.8.2 die Maske der Unterlage, je Neuanlegen eine: der Speicher lief voll, dann
+        // wurde die Schrift der Zusatzanzeigen abgelehnt)
+        const all = [].concat(Object.keys(r.img).map((k) => r.img[k]), Object.keys(r.fx).map((k) => r.fx[k]), r.keep ? [r.keep] : [], r.back ? [r.back] : [], r.assets);
         all.forEach((ref) => { try { if (ref) this.cr.drop(ref); } catch (e) { /* weg */ } });
         this.refs = null;
     }
