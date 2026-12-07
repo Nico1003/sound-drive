@@ -488,7 +488,7 @@ die App dort nur ihre [Zusatzanzeigen](#zusatzanzeigen-seit-170), wenn sie an si
 | Installiert | Karte vom Handy | im Kombi |
 |---|---|---|
 | normal: Maps on cluster aus dem Store | 1088 × 480 | hochgezogen auf 1632 × 540, weicher; **ohne Zuschnitt** (Statuszeile „ohne Zuschnitt: Werkzeuge der M Kombi fehlen“), die Karte liegt dann auch außen um die Instrumente |
-| **Werkzeuge der M Kombi** (Cluster-Renderer 0.8.1025, Maps on cluster 0.14.1031, aus `tools/`) | **1632 × 720** | **1:1** (Ausschnitt y 76–616), scharf, genau auf das Kartenfenster zugeschnitten |
+| **Werkzeuge der M Kombi** (Cluster-Renderer 0.9.1003, Maps on cluster 0.15.1002, aus `tools/`) | **1632 × 720** | **1:1** (Ausschnitt y 76–616), scharf, genau auf das Kartenfenster zugeschnitten |
 
 Welche Größe kommt, liest die App aus der Antwort des Renderers (`map:WxH`); die Statuszeile zeigt sie („Waze-Karte im
 Kombi (1632x720)“).
@@ -499,9 +499,17 @@ Gebaut aus dem Original [robertnisipeanu/idrive-apps](https://github.com/robertn
 `native/pins.json`) mit unseren Änderungen aus `native/patch_tools.js`:
 - **Cluster-Renderer:** Karte bis 1632 × 720; neues Feld `mask` beim `host` (eine r8-Textur der App, gestreckt über die
   Fläche der Karte, gibt deren Deckkraft; Shader zur Laufzeit aus den unveränderten Original-Shadern abgeleitet);
-  meldet sich mit `host_mask_asset` 1. Version = Original + 1000 (0.8.25 → 0.8.1025).
+  meldet sich mit `host_mask_asset` 1. Version = Original + 1000 (0.9.3 → 0.9.1003).
 - **Waze on Cluster:** fordert vom Handy 1632 × 720 an, sicherer Bereich `920x414+356+136` (zwischen den
-  Instrumenten). Version 0.14.31 → 0.14.1031, braucht unseren Cluster-Renderer.
+  Instrumenten; ersetzt den Standard des Originals, `safe_area.js`). Version 0.15.2 → 0.15.1002, braucht unseren
+  Cluster-Renderer.
+- **Stand:** seit 7.12.2026 Original `067c04a` (Cluster-Renderer 0.9.3, Maps on cluster 0.15.2; vorher `547f0e2`
+  mit 0.8.25 / 0.14.31). Die App Maps on cluster 0.7.0 aus dem offiziellen Store verlangt das Werkzeug ab 0.15.0,
+  darum muss unser Stand mitziehen. Updates des Originals kommen nicht von selbst: Der Store aktualisiert unsere
+  Werkzeuge nur aus dieser Quelle. Nachziehen: Commit in `native/pins.json` erhöhen, `node native/patch_tools.js
+  <Checkout>` muss ohne Fehler durchlaufen (sonst die Stellen in `patch_tools.js` anpassen), dann bauen wie unten.
+  Neu im Original seit 0.9: eine Quarantäne (der Renderer hält eine App bis zum nächsten Zündungslauf vom Kombi
+  fern, wenn ihre Ebenen BMWs Anzeigedienst wiederholt abstürzen lassen).
 
 Bauen (braucht Linux mit git, node und docker; die Build-Images sind die des Originals, Ubuntu 18.04 wie das Head
 Unit): **auf GitHub** unter Actions → „Kombi-Werkzeuge bauen“ → Run workflow (committet `tools/` und `mgu-repo.json`

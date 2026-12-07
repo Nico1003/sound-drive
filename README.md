@@ -232,8 +232,8 @@ oder „Overlay-Mix: verbunden“ stehen. Wenn nicht, **Audio-Diagnose** öffnen
 | Sound Drive (App) | 1.2.2 |
 | Sound Drive Audio (Tool) | 1.2.2 |
 | M Kombi (App) | 1.8.1 |
-| Cluster-Renderer (M Kombi) | 0.8.1025 |
-| Maps on cluster (M Kombi) | 0.14.1031 |
+| Cluster-Renderer (M Kombi) | 0.9.1003 |
+| Maps on cluster (M Kombi) | 0.15.1002 |
 | Fahrstil-Coach (App) | 1.0.3 |
 
 **Sound Drive 1.2.2:** Zurück auf den Stand von 1.1.3, nur die Pegelkarte aus 1.2.0 bleibt (Leerlauf leise, Teillast
