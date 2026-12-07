@@ -231,7 +231,7 @@ oder „Overlay-Mix: verbunden“ stehen. Wenn nicht, **Audio-Diagnose** öffnen
 |---|---|
 | Sound Drive (App) | 1.2.2 |
 | Sound Drive Audio (Tool) | 1.2.2 |
-| M Kombi (App) | 1.8.4 |
+| M Kombi (App) | 1.8.5 |
 | Cluster-Renderer (M Kombi) | 0.9.1003 |
 | Maps on cluster (M Kombi) | 0.15.1002 |
 | Fahrstil-Coach (App) | 1.0.3 |
@@ -241,8 +241,11 @@ zurückhaltend, Vollgas oben, Schub leiser). Ausgebaut sind wieder Begrenzer mit
 Resonanz-Suche, Motorordnungen, Rauigkeit und Schalteffekt; der Lautstärkeknopf gleicht wieder wie bis 1.1.3 im Player
 aus. Am PC gemessen ist Power Four bei Vollgas so laut wie 1.1.3, bei Teillast 2–3 dB leiser. Im Auto noch nicht geprüft.
 
-**M Kombi 1.8.4:** sucht einmal im Katalog des Head Units nach den Signalen des Abstandstempomaten und schreibt die
-Treffer ins QR-Log („acc-suche“); daraus entsteht die Anzeige des Tempomaten. 1.8.3: Tempo und Infokarte bleiben nach mehreren Wechseln des Fahrmodus nicht mehr leer (der Speicher
+**M Kombi 1.8.5:** die Karte in BMWs Anzeige hat jetzt die Form von Cockpit+: innen an den Ringen entlang ohne
+gerade Kante links und rechts, weich auslaufend, unten bis kurz vor die Leiste, und unten in der Mitte durchsichtig, so
+dass Check-Control-Meldungen und Symbole der Assistenten zu sehen sind. Die Suche nach dem Abstandstempomaten ist
+schärfer (1.8.4 fand im Auto vor allem ACCESS und ACCEPTED) und listet die Namensräume und die Schnittstellen der
+Assistenz; aus ihren Namen entsteht die Anzeige des Tempomaten. 1.8.4 brachte die erste Suche (QR-Log „acc-suche“). 1.8.3: Tempo und Infokarte bleiben nach mehreren Wechseln des Fahrmodus nicht mehr leer (der Speicher
 des Renderers lief voll), BMWs orange Ruhenadel neben der 0 ist abgedeckt, und mit „Karte überall“ reicht die Karte
 in BMWs Anzeige wie bei Cockpit+ bis an BMWs Ringe. 1.8.2: ohne Handy keine Karte und keine Zusatzanzeigen. 1.8.1
 brachte Albumcover auch aus Stücken in anderer Reihenfolge und PNG-Cover in Zeitscheiben, 1.8.0 die Schaltanzeige unter dem Emblem, ein neues Kartenfenster und die schwarze

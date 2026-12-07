@@ -1392,27 +1392,39 @@ check('Shader der App (seit 1.7.4): keine Namen, die der Renderer selbst belegt 
     const line = cr.msgs.filter((m) => m.op === 'uniform' && m.name === 'u_line' && m.ref === k.wg.fx.plateK.ref).pop().v;
     assert.strictEqual(line[3], 0, 'weicher Schatten mit Rand');
 });
-check('Suche nach dem Abstandstempomaten (seit 1.8.4): findet passende Schnittstellen und Felder im Katalog, nicht access/account; wirft nie', () => {
+check('Suche nach dem Abstandstempomaten (seit 1.8.4, schärfer seit 1.8.5): Namensräume, Assistenz mit Feldern, strenge Treffer, Format; wirft nie', () => {
     const A = require(path.join(APP, 'accscan'));
-    ['ACCStatus', 'statusAcc', 'accState', 'statusACC_Active', 'CruiseControl', 'speedDesired', 'GapVehicleDrivingAhead', 'statusSpeedLimiter'].forEach((w) => assert(A.hit(w), 'nicht gefunden: ' + w));
-    ['access', 'accept', 'account', 'AccumulatedEnergy', 'statusShowTimeDate', 'targetTemperature'].forEach((w) => assert(!A.hit(w), 'fälschlich gefunden: ' + w));
-    const cat = { version: 3, interfaces: [
-        { name: 'de.bmw.dass.GapVehicleAhead', fields: [{ name: 'GapVehicleDrivingAhead', type: 'u8' }] },
-        { name: 'de.bmw.infotainment.KombiIF', fields: [{ name: 'statusDisplayCruiseControl', type: { members: [{ name: 'speedDesired' }, { name: 'statusAccActive' }] } }, { name: 'statusShowTimeDate' }] },
-        { name: 'de.bmw.body.Access', fields: [{ name: 'accessCode' }] }],
-        'de.bmw.chassis.CruiseControl': { fields: { statusSpeed: {}, statusDistanceLevel: {} } } };
-    const L = A.scan(JSON.stringify(cat));
-    assert(/4 Schnittstellen/.test(L[0]), L[0]);
-    assert(L.some((l) => /^de\.bmw\.chassis\.CruiseControl \(2 Teile\): statusSpeed, statusDistanceLevel$/.test(l)), 'Schnittstelle mit passendem Namen nicht ganz: ' + L.join(' | '));
-    assert(L.some((l) => /KombiIF: .*statusDisplayCruiseControl\.speedDesired/.test(l) && !/statusShowTimeDate/.test(l)), L.join(' | '));
-    assert(!L.some((l) => /Access/.test(l)), 'Access gelistet');
-    assert.deepStrictEqual(A.scan('{"x":1}'), ['Katalog: 0 kB, 0 Schnittstellen, oben: x', 'nichts gefunden']);
+    ['ACCStatus', 'statusAcc', 'accState', 'statusACC_Active', 'ACC_STATE', 'CruiseControl', 'speedDesired', 'GapVehicleDrivingAhead', 'statusSpeedLimiter', 'LDM_Status'].forEach((w) => assert(A.hit(w), 'nicht gefunden: ' + w));
+    // Fehltreffer aus dem Auto (1.8.4) und andere
+    ['access', 'accept', 'account', 'AccumulatedEnergy', 'statusShowTimeDate', 'targetTemperature', 'ACCESS', 'DISK_ACCESS_OK', 'REQUESTACCEPTED', 'STEUERUNG_VISIONACCESS_IDG',
+        'AccelerationLongitudinalLateralProvision', 'vehicleAccelerationLongitudinalEstimated', 'ControlFunctionFollowMeHome', 'DTC_MGU_KDS_MEMORY_ACCESS_FAILURE'].forEach((w) => assert(!A.hit(w), 'fälschlich gefunden: ' + w));
+    // Katalog im Format aus dem Auto: datatypes, instanceIDs, interfaces, version
+    const cat = { version: 3, instanceIDs: {}, datatypes: {
+        'de.bmw.dass.DassTypes.AccStateEnum': { values: ['OFF', 'ACTIVE', 'INTERRUPTED'] },
+        'de.bmw.bodytypes.BodyTypes.SmartAccessVersion': { values: ['SMARTACCESS_KML_BT'] } },
+        interfaces: {
+        'de.bmw.dass.GapVehicleAhead': { GapVehicleAhead: { GapVehicleDrivingAhead: { outputs: { frontVehicleGapX: { dataRef: 'u16' }, cRC: {} }, selective: 1 }, DataFrontVehicle: {} } },
+        'de.bmw.dass.SpeedInfo': { SpeedInfo: { statusSpeed: {} } },
+        'de.bmw.infotainment.KombiIF': { KombiIF: { statusDisplayCruiseControl: { outputs: { speedDesired: {}, statusAccActive: {} } }, statusShowTimeDate: {} } },
+        'de.bmw.chassis.AccelerationLongitudinalLateralProvision': { AccelerationLongitudinalLateralProvision: { accelerationLateralCog: { outputs: { cRC: {} } } } },
+        'de.bmw.body.Access': { Access: { accessCode: {} } } } };
+    const L = A.scan(JSON.stringify(cat)), all = L.join(' | ');
+    assert(/5 Schnittstellen, 2 Datentypen, oben: version, instanceIDs, datatypes, interfaces/.test(L[0]), L[0]);
+    assert(L.some((l) => /^Namensräume: de\.bmw\.body 1, de\.bmw\.chassis 1, de\.bmw\.dass 2, de\.bmw\.infotainment 1$/.test(l)), all);
+    assert(L.some((l) => /^Assistenz de\.bmw\.dass\.GapVehicleAhead: GapVehicleDrivingAhead, GapVehicleDrivingAhead\.frontVehicleGapX, DataFrontVehicle$/.test(l)), 'Felder der Assistenz: ' + all);
+    assert(L.some((l) => /^Assistenz de\.bmw\.dass\.SpeedInfo: statusSpeed$/.test(l)), all);
+    assert(L.some((l) => /^de\.bmw\.infotainment\.KombiIF: statusDisplayCruiseControl, statusDisplayCruiseControl\.speedDesired, statusDisplayCruiseControl\.statusAccActive$/.test(l)), all);
+    assert(L.some((l) => /^Typ de\.bmw\.dass\.DassTypes\.AccStateEnum: OFF, ACTIVE, INTERRUPTED$/.test(l)), 'Datentyp: ' + all);
+    assert(!/Access|Acceleration|SMARTACCESS|statusShowTimeDate/.test(all.replace(/^Namensräume.*$/m, '').replace(/Namensräume[^|]*/, '')), 'Fehltreffer: ' + all);
+    assert(L.some((l) => /^Format de\.bmw\.dass\.GapVehicleAhead: \{"GapVehicleAhead"/.test(l)), 'Format: ' + all);
+    assert.deepStrictEqual(A.scan('{"x":1}'), ['Katalog: 0 kB, 0 Schnittstellen, 0 Datentypen, oben: x', 'Namensräume: (keine)', 'nichts gefunden']);
     assert(/kein JSON/.test(A.scan('kaputt')[0]));
-    // lange Listen umgebrochen, höchstens 40 Zeilen
-    const many = { interfaces: [] };
-    for (let i = 0; i < 60; i++) many.interfaces.push({ name: 'de.bmw.x.Cruise' + i, fields: [{ name: 'cruiseSetSpeedValueWithAVeryLongName' + i }] });
+    // lange Listen umgebrochen, höchstens 120 Zeilen
+    const many = { interfaces: {} };
+    for (let i = 0; i < 300; i++) many.interfaces['de.bmw.x' + i + '.Cruise' + i] = { fields: [{ name: 'cruiseSetSpeedValueWithAVeryLongName' + i }] };
     const M = A.scan(JSON.stringify(many));
-    assert(M.length <= 40 && /Zeilen mehr/.test(M[M.length - 1]) && M.every((l) => l.length <= 280), M.length);
+    assert(M.length <= 120 && /Zeilen mehr/.test(M[M.length - 1]) && M.every((l) => l.length <= 260), M.length);
+    assert(M.filter((l) => /Namensräume/.test(l)).length === 2 && M.some((l) => /Zeilen Namensräume mehr/.test(l)), 'Namensräume nicht begrenzt');
     // Datei fehlt: eine Zeile, kein Fehler
     const lines = [], lg = { info: (m) => lines.push(m), warn: (m) => lines.push('W ' + m) };
     A.run(lg, { file: '/x.json', readFile: (f, enc, cb) => { const e = new Error('nope'); e.code = 'EACCES'; cb(e); } });
@@ -1422,27 +1434,35 @@ check('Suche nach dem Abstandstempomaten (seit 1.8.4): findet passende Schnittst
     lines.length = 0; A.run(lg, { readFile: () => { throw new Error('kaputt'); } });
     assert(lines.length === 1 && /^W acc-suche/.test(lines[0]), 'wirft');
 });
-check('Karte in BMWs Anzeige (seit 1.8.3): bis an BMWs Ringe, am Ring durchsichtig, Kontrollleuchten, Tempomat und Leiste unten frei', () => {
+check('Karte in BMWs Anzeige (seit 1.8.3, Form seit 1.8.5): Randlinie wie Cockpit+ innen am Ring, keine gerade Kante, unten bis 606 mit Tasche für Meldungen', () => {
     const Art = require(path.join(APP, 'art')), o = { fit: { scale: 116, x: 0, y: 0 } }, m = Art.bmwMask(o), M = Gm.MAP_RECT;
     const at = (x, y) => { const i = Math.floor((x - M.x) / m.scale), j = Math.floor((y - M.y) / m.scale); return i < 0 || j < 0 || i >= m.w || j >= m.h ? 0 : m.pixels[j * m.w + i] / 255; };
     assert.strictEqual(m.w * m.h, Art.mapMask(o).w * Art.mapMask(o).h, 'anderes Raster als das Kartenfenster');
     // innen in beiden Instrumenten und in der Mitte deckend, weiter als das Kartenfenster der M-Anzeige
-    [[515, 342], [960, 340], [1405, 342], [960, 140]].forEach((p) => assert(at(p[0], p[1]) > 0.95, 'nicht deckend bei ' + p + ': ' + at(p[0], p[1]).toFixed(2)));
+    [[515, 342], [960, 340], [1405, 342], [960, 140], [230, 360], [1690, 360], [400, 540]].forEach((p) => assert(at(p[0], p[1]) > 0.95, 'nicht deckend bei ' + p + ': ' + at(p[0], p[1]).toFixed(2)));
     const sum = (px) => px.reduce((t, v) => t + v, 0), big = sum(m.pixels) / sum(Art.mapMask(o).pixels);
     assert(big > 1.15, 'kaum größer als das Kartenfenster der M-Anzeige (' + big.toFixed(2) + ')');
     assert(at(960, 125) > 0.5 && Art.mapMask(o).pixels[Math.floor((125 - M.y) / 2) * m.w + Math.floor((960 - M.x) / 2)] === 0, 'oben in der Mitte nicht höher als das Kartenfenster');
-    // am Ring (dort BMWs Ziffern und Nadel) höchstens zu einem Drittel, auf dem Ring nichts
+    // keine gerade Kante: am Rand des Kartenrechtecks (links und rechts) überall nichts, die Karte endet vorher weich
+    for (let y = M.y; y < M.y + M.h; y += 4) { assert.strictEqual(at(M.x + 4, y), 0, 'links am Rechteck bei y ' + y); assert.strictEqual(at(M.x + M.w - 4, y), 0, 'rechts am Rechteck bei y ' + y); }
+    [180, 1740].forEach((x) => { const c = at(x, 360); assert(c > 0.2 && c < 0.8, 'kein weicher Saum bei x ' + x + ': ' + c.toFixed(2)); });
+    // auf BMWs Ring und 30 px innen daran nichts (dort seine Skala)
     ['L', 'R'].forEach((s) => Gm.inline(s).filter((p, i) => i % 10 === 0).forEach((q) => {
         const p = Gm.fwd(q, s, o);
-        if (p[1] < Art.BMW.top || p[1] > Art.BMW.bottom) return;
-        assert(at(p[0], p[1]) < 0.02, s + ': auf dem Ring deckend bei ' + p.map(Math.round));
-        const c = s === 'L' ? [515, 342] : [1405, 342], d = Math.hypot(c[0] - p[0], c[1] - p[1]), u = 50 / d, x = p[0] + (c[0] - p[0]) * u, y = p[1] + (c[1] - p[1]) * u;
-        assert(at(x, y) <= 0.36, s + ': 50 px innen am Ring zu deckend bei ' + [x, y].map(Math.round) + ': ' + at(x, y).toFixed(2));
+        if (p[1] < M.y || p[1] > M.y + M.h) return;
+        assert.strictEqual(at(p[0], p[1]), 0, s + ': auf dem Ring deckend bei ' + p.map(Math.round));
+        const c = s === 'L' ? [515, 342] : [1405, 342], d = Math.hypot(c[0] - p[0], c[1] - p[1]), u = 30 / d, x = p[0] + (c[0] - p[0]) * u, y = p[1] + (c[1] - p[1]) * u;
+        assert(at(x, y) < 0.05, s + ': 30 px innen am Ring deckend bei ' + [x, y].map(Math.round) + ': ' + at(x, y).toFixed(2));
     }));
-    // Kontrollleuchten außen, Tempomat über dem rechten Ring, Leiste unten, Verkehrszeichen: nichts
+    // Kontrollleuchten außen, ganz oben, unter 606 (Leiste, Verkehrszeichen): nichts; das Symbol des Tempomaten fast frei
     zonesNow().filter((z) => z.name !== 'Mitte').forEach((z) => { for (let y = M.y; y < M.y + M.h; y += 8) for (let x = z.x; x < z.x + z.w; x += 8) assert.strictEqual(at(x, y), 0, 'in ' + z.name); });
-    for (let x = M.x; x < M.x + M.w; x += 8) { assert.strictEqual(at(x, 100), 0, 'oben bei ' + x); assert.strictEqual(at(x, 570), 0, 'unten bei ' + x); }
-    assert.strictEqual(at(1266, 97), 0, 'über dem Symbol des Tempomaten');
+    for (let x = M.x; x < M.x + M.w; x += 8) { assert.strictEqual(at(x, 82), 0, 'oben bei ' + x); assert.strictEqual(at(x, 610), 0, 'unten bei ' + x); }
+    assert(at(1266, 97) < 0.05, 'über dem Symbol des Tempomaten');
+    // unten weiter als bis 1.8.4 (dort Schluss bei 566)
+    assert(at(400, 575) > 0.5 && at(1520, 575) > 0.5, 'unten nicht weiter als bisher');
+    // Tasche für Meldungen und Symbole unten in der Mitte: durchsichtig, darüber wieder Karte
+    for (let x = 744; x <= 1176; x += 8) for (let y = 560; y < 616; y += 8) assert.strictEqual(at(x, y), 0, 'Karte in der Tasche bei ' + [x, y]);
+    assert(at(960, 500) > 0.95, 'über der Tasche keine Karte');
 });
 (SHADER_READY ? check : pending)('Neu anlegen (seit 1.8.3): nichts bleibt im Renderer liegen, auch nicht die Maske der Unterlage (sonst voll, Schrift abgelehnt)', () => {
     const clk = { t: 1e6 }, o = { map: 'full', widgets: 'map', wSpeed: 'on', wRight: 'media' };

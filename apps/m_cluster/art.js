@@ -306,65 +306,53 @@ function mapMask(opts) { return mapMasks(opts).map; }
 /** Unterlage unter der Karte (seit 1.7.5), ebenso */
 function backMask(opts) { return mapMasks(opts).back; }
 
-/* ---------- Karte in BMWs Anzeige (seit 1.8.3, Einstellung "überall") ----------
- * Ist die M-Anzeige verborgen (anderer Fahrmodus), liegt die Karte in BMWs eigener Anzeige. Dort reicht sie wie bei
- * Cockpit+ bis an BMWs Ringe: innen beide Instrumente und die Mitte dazwischen, oben und unten gerade. Zum Ring hin
- * läuft sie in zwei Stufen aus, damit BMWs Ziffern (etwa 40-80 px innen am Ring) und seine Nadel lesbar bleiben:
- * erst bis BMW.low (ab BMW.ring0 px vom Ring bis BMW.ring1), deckend erst ab BMW.full1 px. An den geraden Kanten
- * (oben, unten, an den Seiten des Kartenrechtecks) ein kurzer Verlauf über BMW.line px.
- * Oben bleibt sie unter y BMW.top: dort zeigt BMW über dem rechten Ring das Symbol des Tempomaten (Foto mit Cockpit+);
- * unten über y BMW.bottom: darunter liegen BMWs untere Ziffern, sein Digitaltempo und das Verkehrszeichen. Die Ringe sind
- * die Innenlinie unseres Rings (Gm.inline), der genau auf BMWs Bögen liegt. Gleiches Raster wie mapMask (über
- * Gm.MAP_RECT, MASK.scale-fach verkleinert): der Renderer bekommt es in dasselbe Asset, wenn die Ansicht wechselt. */
-const BMW = { top: 106, bottom: 566, line: 22, ring0: 4, ring1: 64, low: 0.35, full0: 78, full1: 140 };
-function bmwAt(dRing, dLine) {
-    const ring = BMW.low * smooth(BMW.ring0, BMW.ring1, dRing) + (1 - BMW.low) * smooth(BMW.full0, BMW.full1, dRing);
-    return Math.min(ring, smooth(0, BMW.line, dLine));
+/* ---------- Karte in BMWs Anzeige (seit 1.8.3, Form seit 1.8.5, Einstellung "überall") ----------
+ * Ist die M-Anzeige verborgen (anderer Fahrmodus), liegt die Karte in BMWs eigener Anzeige. Seit 1.8.5 mit der Form, die
+ * Cockpit+ dort benutzt (sein Renderer, mask_mode 1; nur die Zahlen übernommen, die Rechnung ist eigen): eine Randlinie,
+ * die innen an BMWs Ringen entlang läuft (halbe Breite je Höhe als Polynom um y 360, etwa 60 px innen am Ring, so
+ * dass sie das Kartenrechteck nie berührt: keine gerade Kante mehr links und rechts), oben leicht gebogen ab y 86,
+ * unten bis y 606 (außen 598). Bis an diese Linie deckend, davor ein weicher Saum: seitlich BMW.feather px, oben und
+ * unten 0,85-fach, die Ecken weich verbunden (glattes Maximum). Der Saum lässt BMWs Ziffern innen am Ring lesbar.
+ * Neu unten in der Mitte eine durchsichtige Tasche (BMW.pocket): dort zeigt BMW Check-Control-Meldungen und darüber
+ * Symbole der Assistenten; unter y pocket.top zwischen x 960 ± pocket.hw keine Karte, nach außen in pocket.f px
+ * weich wieder Karte. Feste Bildschirmkoordinaten: BMWs Anzeige bewegt sich nicht mit unserer Feinjustage. Gleiches
+ * Raster wie mapMask (über Gm.MAP_RECT, MASK.scale-fach verkleinert): der Renderer bekommt es in dasselbe Asset,
+ * wenn die Ansicht wechselt. */
+const BMW = { mid: 960, feather: 52, top: 86, topRise: 26, bottom: 606, bottomFall: 8, span: 560, soft: 0.45,
+    pocket: { hw: 240, top: 552, r: 28, f: 40 } };
+/** halbe Breite der Randlinie und Faktor waagrechter -> senkrechter Abstand je Bildschirmhöhe (Zahlen von Cockpit+) */
+function bmwEdge(y) {
+    if (y <= 360) {
+        const u = Math.max(0, Math.min(1.4, (360 - y) / 237));
+        return [808 + u * (-42.11 + u * (-230.84 + u * (172.68 - 157.64 * u))), Math.max(0.25, Math.min(1, 0.9935 + u * (-0.4654 - 0.1617 * u)))];
+    }
+    const v = Math.max(0, Math.min(1.4, (y - 360) / 239));
+    return [808 + v * (-30.44 + v * (-144.06 + 18.44 * v)), Math.max(0.6, Math.min(1, 1.0045 + v * (-0.3488 + 0.0061 * v)))];
 }
-const BM = { key: null, v: null };
-function bmwMask(opts) {
-    const o = Object.assign({}, opts), key = JSON.stringify(o.fit || null);
-    if (BM.key === key) return BM.v;
+// glattes Maximum zweier Abstände (k: wie weich die Ecke)
+function softMax(a, b, k) { const h = Math.max(0, Math.min(1, 0.5 + 0.5 * (a - b) / k)); return b + (a - b) * h + k * h * (1 - h); }
+/** Deckkraft der Karte in BMWs Anzeige (0..1) am Bildschirmpunkt sx, sy */
+function bmwAt(sx, sy) {
+    const ax = Math.abs(sx - BMW.mid), e = bmwEdge(sy), f = BMW.feather, fv = Math.max(24, Math.min(64, f * 0.85));
+    const tt = Math.min(ax / BMW.span, 1.4), tb = Math.min(ax / BMW.span, 1);
+    const side = (ax - e[0]) * e[1] / f, top = (BMW.top + BMW.topRise * tt * tt - sy) / fv, bot = (sy - (BMW.bottom - BMW.bottomFall * tb * tb)) / fv;
+    const d = softMax(softMax(side, top, BMW.soft), bot, BMW.soft);
+    const c = 1 - smooth(-1, 0, d);
+    if (c <= 0.002) return 0;
+    // Tasche unten in der Mitte: Abstand zu einem nach unten offenen Rechteck mit runden Ecken
+    const P = BMW.pocket, qx = ax - (P.hw - P.r), qy = P.top + P.r - sy;
+    const dp = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - P.r;
+    return c * smooth(0, P.f, dp);
+}
+const BM = { v: null };
+function bmwMask() {
+    if (BM.v) return BM.v;
     const M = Gm.MAP_RECT, k = MASK.scale, W = Math.ceil(M.w / k), H = Math.ceil(M.h / k);
-    const xl = M.x + 2, xr = M.x + M.w - 2, mid = Gm.W / 2, low = Gm.H + 60;
-    // je Seite die Innenlinie des Rings (unten an der Kante zur Mitte beginnend, außen herum bis oben) und die Fläche
-    // rechts bzw. links davon bis zur Mitte des Kombis
-    // (jeder vierte Punkt: die Linie ist glatt, das reicht für die Abstände und rechnet viel schneller)
-    const rings = ['L', 'R'].map((s) => { const r = Gm.inline(s).map((p) => Gm.fwd(p, s, o)); return r.filter((p, i) => i % 4 === 0 || i === r.length - 1); });
-    const polys = rings.map((r) => r.concat([[mid, r[r.length - 1][1]], [mid, low], [r[0][0], low]]));
-    const segs = [];
-    rings.forEach((r) => { for (let i = 1; i < r.length; i++) segs.push({ a: r[i - 1], b: r[i], y0: Math.min(r[i - 1][1], r[i][1]) - BMW.full1, y1: Math.max(r[i - 1][1], r[i][1]) + BMW.full1 }); });
     const px = Buffer.alloc(W * H);
     for (let j = 0; j < H; j++) {
         const sy = M.y + (j + 0.5) * k;
-        if (sy < BMW.top || sy > BMW.bottom) continue;
-        const row = segs.filter((s) => sy >= s.y0 && sy <= s.y1), rx = row.map((s) => [Math.min(s.a[0], s.b[0]), Math.max(s.a[0], s.b[0])]);
-        // Schnittpunkte der Zeile mit beiden Flächen
-        const xs = polys.map((poly) => {
-            const out = [];
-            for (let i = 0, n = poly.length - 1; i < poly.length; n = i++) {
-                const a = poly[i], b = poly[n];
-                if ((a[1] > sy) !== (b[1] > sy)) out.push(a[0] + (b[0] - a[0]) * (sy - a[1]) / (b[1] - a[1]));
-            }
-            return out.sort((a, b) => a - b);
-        });
-        for (let i = 0; i < W; i++) {
-            const sx = M.x + (i + 0.5) * k;
-            if (sx < xl || sx > xr) continue;
-            const inside = xs.some((q) => { let c = 0; while (c < q.length && q[c] <= sx) c++; return (c & 1) === 1; });
-            if (!inside) continue;
-            let d = BMW.full1;
-            for (let e = 0; e < row.length; e++) {
-                if (sx < rx[e][0] - d || sx > rx[e][1] + d) continue;   // waagrecht schon weiter weg als der beste
-                const s = row[e], a = s.a, b = s.b, vx = b[0] - a[0], vy = b[1] - a[1], l2 = vx * vx + vy * vy || 1;
-                const t = Math.max(0, Math.min(1, ((sx - a[0]) * vx + (sy - a[1]) * vy) / l2));
-                d = Math.min(d, Math.hypot(sx - a[0] - vx * t, sy - a[1] - vy * t));
-            }
-            const dl = Math.min(sy - BMW.top, BMW.bottom - sy, sx - xl, xr - sx);
-            px[j * W + i] = Math.round(255 * bmwAt(d, dl));
-        }
+        for (let i = 0; i < W; i++) px[j * W + i] = Math.round(255 * bmwAt(M.x + (i + 0.5) * k, sy));
     }
-    BM.key = key;
     BM.v = { w: W, h: H, pixels: px, scale: k };
     return BM.v;
 }
@@ -498,4 +486,4 @@ function mask(side, opts) {
     return { w: R.w, h: R.h, pixels: px };
 }
 
-module.exports = { draw, mask, veil, VEIL, PANEL, mapMask, backMask, bmwMask, BMW, mapMasks, mapCover, BACK, mapEdges, MASK, scaled, sideS, rpmZone, rpmZonePts, coverPolys, FACE_INSET, WHITE, GREY, RED, YELLOW, BLUE };
+module.exports = { draw, mask, veil, VEIL, PANEL, mapMask, backMask, bmwMask, bmwAt, BMW, mapMasks, mapCover, BACK, mapEdges, MASK, scaled, sideS, rpmZone, rpmZonePts, coverPolys, FACE_INSET, WHITE, GREY, RED, YELLOW, BLUE };

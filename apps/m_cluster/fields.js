@@ -10,7 +10,7 @@
  *   veil(side, o)        r8: Deckkraft der Seitenfläche, wenn die Waze-Karte dahinter liegt (art.veil, Shader u_veil)
  *   mapMask(o)           r8: Deckkraft der Karte über Gm.MAP_RECT, halbe Auflösung (art.mapMask, für den Renderer)
  *   backMask(o)          r8: schwarze Unterlage unter der Karte, ebenso (art.backMask, seit 1.7.5)
- *   bmwMask(o)           r8: Deckkraft der Karte in BMWs Anzeige, ebenso (art.bmwMask, seit 1.8.3)
+ *   bmwMask()            r8: Deckkraft der Karte in BMWs Anzeige, ebenso (art.bmwMask, seit 1.8.3, Form seit 1.8.5)
  *   rpmZone(o)           rgba: roter Bereich der Drehzahl, { w, h, pixels, box } (box = Bildschirm)
  * Die r8-Bilder je Seite haben die Größe von geometry.screenRect(side).scr.
  */
@@ -33,7 +33,7 @@ function mask(side, o) { return Art.mask(side, o); }
 function veil(side, o) { return Art.veil(side, o); }
 function mapMask(o) { const m = Art.mapMask(o); return { w: m.w, h: m.h, pixels: m.pixels }; }
 function backMask(o) { const m = Art.backMask(o); return { w: m.w, h: m.h, pixels: m.pixels }; }
-function bmwMask(o) { const m = Art.bmwMask(o); return { w: m.w, h: m.h, pixels: m.pixels }; }
+function bmwMask() { const m = Art.bmwMask(); return { w: m.w, h: m.h, pixels: m.pixels }; }
 function band(side, o) { return r8(side, o, (S) => View.band(S, side, Gm.A1, scaleOf(side), true)); }
 
 /** kleines farbiges Bild: box in Zeichenkoordinaten, gezeichnet eingepasst; box der Rückgabe = Bildschirm */
