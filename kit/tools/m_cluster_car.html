@@ -74,6 +74,11 @@
     <div class="row"><button data-k="oilCold">Motor kalt (Öl 45 °C)</button><button data-k="tyreLow">Reifen hinten rechts 1,6 bar an/aus</button><button data-k="bc">BC-Taste (Blinkerhebel)</button></div>
     <div class="hint">Reichweite, Schnitt, Außentemperatur, Öl/Wasser und Reifendruck kommen je Sekunde wie BMWs Signale.</div>
    </div>
+   <div class="card"><h2>Abstandstempomat <b id="v_acc"></b></h2>
+    <div class="row"><button data-k="acc" data-v="acc">ACC regelt</button><button data-k="acc" data-v="pause">Unterbrochen</button><button data-k="acc" data-v="lim">Begrenzer</button><button data-k="acc" data-v="off">Aus</button></div>
+    <div class="row"><label class="t">Wunschtempo</label><button data-k="accSpeed" data-v="-10">−10</button><button data-k="accSpeed" data-v="10">+10</button><button data-k="accGap">Abstandstaste</button><button data-k="accTarget">Fahrzeug davor an/aus</button></div>
+    <div class="hint">Werte wie im Auto (FASuS, QR-Log 1.8.6); „Fahrzeug davor“ ist geraten, im Auto noch nicht gesehen.</div>
+   </div>
    <div class="card"><h2>BMW-Anzeige</h2>
     <div class="row"><label class="t">Blinker</label><select id="blinker"><option value="0">aus</option><option value="-1">links</option><option value="1">rechts</option><option value="2">Warnblinker</option></select></div>
     <div class="row"><label><input type="checkbox" data-c="lowBeam"> Abblendlicht</label><label><input type="checkbox" data-c="highBeam"> Fernlicht</label><label><input type="checkbox" data-c="belt"> Gurt angelegt</label></div>
@@ -536,6 +541,10 @@ function syncControls() {
   document.querySelectorAll('button[data-k=drive]').forEach((b) => b.classList.toggle('on', b.dataset.v === c.drive));
   document.querySelectorAll('button[data-k=fes]').forEach((b) => b.classList.toggle('on', b.dataset.v === c.fes));
   document.querySelectorAll('button[data-k=engine]').forEach((b) => b.classList.toggle('on', b.dataset.v === c.engine));
+  if (c.acc) {
+    document.querySelectorAll('button[data-k=acc]').forEach((b) => b.classList.toggle('on', b.dataset.v === c.acc.mode));
+    $('v_acc').textContent = c.acc.mode === 'off' ? 'aus' : (c.acc.mode === 'lim' ? 'Begrenzer ' : c.acc.mode === 'pause' ? 'unterbrochen ' : 'regelt ') + c.acc.speed + ' km/h' + (c.acc.mode === 'lim' ? '' : ', ' + c.acc.bars + ' Striche' + (c.acc.target ? ', Fahrzeug davor' : ''));
+  }
   const cb = { on: c.on, dataOk: c.dataOk, blocked: s.blocked, phone: s.phone, lowBeam: c.lowBeam, highBeam: c.highBeam, belt: c.belt };
   document.querySelectorAll('input[data-c]').forEach((i) => { if (document.activeElement !== i) i.checked = !!cb[i.dataset.c]; });
   const rng = { mspeed: [c.mspeed, Math.round(c.speed) + ' km/h'], mrpm: [c.mrpm, Math.round(c.rpm) + ' U/min'], fuel: [c.fuel, c.fuel + ' %'], outside: [c.outside, c.outside + ' °C'] };

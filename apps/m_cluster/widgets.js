@@ -7,6 +7,10 @@
  *   - gegenüber im Drehzahlmesser eine Infokarte (dort, wo BMW sein Widget rechts hat): Musik mit Titel, Interpret,
  *     Spielzeit, Fortschritt und (seit 1.7.2) dem Albumcover; Fahrt mit Reichweite, Verbrauch und Schnitt; Öl- und
  *     Wassertemperatur; Reifendruck. Die BC-Taste am Blinkerhebel blättert weiter (Einstellung wBc; _next).
+ *   - seit 1.8.7 unter dem Digitaltempo der Abstandstempomat wie bei BMW (acc.js): das Auto davor mit den Strichen der
+ *     gewählten Abstandsstufe und rechts daneben das Wunschtempo; grün, solange er regelt, grau unterbrochen; das Auto
+ *     grün, wenn ein Fahrzeug davor erkannt ist. Beim Begrenzer "LIM" und das Tempo. Die Platte des Tempos wächst
+ *     dafür nach unten (ACC_H; bleibt über Wazes unterem Streifen). Einstellung acc.
  * Den Gang zeigt BMW unten in der Leiste selbst (seit 1.7.1 kein eigener mehr). Die Lage folgt der Einpassung auf BMWs
  * Bögen (geometry.fwd um die Mitte C der Instrumente); nie über Kontrollleuchten, in der freien Mitte oder in den
  * Streifen oben und unten in der Karte, in die Waze seine eigenen Hinweise legt.
@@ -65,6 +69,10 @@ const PLATE = {
     none: { fill: [0, 0, 0, 0], line: [0, 0, 0, 0] },
 };
 const BAR_H = 6;
+// Abstandstempomat unter dem Digitaltempo (seit 1.8.7): Zeile ACC_H hoch, Symbol ACC_ICON (Zeichenmaß des Shaders 58 x 44)
+const ACC_H = 46;
+const ACC_ICON = { w: 58, h: 44 };
+const ACC_COL = { on: [0.17, 0.86, 0.39, 1], off: [0.6, 0.63, 0.67, 1], lim: [1, 1, 1, 1], car: [0.86, 0.88, 0.9, 1] };
 const SOLID = [0.035, 0.045, 0.06, 1];
 // Schriften: Kit-Familie, Größe, Zeichen (leer: alle); px = Zeilenhöhe im Kombi, je Textebene (layout)
 const FONTS = {
@@ -72,7 +80,7 @@ const FONTS = {
     main: { name: 'bold', size: 32, chars: '' },
     label: { name: 'label', size: 24, chars: '' },
 };
-const PX = { speed: 132, unit: 28, head: 22, main: 36, mainSmall: 30, sub: 28, foot: 22 };
+const PX = { speed: 132, unit: 28, head: 22, main: 36, mainSmall: 30, sub: 28, foot: 22, acc: 36 };
 // Reihenfolge der Karten beim Blättern mit der BC-Taste
 const ORDER = ['media', 'trip', 'temps', 'tpms'];
 /* Waze on Cluster legt seine eigenen Hinweise in einen sicheren Bereich in der Mitte der Karte (unsere Werkzeuge:
@@ -254,6 +262,32 @@ const FS_BAR = HEAD.concat([
     '  gl_FragColor = vec4(c.rgb, c.a * a);',
     '}']).join('\n');
 
+/* Abstandstempomat (seit 1.8.7): das Auto davor von hinten, darunter vier Striche in Perspektive (zu uns hin breiter);
+ * so viele leuchten, wie die Abstandsstufe sagt (vom Auto aus), die übrigen nur angedeutet. Gezeichnet im Maß 58 x 44.
+ *   u_bars  0..4 leuchtende Striche     u_bc  Farbe der Striche
+ *   u_cc    Farbe des Autos             u_cf  1: Auto gefüllt (Fahrzeug davor erkannt), 0: nur Umriss */
+const FS_ACC = HEAD.concat([
+    'uniform float u_bars;', 'uniform vec4 u_bc;', 'uniform vec4 u_cc;', 'uniform float u_cf;',
+    'float rbox(vec2 p, vec2 c, vec2 h, float r) { vec2 q = abs(p - c) - h + vec2(r); return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }',
+    'void main() {',
+    '  vec2 p = v_uv * vec2(' + ACC_ICON.w + '.0, ' + ACC_ICON.h + '.0);',
+    // Aufbau, Kabine, Räder; im gefüllten Auto die Heckscheibe ausgespart
+    '  float car = min(min(rbox(p, vec2(29.0, 13.0), vec2(13.0, 5.0), 2.5), rbox(p, vec2(29.0, 5.5), vec2(9.5, 3.6), 2.2)),',
+    '                  min(rbox(p, vec2(19.5, 19.0), vec2(2.6, 2.2), 1.0), rbox(p, vec2(38.5, 19.0), vec2(2.6, 2.2), 1.0)));',
+    '  float win = rbox(p, vec2(29.0, 5.9), vec2(6.6, 1.9), 1.0);',
+    '  float fill = clamp(0.5 - max(car, -win), 0.0, 1.0);',
+    '  float line = clamp(1.0 - abs(car + 0.9), 0.0, 1.0);',
+    '  float ca = mix(line, fill, clamp(u_cf, 0.0, 1.0)) * u_cc.a;',
+    '  float ba = 0.0;',
+    '  for (int i = 0; i < 4; i++) {',
+    '    float fi = float(i), yc = 26.5 + fi * 5.0, hw = 8.5 + (p.y - 24.5) * 0.8;',
+    '    float d = max(abs(p.x - 29.0) - hw, abs(p.y - yc) - 1.6);',
+    '    ba = max(ba, clamp(0.5 - d, 0.0, 1.0) * (fi < u_bars - 0.5 ? 1.0 : 0.16));',
+    '  }',
+    '  vec3 col = ca >= ba ? u_cc.rgb : u_bc.rgb;',
+    '  gl_FragColor = vec4(col, max(ca, ba * u_bc.a));',
+    '}']).join('\n');
+
 /** Breite von n Ziffern (die breiteste Ziffer, damit die Platte beim Zählen nicht wackelt) */
 function digitsW(n) {
     const b = pack(FONTS.big);
@@ -262,10 +296,21 @@ function digitsW(n) {
     for (let c = 48; c <= 57; c++) a = Math.max(a, b.adv[c] || 0);
     return Math.ceil(n * a * PX.speed / b.line);
 }
-/** Platte des Tempos für n Ziffern: rechts fest (hinter km/h), links 24 px vor der ersten Ziffer */
-function plateFor(L, n) {
-    const right = L.plateS.x + L.plateS.w, x = L.speed.x + L.speed.w - digitsW(n) - 24;
-    return { x, y: L.plateS.y, w: right - x, h: L.plateS.h };
+/** Platte des Tempos für n Ziffern: rechts fest (hinter km/h), links 24 px vor der ersten Ziffer; acc: mit der Zeile
+ * des Tempomaten darunter (so viel höher, links mindestens bis vor sein Symbol) */
+function plateFor(L, n, acc) {
+    const right = L.plateS.x + L.plateS.w;
+    let x = L.speed.x + L.speed.w - digitsW(n) - 24;
+    if (acc) x = Math.min(x, L.accIcon.x - 16);
+    return { x, y: L.plateS.y, w: right - x, h: L.plateS.h + (acc ? ACC_H : 0) };
+}
+/** Breite von n Ziffern des Wunschtempos (fett, PX.acc) */
+function accDigitsW(n) {
+    const b = pack(FONTS.main);
+    if (!b) return n * 21;
+    let a = 0;
+    for (let c = 48; c <= 57; c++) a = Math.max(a, b.adv[c] || 0);
+    return Math.ceil(n * a * PX.acc / b.line);
 }
 /**
  * Höhe der Infokarte und Lage der Zeilen (ab Oberkante) je Inhalt: nur die Zeilen, die es gibt, die Spielzeit und der
@@ -311,6 +356,8 @@ function layout(o) {
     const hMax = shape({ l2: 1, l3: 1, foot: 1, bar: 1 }).h;      // die vollste Karte
     const K = { x: r(cR[0] - 115 * k), y: cy - Math.round(hMax / 2), w: 256, h: hMax, cy };
     const row = (dy, h) => ({ x: K.x + 18, y: K.y + dy, w: K.w - 36, h });
+    // Tempomat: Zeile unter dem Tempo, das Wunschtempo rechtsbündig unter den Ziffern, das Symbol links davor
+    const aTop = S.y + S.h - 6, aW = accDigitsW(3), aX = digits - aW;
     return {
         plateS: S,
         speed: { x: S.x + 8, y: r(base - 140 * PX.speed / 169), w: digits - S.x - 8, h: PX.speed },
@@ -323,6 +370,9 @@ function layout(o) {
         foot: row(K.h - 52, PX.foot),
         bar: { x: K.x + 18, y: K.y + K.h - 24, w: K.w - 36, h: BAR_H },
         cover: { x: K.x + Math.round((K.w - COVER) / 2), y: K.y + 12, w: COVER, h: COVER },
+        accSpeed: { x: aX, y: aTop + Math.round((ACC_H - PX.acc) / 2) + 1, w: aW, h: PX.acc },
+        accIcon: { x: aX - 12 - ACC_ICON.w, y: aTop + Math.round((ACC_H - ACC_ICON.h) / 2), w: ACC_ICON.w, h: ACC_ICON.h },
+        accLim: { x: aX - 12 - ACC_ICON.w, y: aTop + Math.round((ACC_H - PX.unit) / 2) + 2, w: ACC_ICON.w, h: PX.unit },
     };
 }
 
@@ -336,6 +386,7 @@ class Widgets {
         this.pick = null;        // mit der BC-Taste gewählte Karte (null: nach Einstellung)
         this.bcSeen = null;      // Stand des Zählers der BC-Taste (info.bc) beim letzten Takt
         this.coverId = null;     // welches Cover die Bildebene hat
+        this.acc = null;         // was der Tempomat gerade zeigt ({ key, ... }) oder null
         this.ok = this._build(o);
     }
 
@@ -357,6 +408,8 @@ class Widgets {
         };
         ['plateS', 'plateK'].forEach((k) => effect(k, P[k], FS_PLATE, 1));
         effect('bar', P.bar, FS_BAR, 2);
+        effect('accIcon', P.accIcon, FS_ACC, 2);
+        if (this.fx.accIcon) { const r = this.fx.accIcon.ref; cr.uniform(r, 'u_bars', [0]); cr.uniform(r, 'u_bc', ACC_COL.on); cr.uniform(r, 'u_cc', ACC_COL.car); cr.uniform(r, 'u_cf', [0]); }
         const img = cr.image({ target: T, klass: 'content', z: 2, x: P.cover.x, y: P.cover.y, w: COVER, h: COVER, iw: COVER, ih: COVER, fps: 1, visible: false, contend: true });
         if (img) { this.fx.cover = { ref: img, r: P.cover }; this.refs.push(img); this.vis.cover = false; }
         if (this.fx.bar) { cr.uniform(this.fx.bar.ref, 'u_wh', [P.bar.w, P.bar.h]); cr.uniform(this.fx.bar.ref, 'u_col', COL.bar); cr.uniform(this.fx.bar.ref, 'u_bg', COL.track); cr.uniform(this.fx.bar.ref, U_PROG, [0]); }
@@ -371,7 +424,10 @@ class Widgets {
         text('sub', 'label', P.sub, 'left', COL.dim, 80);
         text('sub2', 'label', P.sub2, 'left', COL.dim, 80);
         text('foot', 'label', P.foot, 'left', COL.dim, 40);
+        text('accSpeed', 'main', P.accSpeed, 'right', ACC_COL.on, 4);
+        text('accLim', 'label', P.accLim, 'right', COL.dim, 4, 1);
         this._set('unit', 'km/h');
+        this._set('accLim', 'LIM');
         this.style(o);
         return !!(this.el.speed && this.el.main);
     }
@@ -536,7 +592,7 @@ class Widgets {
         }
         this._stopMo();
         Object.keys(this.vis).forEach((k) => this._vis(k, false));
-        this.card = null; this.bar = null; this.spOn = false; this.bcSeen = null; this.swapKey = null;
+        this.card = null; this.bar = null; this.spOn = false; this.bcSeen = null; this.swapKey = null; this.acc = null;
     }
 
     /** Tempo (km/h, schon wie angezeigt): höchstens alle SPEED_MS, nur bei neuer Zahl; an der Grenze x,5 wechselt die
@@ -555,13 +611,46 @@ class Widgets {
         if (t.length !== this.spLen) this._plateS(t.length);
         this._set('speed', t);
     }
+    /**
+     * Abstandstempomat unter dem Digitaltempo (a: acc.decode, null = nichts): Symbol (Auto, Striche) bzw. "LIM" und das
+     * Wunschtempo; Farben und Text nur bei Änderung. Erscheint weich (die Platte wächst nach unten), geht sofort.
+     */
+    _acc(a) {
+        const on = !!a && (a.mode === 'lim' ? a.speed !== null : true);
+        const was = !!this.acc, fade = on && !was && !this.first && this.anim, parts = ['accIcon', 'accLim', 'accSpeed'];
+        if (fade) parts.forEach((k) => this._opaSet(k, 0));
+        if (on) {
+            const lim = a.mode === 'lim';
+            const col = lim ? (a.active ? ACC_COL.lim : ACC_COL.off) : a.active ? ACC_COL.on : ACC_COL.off;
+            const key = [a.mode, a.active, a.speed, a.bars, a.target].join('/');
+            if (!this.acc || this.acc.key !== key) {
+                const fx = this.fx.accIcon;
+                if (fx && !lim) {
+                    this.cr.uniform(fx.ref, 'u_bars', [a.bars || 0]);
+                    this.cr.uniform(fx.ref, 'u_bc', col);
+                    this.cr.uniform(fx.ref, 'u_cc', a.target && a.active ? ACC_COL.on : a.active ? ACC_COL.car : ACC_COL.off);
+                    this.cr.uniform(fx.ref, 'u_cf', [a.target ? 1 : 0]);
+                }
+                this._set('accSpeed', a.speed !== null ? String(a.speed) : '');
+                this._color('accSpeed', col);
+                this.acc = { key, mode: a.mode };
+            }
+            this._vis('accIcon', !lim); this._vis('accLim', lim); this._vis('accSpeed', a.speed !== null);
+        } else {
+            this.acc = null;
+            parts.forEach((k) => this._vis(k, false));
+        }
+        // Platte mit oder ohne Zeile (auch nach dem Ausblenden: sie kann noch die Höhe von vorher haben)
+        this._plateS(this.spLen);
+        if (fade) this._fadeIn(parts, 0, SHOW_MS);
+    }
     /** Platte des Tempos auf die Zahl der Ziffern (nur beim Wechsel 9 <-> 10 <-> 100 km/h) */
     _plateS(n) {
         this.spLen = n;
         const fx = this.fx.plateS;
         if (!fx) return;
-        const r = plateFor(this.L, n);
-        if (r.x === fx.r.x && r.w === fx.r.w) return;
+        const r = plateFor(this.L, n, !!this.acc);
+        if (r.x === fx.r.x && r.w === fx.r.w && r.h === fx.r.h) return;
         fx.r = r;
         this._morph('plateS', r, GROW_MS);
     }
@@ -606,6 +695,7 @@ class Widgets {
         if (spIn && this.anim) ['speed', 'unit', 'plateS'].forEach((k) => this._opaSet(k, 0));
         this._vis('speed', sp); this._vis('unit', sp); this._vis('plateS', sp && this.plates);
         if (spIn) this._fadeIn(['speed', 'unit', 'plateS'], 0, SHOW_MS);
+        this._acc(sp && o.acc !== 'off' ? x.acc : null);
         // BC-Taste: je neuem Druck eine Karte weiter (Drücke, während die Anzeigen weg waren, zählen nicht)
         const bc = x.info && typeof x.info.bc === 'number' ? x.info.bc : null;
         if (bc !== null && this.bcSeen === null) this.bcSeen = bc;
@@ -667,7 +757,7 @@ class Widgets {
 
     /** Namen der Ebenen (für das Log, wenn der Renderer eine meldet) */
     names() {
-        const out = {}, nm = { speed: 'Tempo', unit: 'km/h', head: 'Kopf', main: 'Titel', sub: 'Zeile 2', sub2: 'Zeile 3', foot: 'Spielzeit', plateS: 'Platte Tempo', plateK: 'Platte Karte', bar: 'Balken', cover: 'Cover' };
+        const out = {}, nm = { speed: 'Tempo', unit: 'km/h', head: 'Kopf', main: 'Titel', sub: 'Zeile 2', sub2: 'Zeile 3', foot: 'Spielzeit', plateS: 'Platte Tempo', plateK: 'Platte Karte', bar: 'Balken', cover: 'Cover', accIcon: 'Tempomat', accSpeed: 'Wunschtempo', accLim: 'LIM' };
         Object.keys(this.el).forEach((k) => { out[this.el[k].ref] = nm[k] || k; });
         Object.keys(this.fx).forEach((k) => { out[this.fx[k].ref] = nm[k] || k; });
         Object.keys(this.fonts || {}).forEach((k) => { out[this.fonts[k].ref] = 'Schrift ' + k; });
@@ -676,7 +766,8 @@ class Widgets {
 
     /** für Simulator und Tests: was zu sehen ist */
     state() {
-        const out = { on: this.on, card: this.card ? this.card.kind : null, pick: this.pick, cover: !!this.vis.cover, moving: Object.keys(this.mo).length, texts: {}, bar: this.bar ? { p: this.bar.p, playing: this.bar.playing } : null };
+        const out = { on: this.on, card: this.card ? this.card.kind : null, pick: this.pick, cover: !!this.vis.cover, moving: Object.keys(this.mo).length, texts: {}, bar: this.bar ? { p: this.bar.p, playing: this.bar.playing } : null,
+            acc: this.acc ? { key: this.acc.key, icon: !!this.vis.accIcon } : null };
         Object.keys(this.el).forEach((k) => { if (this.vis[k]) out.texts[k] = this.txt[k]; });
         return out;
     }
@@ -689,4 +780,4 @@ class Widgets {
     }
 }
 
-module.exports = { Widgets, pack, prep, fit, tidy, width, card, clock, shownSpeed, layout, shape, plateFor, digitsW, ease, FONTS, PX, ORDER, COVER, CARD, BAR_H, PLATE, U_PROG, RESERVED, FS_PLATE, FS_BAR, WAZE_KEEP, SPEED_MS, TICK_MS, STEP_MS, SHOW_MS, SWAP_MS, SWAP_FROM, GROW_MS, COLD_OIL, LOW_BAR };
+module.exports = { Widgets, pack, prep, fit, tidy, width, card, clock, shownSpeed, layout, shape, plateFor, digitsW, accDigitsW, ease, FONTS, PX, ORDER, COVER, CARD, BAR_H, PLATE, U_PROG, RESERVED, FS_PLATE, FS_BAR, FS_ACC, ACC_H, ACC_ICON, ACC_COL, WAZE_KEEP, SPEED_MS, TICK_MS, STEP_MS, SHOW_MS, SWAP_MS, SWAP_FROM, GROW_MS, COLD_OIL, LOW_BAR };

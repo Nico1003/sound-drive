@@ -55,7 +55,7 @@ const { Info } = require('./info');
 const { Acc } = require('./acc');
 const AccScan = require('./accscan');
 
-const VERSION = '1.8.6';
+const VERSION = '1.8.7';
 const FES = 'de.bmw.infotainment.drivingexcitement.FES';
 const CCM = 'de.bmw.infotainment.checkcontrol.CheckControlMaster';
 const STALE_MS = 2500;
@@ -103,6 +103,8 @@ function makeCore(host) {
             bg: settings.get('background') === 'black',
             smooth: settings.get('smooth') || 'anim',
             emblem: settings.get('emblem') !== 'off',
+            // seit 1.8.7: Emblem auch in BMWs Anzeige, wenn dort die Karte liegt (Einstellung "always")
+            emblemMap: settings.get('emblem') === 'always',
             shift: settings.get('shift') || 'flash',
             // Waze-Karte: 'full' nur in der M-Anzeige, 'always' auch in BMWs Anzeige, 'off'
             map: settings.get('map') === 'off' ? 'off' : settings.get('map') === 'always' ? 'always' : 'full',
@@ -116,6 +118,8 @@ function makeCore(host) {
             mapBack: settings.get('mapBack') === 'off' ? 'off' : 'black',
             speedShow: settings.get('speedShow') === 'oem' ? 'oem' : 'car',
             coldOil: Number(settings.get('coldOil')) || 75,
+            // Abstandstempomat (seit 1.8.7, acc.js): unter dem Digitaltempo und als Marke am Tacho; 'off' weder noch
+            acc: settings.get('acc') === 'off' ? 'off' : 'on',
             // Feinjustage der Einpassung auf BMWs Bögen (Standard: vermessen)
             fit: { scale: Number(settings.get('fitScale')) || 116, x: Number(settings.get('fitX')) || 0, y: Number(settings.get('fitY')) || 0 },
         };
@@ -202,7 +206,7 @@ function makeCore(host) {
 
     /* Musik, Fahrt, Außentemperatur, Reifendruck für die Zusatzanzeigen: abonniert erst, wenn sie an sind */
     const info = new Info({ log, signals: host.signals });
-    // Abstandstempomat (seit 1.8.6 erst Abo und Protokoll, acc.js): immer, auch ohne Zusatzanzeigen
+    // Abstandstempomat (acc.js; Abo seit 1.8.6, Anzeige seit 1.8.7): immer, auch ohne Zusatzanzeigen (Marke am Tacho)
     const acc = new Acc({ log, signals: host.signals });
     acc.start();
     if (opts().widgets !== 'off') info.start();
@@ -210,7 +214,7 @@ function makeCore(host) {
     function extra() {
         const d = car.data();
         if (d.demo) return { info: info.data() };
-        return { speed: d.speed, oil: d.oil, coolant: d.coolant, info: info.data() };
+        return { speed: d.speed, oil: d.oil, coolant: d.coolant, info: info.data(), acc: acc.state() };
     }
 
     /* Ob das Kombi die M-Anzeige zeigt, und warum nicht; alone: nur die Waze-Karte in BMWs Anzeige (map "always") */
@@ -256,7 +260,9 @@ function makeCore(host) {
         kombi.show(show, show || soft, show && !was ? introKind() : null);
     }
 
-    const kombi = new Kombi({ log, app: 'm_cluster', opts, cacheDir: host.dataDir, extra });
+    const kombi = new Kombi({ log, app: 'm_cluster', opts, cacheDir: host.dataDir, extra, acc: () => acc.state() });
+    // Tempomat geändert: Marke am Tacho und Zeile unter dem Digitaltempo gleich nachziehen (nicht erst im Takt)
+    acc.onChange = () => kombi.accNow();
     // BC-Taste gedrückt oder neues Cover: die Infokarte gleich nachziehen (nicht erst im Takt)
     info.onUrgent = () => kombi.widgetsNow();
     // gleich verbinden und alles unsichtbar anlegen: der erste Wechsel in die M-Anzeige ist dann sofort da
@@ -319,6 +325,7 @@ function makeCore(host) {
     settings.onChange((k) => {
         if (['rpmMax', 'redline', 'engine', 'background', 'smooth', 'emblem', 'fitScale', 'fitX', 'fitY', 'map', 'mapBack', 'widgets', 'wSpeed', 'wRight', 'wPlate', 'speedShow', 'coldOil'].indexOf(k) >= 0) kombi.reconfigure();
         if (k === 'widgets' && opts().widgets !== 'off') info.start();
+        if (k === 'acc') kombi.accNow();
         if (k === 'rpmMax' || k === 'redline' || k === 'engine') demoRedline();
         decide();
     });

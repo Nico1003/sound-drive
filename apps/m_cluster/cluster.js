@@ -93,6 +93,7 @@ const TARGET = 'panel';
 const RETRY_MS = 30000;
 const FADE_MS = 400;
 const END_MS = 60;         // so lange nach dem Ende einer Animation setzt die App ihren Endwert noch einmal selbst
+const EMBLEM_OFF_MS = 80;   // Emblem in BMWs Anzeige: so spät weg (kommt gleich die M-Anzeige, bleibt es stehen)
 const CHECK_MS = 4000;     // so lange nach dem Zeigen kommt der Stand der Ebenen ins Log
 const LAYER_LOG = 40;      // höchstens so viele Zeilen über Zustände von Ebenen je Verbindung
 const SLOT_LOG = 30;       // höchstens so viele Zeilen über BMWs Kartenplatz je Verbindung
@@ -236,6 +237,10 @@ class Kombi {
         this.alone = false;
         this.extra = o.extra || (() => ({}));
         this.wg = null; this.wgT = null;
+        // Abstandstempomat (seit 1.8.7, acc.js): o.acc() gibt den gedeuteten Stand; die Marke am Tacho (u_acc) geht nur bei
+        // Änderung hin
+        this.accOf = o.acc || (() => null);
+        this.accSent = null;
     }
 
     /** Verbinden und alles unsichtbar anlegen, bevor es gebraucht wird (beim Start der App): der erste Wechsel in die
@@ -389,6 +394,7 @@ class Kombi {
         this.gl.L = new Motion.Glide(0); this.gl.R = new Motion.Glide(0);
         this.gl.L.jump(now, 0); this.gl.R.jump(now, 0);
         this.dir = { L: u.L.u_nd[2], R: u.R.u_nd[2] };
+        this.accSent = u.L.u_acc.join(',');
         this.tw.still = new Tween([u.L.u_still[0]]);
         this.tw.fade = new Tween([1]);
         this.tw.map = new Tween([0]);
@@ -438,6 +444,8 @@ class Kombi {
             } catch (e) { this.log.warn('kombi: Zusatzanzeigen ' + (e && e.stack || e)); }
         } else if (widgetsOn(o)) this.log.info('kombi: Zusatzanzeigen brauchen einen Cluster-Renderer mit Text (Werkzeuge der M Kombi)');
         this.refs = refs;
+        this.emblemAlone = false;
+        this._accSync();
         this.visible = vis;
         this.built = this._key(o);
         this.sent = { L: null, R: null };
@@ -677,7 +685,8 @@ class Kombi {
 
     _stopFade() { this.fadeT.forEach((t) => this.timer.clear(t)); this.fadeT = []; }
     _setFx(on) { const r = this.refs; this.fxOn = on; Object.keys(r.fx).forEach((k) => this.cr.set(r.fx[k], { visible: on })); }
-    _setImg(on) { const r = this.refs; Object.keys(r.img).forEach((k) => this.cr.set(r.img[k], { visible: on })); }
+    /** Bildebenen der M-Anzeige an/aus; das Emblem bleibt, solange es auch in BMWs Anzeige steht (emblemAlone) */
+    _setImg(on) { const r = this.refs; Object.keys(r.img).forEach((k) => this.cr.set(r.img[k], { visible: on || (k === 'emblem' && !!this.emblemAlone) })); }
     /** u_fade beider Seiten: sofort (dur 0) oder animiert */
     _fade(to, dur) {
         if (!dur) { if (this.endT.fade) { this.timer.clear(this.endT.fade); this.endT.fade = null; } this.tw.fade.go(this.clock(), [to], 0); Object.keys(this.refs.fx).forEach((s) => this.cr.uniform(this.refs.fx[s], 'u_fade', [to])); return; }
@@ -921,7 +930,27 @@ class Kombi {
             // Schaltanzeige
             this.shift.rpm = st.rpm || 0;
             this._shiftNow();
+            this._accSync();
         });
+    }
+
+    /* ---------- Abstandstempomat (seit 1.8.7) ---------- */
+    /** Marke am Tacho (u_acc des Tachos) nach dem Stand des Tempomaten; nur bei Änderung (Einstellung acc "off": keine) */
+    _accSync() {
+        const fx = this.refs && this.refs.fx.L;
+        if (!fx || !this.cr) return;
+        const o = this.opts();
+        let a = null;
+        try { a = o.acc === 'off' ? null : this.accOf(); } catch (e) { a = null; }
+        const u = Sh.accMark(a, o), key = u.join(',');
+        if (key === this.accSent) return;
+        this.accSent = key;
+        this.cr.uniform(fx, 'u_acc', u);
+    }
+    /** der Tempomat hat sich geändert (main.js, acc.onChange): Marke und Zusatzanzeige gleich nachziehen */
+    accNow() {
+        this._safe('tempomat', () => this._accSync());
+        this.widgetsNow();
     }
 
     /* ---------- Karte in BMWs Anzeige und Zusatzanzeigen ---------- */
@@ -954,6 +983,7 @@ class Kombi {
     /** Zusatzanzeigen an oder aus: Einstellung widgets "map" nur, solange die Karte wirklich da ist; "always" auch in der
      * M-Anzeige ohne Karte; in BMWs Anzeige nur mit Karte */
     _wSync() {
+        this._emblemSync();
         if (!this.wg) return;
         const o = this.opts(), live = this._live();
         const on = this.ready && (o.widgets === 'always' ? (this.visible || live) : o.widgets === 'map' ? live : false);
@@ -967,6 +997,20 @@ class Kombi {
             this._wTimer(on);
             this.log.info('kombi: Zusatzanzeigen ' + (on ? 'an' : 'aus'));
         });
+    }
+    /** Emblem auch in BMWs Anzeige (seit 1.8.7, Einstellung emblem "always"): solange die M-Anzeige verborgen ist und
+     * die Karte dort wirklich liegt (wie die Zusatzanzeigen); sonst gehört das Emblem der M-Anzeige (_setImg). Weg erst
+     * nach EMBLEM_OFF_MS: kommt gleich die M-Anzeige (main.js ruft mapAlone(false) vor show(true)), bricht _visible das
+     * ab und das Emblem bleibt einfach stehen, ohne kurz zu verschwinden */
+    _emblemSync() {
+        const r = this.refs;
+        if (!r || !r.img.emblem || !this.cr) return;
+        const on = !!this.opts().emblemMap && !this.visible && this.alone && this._live();
+        if (on === !!this.emblemAlone) return;
+        this.emblemAlone = on;
+        if (on) this.cr.set(r.img.emblem, { visible: true });
+        else if (!this.visible) this._later(EMBLEM_OFF_MS, () => { if (!this.visible && !this.emblemAlone && this.refs.img.emblem) this.cr.set(this.refs.img.emblem, { visible: false }); });
+        this.log.info('kombi: Emblem ' + (on ? 'auch in BMWs Anzeige' : 'nur in der M-Anzeige'));
     }
     _extra() {
         let x = {};

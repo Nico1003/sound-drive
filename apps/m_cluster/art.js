@@ -306,18 +306,23 @@ function mapMask(opts) { return mapMasks(opts).map; }
 /** Unterlage unter der Karte (seit 1.7.5), ebenso */
 function backMask(opts) { return mapMasks(opts).back; }
 
-/* ---------- Karte in BMWs Anzeige (seit 1.8.3, Form seit 1.8.5/1.8.6, Einstellung "überall") ----------
+/* ---------- Karte in BMWs Anzeige (seit 1.8.3, Form seit 1.8.5/1.8.6/1.8.7, Einstellung "überall") ----------
  * Ist die M-Anzeige verborgen (anderer Fahrmodus), liegt die Karte in BMWs eigener Anzeige. Seit 1.8.5 mit der Form, die
  * Cockpit+ dort benutzt (sein Renderer, mask_mode 1; nur die Zahlen übernommen, die Rechnung ist eigen): eine Randlinie,
  * die innen an BMWs Ringen entlang läuft (halbe Breite je Höhe als Polynom um y 360, etwa 60 px innen am Ring, so
  * dass sie das Kartenrechteck nie berührt: keine gerade Kante mehr links und rechts), oben leicht gebogen ab y 86,
- * unten bis y 606 (außen 598). Bis an diese Linie deckend, davor ein weicher Saum: seitlich BMW.feather px, oben und
- * unten 0,85-fach, die Ecken weich verbunden (glattes Maximum). Der Saum lässt BMWs Ziffern innen am Ring lesbar.
+ * unten bis y 606 (außen 598). Ab dieser Linie blendet die Karte nach innen ein: oben und unten über BMW.vfeather px
+ * (smoothstep, wie bis 1.8.6), seitlich seit 1.8.7 über BMW.feather = 130 px statt 52 und ausklingend
+ * (1 - (1 - t)^BMW.ease): sie beginnt an derselben Stelle wie bisher, wird aber erst viel weiter innen deckend. Im
+ * Auto deckte sie in BMWs Comfort-Anzeige sonst das innere Ende der Zeiger von Tempo und Drehzahl ab (die Zeiger sind
+ * etwa 110-120 px lang; bis 1.8.6 war die Karte 100-125 px innen am Ring schon deckend, jetzt erst 150-195 px innen,
+ * dazwischen scheinen BMWs Zeiger und Ziffern durch). Die drei Säume werden multipliziert (weiche Ecken; bis 1.8.6 ein
+ * glattes Maximum der Abstände).
  * Wie bei Cockpit+ ohne Aussparung für Meldungen: BMWs Kasten der Check-Control-Meldungen liegt unter y 606 (die
  * Tasche unten in der Mitte von 1.8.5 ist seit 1.8.6 wieder weg, im Auto gewünscht). Feste Bildschirmkoordinaten: BMWs Anzeige bewegt sich nicht mit unserer Feinjustage. Gleiches
  * Raster wie mapMask (über Gm.MAP_RECT, MASK.scale-fach verkleinert): der Renderer bekommt es in dasselbe Asset,
  * wenn die Ansicht wechselt. */
-const BMW = { mid: 960, feather: 52, top: 86, topRise: 26, bottom: 606, bottomFall: 8, span: 560, soft: 0.45 };
+const BMW = { mid: 960, feather: 130, ease: 1.6, vfeather: 44, top: 86, topRise: 26, bottom: 606, bottomFall: 8, span: 560 };
 /** halbe Breite der Randlinie und Faktor waagrechter -> senkrechter Abstand je Bildschirmhöhe (Zahlen von Cockpit+) */
 function bmwEdge(y) {
     if (y <= 360) {
@@ -327,15 +332,14 @@ function bmwEdge(y) {
     const v = Math.max(0, Math.min(1.4, (y - 360) / 239));
     return [808 + v * (-30.44 + v * (-144.06 + 18.44 * v)), Math.max(0.6, Math.min(1, 1.0045 + v * (-0.3488 + 0.0061 * v)))];
 }
-// glattes Maximum zweier Abstände (k: wie weich die Ecke)
-function softMax(a, b, k) { const h = Math.max(0, Math.min(1, 0.5 + 0.5 * (a - b) / k)); return b + (a - b) * h + k * h * (1 - h); }
 /** Deckkraft der Karte in BMWs Anzeige (0..1) am Bildschirmpunkt sx, sy */
 function bmwAt(sx, sy) {
-    const ax = Math.abs(sx - BMW.mid), e = bmwEdge(sy), f = BMW.feather, fv = Math.max(24, Math.min(64, f * 0.85));
+    const ax = Math.abs(sx - BMW.mid), e = bmwEdge(sy), fv = BMW.vfeather;
     const tt = Math.min(ax / BMW.span, 1.4), tb = Math.min(ax / BMW.span, 1);
-    const side = (ax - e[0]) * e[1] / f, top = (BMW.top + BMW.topRise * tt * tt - sy) / fv, bot = (sy - (BMW.bottom - BMW.bottomFall * tb * tb)) / fv;
-    const d = softMax(softMax(side, top, BMW.soft), bot, BMW.soft);
-    const c = 1 - smooth(-1, 0, d);
+    // seitlich: Anteil des Saums innen an der Randlinie (senkrecht zu ihr gemessen), ausklingend
+    const ts = Math.max(0, Math.min(1, (e[0] - ax) * e[1] / BMW.feather)), side = 1 - Math.pow(1 - ts, BMW.ease);
+    const top = smooth(0, fv, sy - (BMW.top + BMW.topRise * tt * tt)), bot = smooth(0, fv, BMW.bottom - BMW.bottomFall * tb * tb - sy);
+    const c = side * top * bot;
     return c <= 0.002 ? 0 : c;
 }
 const BM = { v: null };

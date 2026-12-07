@@ -217,7 +217,10 @@ Die Skala richtet sich nach dem Motor:
   Modell-Logo zeigen: waagrecht mittig, senkrecht seit 1.7.0 24 px über der Höhe der obersten Drehzahlziffer (der
   sichtbare Teil des Bildes wird gemittelt, nicht der durchsichtige Rand; mit dem jetzigen Bild sichtbar y 57–94,
   Rechteck y 41–111). Bis 1.6.x lag es auf der Höhe der Ziffer (y 65–135) und rückte zu nah an BMWs Inhalt der Mitte. Es folgt der senkrechten
-  Feinjustage und lässt sich ausschalten. Das Bild ist austauschbar (PNG, 8 Bit RGBA oder RGB, ohne Interlace,
+  Feinjustage und lässt sich ausschalten. Seit 1.8.7 auf Wunsch auch in BMWs Anzeige (Einstellung „Emblem oben in der
+  Mitte: Auch in BMWs Anzeige mit Karte“, Kachel „M-EMBLEM OBEN: Auch mit Karte“): solange dort die Waze-Karte liegt
+  (Einstellung „Waze-Karte im Kombi: Überall“, Bild vom Handy), an derselben Stelle; beim Wechsel zwischen den Ansichten
+  bleibt es stehen (`cluster._emblemSync`, weg erst nach 80 ms, die M-Anzeige bricht das ab). Das Bild ist austauschbar (PNG, 8 Bit RGBA oder RGB, ohne Interlace,
   durchsichtiger Hintergrund, höchstens 232 × 120 px); eine Vorlage (kursives „N“ in Rot/Bernstein) erzeugt
   `node kit/tools/m_cluster_emblem.js`
 - auf dem Bildschirm des Head Units Status und Einstellungen (siehe
@@ -486,13 +489,18 @@ nach 20 s ist BMWs Mitte frei wie oben. Im QR-Log steht „kombi: Maps on cluste
 bleibt alles wie bis 1.8.1. Im Auto bestätigt (QR-Log 7.12.2026): die App liest die Datei, „showing“ und „idle“
 wechseln mit dem Handy.
 
-**Karte in BMWs Anzeige (seit 1.8.3, „überall“, Form seit 1.8.5, ohne Aussparung seit 1.8.6):** Ist die M-Anzeige verborgen (anderer Fahrmodus),
+**Karte in BMWs Anzeige (seit 1.8.3, „überall“, Form seit 1.8.5, ohne Aussparung seit 1.8.6, seitlich langer Saum seit 1.8.7):** Ist die M-Anzeige verborgen (anderer Fahrmodus),
 liegt die Karte groß in BMWs Anzeige, mit der Form, die Cockpit+ dort benutzt (die Zahlen aus dem Renderer von
 Cockpit+, `mask_mode` 1, die Rechnung ist eigen): eine Randlinie innen an BMWs Ringen (etwa 60 px innen am Ring),
 oben leicht gebogen ab y 86, unten bis y 606 (außen 598). Bis an diese Linie deckend, davor ein weicher Saum von 52 px
 (oben und unten 44 px, Ecken weich verbunden), so dass BMWs Ziffern lesbar bleiben. Wie bei Cockpit+ ohne eigene
 Aussparung für Meldungen: BMWs Kasten der Check-Control-Meldungen liegt unter y 606 (1.8.5 hatte unten in der Mitte
-eine durchsichtige Tasche; im Auto gefiel sie nicht, seit 1.8.6 wieder weg). Feste Bildschirmkoordinaten (`art.bmwMask`, `bmwAt`, `BMW`), unabhängig von der
+eine durchsichtige Tasche; im Auto gefiel sie nicht, seit 1.8.6 wieder weg). Seit 1.8.7 beginnt die Karte seitlich an
+derselben Stelle wie bisher, blendet aber über 130 px statt 52 ein (`BMW.feather`, ausklingend `1 − (1 − t)^1,6`;
+oben und unten weiter 44 px, die drei Säume multipliziert): im Auto deckte sie in BMWs Comfort-Anzeige das innere Ende
+der Zeiger von Tempo und Drehzahl ab. BMWs Zeiger sind etwa 110–120 px lang; bis 1.8.6 war die Karte 100–125 px innen
+am Ring schon deckend, jetzt erst 160–190 px innen (auf halber Höhe ab x 280 bzw. 1640 statt 204 bzw. 1716). Am
+inneren Ende der Zeiger liegt sie zu 30–55 % darüber, die Zeiger scheinen durch. Feste Bildschirmkoordinaten (`art.bmwMask`, `bmwAt`, `BMW`), unabhängig von der
 Feinjustage. In der M-Anzeige bleibt das Kartenfenster wie bisher. Beim Wechsel der Ansicht bekommt die Maske der
 Karte neue Pixel (dasselbe Asset, kein neues Hosten). 1.8.3/1.8.4 reichte die Karte bis an BMWs Ring selbst, links und
 rechts schnitt das Kartenrechteck (ab x 144) sie aber gerade ab, und unten endete sie bei y 566; bis 1.8.2 lag sie
@@ -693,7 +701,8 @@ seit 1.7.7 das Verkehrszeichen gleich hinter „km/h“ wie im Auto, bis dahin s
 | Roter Bereich ab | Auto | Auto (Diesel 5000, Benziner 7000), 4 … 7,5; gelb 250 U/min davor |
 | Bei Check-Control zurücktreten | Nie (Meldungen sind in der Mitte frei) | oder für 10–120 s ganz an BMW |
 | Hintergrund außerhalb der Instrumente | durchsichtig | oder schwarz |
-| Emblem oben in der Mitte | an | oder aus (mit Schaltanzeige aus ist die Mitte dann wieder ganz frei) |
+| Emblem oben in der Mitte | in der M-Anzeige | oder auch in BMWs Anzeige mit Karte (seit 1.8.7), oder aus (mit Schaltanzeige aus ist die Mitte dann wieder ganz frei) |
+| Abstandstempomat | zeigen | oder aus (seit 1.8.7: Zeile unter dem Digitaltempo und Marke am Tacho) |
 | Schaltanzeige | Felder unter dem Logo, blinken am Schaltpunkt | oder ohne Blinken, oder aus |
 | Startanimation beim Erscheinen | M-Logo und Zeigerausschlag (im Stand) | oder nur M-Logo, oder aus |
 | Größe (Einpassung) | 116 % | 110–122 % |
@@ -725,7 +734,7 @@ Nur für die Zusatzanzeigen (alle optional, nur mit „Zusatzanzeigen“ an): Ö
 `Light.IndicatorSteeringColumn`/`IndicatorSteeringColumnComplete` (`operationColumnStalks`, Bit 0x40). Fehlt dem
 Auto ein Feld, nimmt die Installation es heraus; dann fehlt nur das, wofür es da war.
 
-**Abstandstempomat (Suche seit 1.8.4, Abo seit 1.8.6, Anzeige geplant):** Für eine Anzeige wie bei BMW (im
+**Abstandstempomat (Suche seit 1.8.4, Abo seit 1.8.6, Anzeige seit 1.8.7):** Für eine Anzeige wie bei BMW (im
 Digitaltempo das Auto davor mit den Abstandsstrichen und das Wunschtempo, in der M-Anzeige eine grüne Marke am Tacho)
 fehlten die Namen der Schnittstellen; sie stehen nur im Katalog des Head Units (`/etc/oap/someip/someip-interfaces.json`,
 4,7 MB, Schlüssel `datatypes`, `instanceIDs`, `interfaces`, `version`; 683 Schnittstellen, 7325 Datentypen).
@@ -744,8 +753,40 @@ fehlten die Namen der Schnittstellen; sie stehen nur im Katalog des Head Units (
 Seit 1.8.6 abonniert die App FASuS immer (`apps/m_cluster/acc.js`, in app.json optional) und schreibt jede Änderung
 des Werts ohne Prüfsumme und Zähler als „acc: {…}“ ins Protokoll (höchstens 60 je Start), nach 30 s auch, ob die
 Schnittstelle da ist. Statt der breiten Suche schreibt `accscan.detail` den Rohtext von FASuS und GapVehicleAhead,
-ihren Eintrag in `instanceIDs` und die Datentypen, auf die sie verweisen (mit den Werten der Aufzählungen). Mit
-diesen Werten aus einer Fahrt mit Tempomat entsteht die Anzeige.
+ihren Eintrag in `instanceIDs` und die Datentypen, auf die sie verweisen (mit den Werten der Aufzählungen).
+
+Die Fahrt mit 1.8.6 (QR-Log 7.12.2026: ACC ein, Abstand verstellt, unterbrochen, Begrenzer, aus) zeigte die Werte:
+
+| Teil | im Auto gesehen | gedeutet (`acc.decode`) |
+|---|---|---|
+| `activeFunctionDriverAssistenceSystemLDM` | `XCC_AKTIV`, `SLD_AKTIV`, `KEINE_LAENGSDYNAMIKFUNKTION_AKTIV` | ACC / Begrenzer / aus |
+| `displayXCC` | 56; 48 kurz vor dem Ausschalten; 60 einmal in Fahrt; 2104 (= 2048 + 56) beim Setzen; 0 | Bit 8: regelt (fehlt bei 48: unterbrochen); 0: aus |
+| `displayGapChoice` | 6, 5, 4, 7, 6 beim Drücken der Abstandstaste; 0 bei Begrenzer und aus | Striche = Wert − 3 (BMW: 4 Stufen, nach dem Start 3, die Taste zählt herunter) |
+| `displayRequestSpeed` | 10 meist, 11 kurz beim Verstellen, 6 zusammen mit `displayXCC` 48 | 6: Wunschtempo grau |
+| `valueRequestSpeed` | im QR-Log abgeschnitten (Zeilen höchstens 300 Zeichen) | als km/h gelesen, 5…250, sonst keine Zahl |
+| `displayGapInformation` | immer `KEINE_ANZEIGE_DER_AI` | jeder andere Wert (außer `SIGNAL_UNBEFUELLT`, `RESERVIERT…`): Fahrzeug davor |
+| `displaySLD`, `statusISA2` | 8 und `ISA_AKTIV_MANUELL` mit dem Begrenzer | (nur im Protokoll) |
+| `displayGapChoiceMode`, `displayHDC` | immer `SIGNAL_UNBEFUELLT`, `KEINE_HDC_MINUS_ANZEIGE` | (nur im Protokoll) |
+
+Seit 1.8.7 zeigt die App den Tempomaten (Einstellung „Abstandstempomat“, Standard an):
+
+- **unter dem Digitaltempo** (`widgets.js`, also überall, wo das eigene Digitaltempo über der Karte steht): das Auto
+  davor von hinten mit vier Strichen in Perspektive darunter, so viele leuchtend wie die Abstandsstufe (vom Auto aus),
+  die übrigen angedeutet, rechts das Wunschtempo. Grün, solange er regelt, grau unterbrochen; das Auto gefüllt und
+  grün, wenn ein Fahrzeug davor erkannt ist (sonst nur sein Umriss). Beim Begrenzer „LIM“ und das Tempo in Weiß.
+  Eigene kleine Effektebene (`FS_ACC`, Uniforms `u_bars`, `u_bc`, `u_cc`, `u_cf`) und zwei Textebenen; die Platte des
+  Tempos wächst dafür um `ACC_H` = 46 px nach unten (bleibt über Wazes unterem Streifen);
+- **am Tacho der M-Anzeige** (`shader.js`, Uniform `u_acc` nur des Tachos, `accMark`): ein kleines Dreieck vom Ring ins
+  Band am Wunschtempo, mit etwas Schein, grün / grau / weiß (Begrenzer); der Zeiger läuft darüber. BMW regelt auf das
+  angezeigte Tempo (wie BMWs Tacho); zeigt der Zeiger das genaue Signal („Tempo: Genau“, Standard), steht die Marke
+  um diesen Vorlauf tiefer (bei 120 etwa bei 115,6), so decken sich Zeiger und Marke beim Halten des Tempos. Mit „Wie
+  BMWs Tacho“ steht sie genau auf dem Wunschtempo. Gesendet nur bei Änderung (`acc.onChange` → `kombi.accNow`, dazu
+  im 250-ms-Takt).
+
+Das Protokoll schreibt seit 1.8.7 kurze Namen mit dem Wunschtempo vorn und die Deutung dahinter, etwa
+`acc: {"v":120,"req":10,"xcc":56,"ldm":"XCC_AKTIV","gap":6,…} = ACC aktiv 120, 3 Striche` (höchstens 280 Zeichen,
+passt ins QR-Log). Im Auto-Simulator: Karte „Abstandstempomat“ (regelt, unterbrochen, Begrenzer, aus; Wunschtempo
+±10, Abstandstaste, Fahrzeug davor).
 
 ## Im Auto noch ungetestet
 
@@ -754,10 +795,19 @@ Befehle an den Cluster-Renderer (gegen eine Attrappe seines Clients), die Sicher
 WebGL im Browser, seit 1.7.0 alles zusammen im Auto-Simulator (`kit/tools/m_cluster_car.js`, echte App gegen eine
 Nachbildung des Renderers). **Nicht** geprüft, weil es nur im Auto geht:
 
-- **1.8.6, Abstandstempomat:** ob das Abo von FASuS (Instanz 1) im Auto Werte liefert und welche; ob die Einzelheiten
-  aus dem Katalog die Werte der Aufzählungen zeigen (am PC nur mit einem nachgebauten Katalog geprüft).
-- **1.8.6, Karte in BMWs Anzeige:** Form im Auto mit 1.8.5 gesehen und gut befunden; ohne die Tasche unten noch nicht
-  (ob BMWs Meldungen und die Symbole der Assistenten darüber ganz frei bleiben).
+- **1.8.7, Abstandstempomat:** ob `valueRequestSpeed` wirklich das Wunschtempo in km/h ist (im QR-Log 1.8.6
+  abgeschnitten; das Protokoll von 1.8.7 zeigt es vorn); welcher Wert von `displayGapInformation` „Fahrzeug davor“
+  meldet (in der Fahrt mit 1.8.6 nie ein anderer als `KEINE_ANZEIGE_DER_AI`; vielleicht steckt es in `displayXCC`, das
+  einmal 60 statt 56 war); ob die Marke im Auto an der richtigen Stelle steht (Annahme: BMW regelt auf das angezeigte
+  Tempo); wie das Symbol und die Marke im Auto aussehen (nur im Simulator gesehen, Shader dort per WebGL kompiliert).
+- **1.8.6, Abstandstempomat:** FASuS liefert im Auto Werte (QR-Log 7.12.2026); ob die Einzelheiten aus dem Katalog die
+  Werte der Aufzählungen zeigen, ist noch offen (im QR-Log 1.8.6 nicht mehr enthalten).
+- **1.8.7, Karte in BMWs Anzeige:** ob BMWs Zeiger durch den längeren Saum gut zu sehen sind (die Länge der Zeiger,
+  110–120 px, ist aus den Fotos geschätzt).
+- **1.8.7, Emblem in BMWs Anzeige:** ob dort oben in der Mitte nichts von BMW liegt, das es verdeckt (im Foto der
+  Comfort-Anzeige ist die Stelle frei), und ob es beim Wechsel der Fahrmodi wirklich ohne Flackern stehen bleibt.
+- **1.8.6, Karte in BMWs Anzeige:** ohne die Tasche unten mit 1.8.6 im Auto gesehen; weiter offen, ob BMWs Meldungen
+  und die Symbole der Assistenten darüber ganz frei bleiben.
 - **1.8.3, Karte in BMWs Anzeige:** ob der Renderer neue Pixel der Maske beim Wechsel der Ansicht gleich übernimmt
   (im Simulator ja).
 - **1.8.3, Ruhenadel:** ob der kleine Keil neben der 0 (`geometry.needleM`, Lage aus dem Nachtfoto mit ~5 px Rand)
@@ -898,7 +948,7 @@ Meldung vollständig zu sehen ist, während die M-Anzeige stehen bleibt.
 | `apps/m_cluster/motion.js` | Zeigerbewegung: weiche Kurve je Meldung mit mitgenommener Geschwindigkeit, Abstand der Meldungen |
 | `apps/m_cluster/main.js` | Signale, Fahrmodi, Motorart → Drehzahlskala (`scaleOf`, `kit/runtime/engine.js`), Sicherheitsregeln (auch Karte überall nur bei weichem Grund), Bildschirm |
 | `apps/m_cluster/accscan.js` | Suche nach den Signalen des Abstandstempomaten im Katalog des Head Units (1.8.4, schärfer 1.8.5, Einzelheiten 1.8.6, nur Protokoll „acc-suche“) |
-| `apps/m_cluster/acc.js` | Abstandstempomat: Abo von FASuS, jede Änderung ins Protokoll „acc“ (seit 1.8.6) |
+| `apps/m_cluster/acc.js` | Abstandstempomat: Abo von FASuS, jede Änderung ins Protokoll „acc“ (seit 1.8.6), gedeutet für die Anzeige (`decode`, seit 1.8.7) |
 | `apps/m_cluster/info.js` | Werte der Zusatzanzeigen: Reichweite, Verbrauch, Schnitt, Außentemperatur, Reifendruck, Musik (HmiMediaState, CarPlay, mit Spielzeit und Cover), BC-Taste (Blinkerhebel); Parser ohne Seiteneffekte |
 | `apps/m_cluster/jpeg.js` | eigener JPEG-Leser (Baseline, Progressive, Unterabtastung, Restart-Marken) als Generator; bei großen Bildern nur Gleichanteile (1/8) |
 | `apps/m_cluster/cover.js` | Albumcover: Stücke zusammensetzen, in Zeitscheiben lesen, Vorschaubild 80 px mit runden Ecken, Vorrat |

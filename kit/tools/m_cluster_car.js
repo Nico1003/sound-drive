@@ -219,6 +219,8 @@ const car = {
     // src 'cp' (seit 1.7.5, wie im Auto mit CarPlay laut QR-Log): BMW meldet nur Interpret und Album, CarPlay den Titel mit
     // Namen als Schlüssel ({ stringValue }) und das Cover als Datei; 'hmi': Radio/USB mit Titelzeile und Cover in Stücken
     media: { on: true, playing: true, i: 0, elapsed: 47, src: 'cp', cover: true },
+    // Abstandstempomat (1.8.7): mode 'off' | 'acc' (regelt) | 'pause' (unterbrochen) | 'lim' (Begrenzer); bars 1..4
+    acc: { mode: 'off', speed: 120, bars: 3, target: false },
 };
 const TRACKS = [
     { title: 'Midnight City', artist: 'M83', album: 'Hurry Up, We\'re Dreaming', total: 243 },
@@ -233,6 +235,22 @@ const driveSim = new Sim();
 function sendFes() { const h = sig('de.bmw.infotainment.drivingexcitement.FES').statusFESVehicleDynamicSwitchHMI; if (h) h({ actualValueModeDrivingExperience: FES_RAW[car.fes] }); }
 function sendEngine() { const h = sig('de.bmw.infotainment.vehicle.Vehicle2').statusVehiclePartType; if (h) h({ typeEngine: ENGINE_RAW[car.engine] }); }
 function sendCond() { const h = sig('de.bmw.infrastructure.VehicleCondition').VehicleCondition; if (h) h({ statusConditionVehicle: car.on ? 'FAHREN' : 'PARKEN_BN_IO' }); }
+/* Abstandstempomat wie im Auto (QR-Log 1.8.6): FASuS displayDriverAssistenceSystemLongitudinalGuidance; "Fahrzeug davor"
+ * ist geraten (im Auto noch nie gesehen: dort stand immer KEINE_ANZEIGE_DER_AI) */
+let accAlive = 0;
+function sendAcc() {
+    const h = sig('de.bmw.infotainment.fasus.FASuS').displayDriverAssistenceSystemLongitudinalGuidance, a = car.acc;
+    if (!h) return;
+    const xcc = a.mode === 'acc' || a.mode === 'pause';
+    accAlive = (accAlive + 1) % 15;
+    h({ cRCDisplayDriverAssistenceSystemLongitudinalGuidance: (accAlive * 37) % 256, aliveDisplayDriverAssistenceSystemLongitudinalGuidance: accAlive,
+        displayXCC: a.mode === 'acc' ? 56 : a.mode === 'pause' ? 48 : 0,
+        activeFunctionDriverAssistenceSystemLDM: xcc ? 'XCC_AKTIV' : a.mode === 'lim' ? 'SLD_AKTIV' : 'KEINE_LAENGSDYNAMIKFUNKTION_AKTIV',
+        displaySLD: a.mode === 'lim' ? 8 : 0, statusISA2: a.mode === 'lim' ? 'ISA_AKTIV_MANUELL' : 'ISA_NICHT_AKTIV',
+        displayGapChoiceMode: 'SIGNAL_UNBEFUELLT', displayHDC: 'KEINE_HDC_MINUS_ANZEIGE',
+        displayGapInformation: xcc && a.target ? 'ANZEIGE_DER_AI' : 'KEINE_ANZEIGE_DER_AI',
+        displayGapChoice: xcc ? a.bars + 3 : 0, displayRequestSpeed: a.mode === 'pause' ? 6 : 10, valueRequestSpeed: a.speed });
+}
 function sendCc() { const h = sig('de.bmw.infotainment.checkcontrol.CheckControlMaster').basicList; if (h) h({ list: car.cc.map((c) => ({ ccmId: c.id, activeState: 'AKTIV' })) }); }
 /* Zusatzwerte wie das Auto sie meldet (Rohwerte; die App rechnet um) */
 const call = (iface, field, v) => { const h = sig(iface)[field]; if (h) h(v); };
@@ -385,7 +403,8 @@ function status() {
     return {
         car: { speed: car.speed, rpm: car.rpm, gear: car.gear, on: car.on, dataOk: car.dataOk, fes: car.fes, engine: car.engine, drive: car.drive,
             cc: car.cc.map((c) => c.text), blinker: car.blinker, lowBeam: car.lowBeam, highBeam: car.highBeam, belt: car.belt,
-            fuel: car.fuel, outside: car.outside, limit: car.limit, oil: car.oil, range: car.range, odo: car.odo, mspeed: car.mspeed, mrpm: car.mrpm, consumption: car.consumption },
+            fuel: car.fuel, outside: car.outside, limit: car.limit, oil: car.oil, range: car.range, odo: car.odo, mspeed: car.mspeed, mrpm: car.mrpm, consumption: car.consumption,
+            acc: car.acc },
         sim: { tools: sim.tools, phone: sim.phone, blocked: sim.blocked, hosting: sim.scene.hosting },
         app: { show: core.state.show, why: core.state.why, alone: core.state.alone, ks: k.status(), map: k.mapStatus(), rpmMax: core.opts().rpmMax, redline: core.opts().redline, engine: core.engineInfo(), widgets: k.widgetState() },
         media: { on: car.media.on, playing: car.media.playing, title: TRACKS[car.media.i % TRACKS.length].title, src: car.media.src, cover: car.media.cover, coolant: car.coolant, tyreRR: car.tyres.rr },
@@ -444,6 +463,12 @@ function action(a) {
             else if (v === 'cover') { car.media.cover = !car.media.cover; sendCover(car.media.i); }
             break;
         case 'bc': pressBc(); break;
+        // Abstandstempomat: Zustand, Wunschtempo ±10 (wie BMWs Wippe), Abstandstaste (zählt herunter, von 1 auf 4),
+        // Fahrzeug davor
+        case 'acc': car.acc.mode = v; sendAcc(); break;
+        case 'accSpeed': car.acc.speed = Math.max(30, Math.min(210, car.acc.speed + Number(v))); sendAcc(); break;
+        case 'accGap': car.acc.bars = car.acc.bars > 1 ? car.acc.bars - 1 : 4; sendAcc(); break;
+        case 'accTarget': car.acc.target = !car.acc.target; sendAcc(); break;
         case 'oilCold': car.oil = 45; car.coolant = 50; break;
         case 'tyreLow': car.tyres.rr = car.tyres.rr < 2 ? 2.4 : 1.6; break;
         case 'set': settings.set(a.key, a.v); break;

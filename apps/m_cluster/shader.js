@@ -26,9 +26,14 @@
  *   u_fade  float 0..1 Deckkraft der ganzen Ebene (Ein- und Ausblenden beim Wechsel des Fahrmodus)
  *   u_map   float 0..1 die Waze-Karte liegt dahinter: die Seitenfläche wird nach u_veil durchsichtig und schwarz (0: deckend
  *           und grau wie immer)
+ *   u_acc   vec4  nur Tacho (seit 1.8.7): Marke des Abstandstempomaten am Wunschtempo (accMark): Fuß x, y auf dem Ring
+ *           (Zeichenkoordinaten), Richtung nach innen (Grad), Art 0 keine, 1 grau (unterbrochen), 2 grün (regelt),
+ *           3 weiß (Begrenzer). Ein kleines Dreieck, das vom Ring ins Band zeigt, mit etwas Schein; gerechnet nur im
+ *           Kreis von 30 px um seinen Fuß
  *
  *   fragment(side, opts)        GLSL-Text
  *   needle(side, f, opts)       Uniform u_nd (und zur Prüfung u_na, den Winkel) zum Skalenanteil f
+ *   accMark(a, opts)            Uniform u_acc zum Tempomaten a (acc.decode; null: keine Marke)
  *   uniformsFor(st, opts)       alle Uniforms beider Seiten für einen Stand (Vorschau, Tests)
  *   webglPage(sides, u)         HTML-Seite, die beide Seiten mit WebGL zeichnet (Prüfung am PC)
  */
@@ -48,6 +53,26 @@ function needle(side, f, maxK) {
     return { u_nd: [g.p0[0], g.p0[1], dirDeg, g.len], u_na: [a] };
 }
 
+/* Marke des Tempomaten: Dreieck vom äußeren Rand des Rings (ACC_MARK.out vor dem Fuß) bis zur Spitze (tip dahinter),
+ * am Ring halb so breit wie half; Farben je Art */
+const ACC_MARK = { out: 5.5, tip: 13, half: 7.5, reach: 30 };
+const ACC_RGB = { 1: [0.6, 0.63, 0.67], 2: [0.17, 0.86, 0.39], 3: [1, 1, 1] };
+/** u_acc zum Tempomaten a ({ mode, active, speed }; acc.decode) oder [0, 0, 0, 0]. Die Marke steht am Wunschtempo so,
+ * wie der Zeiger zählt: BMW regelt auf das angezeigte Tempo (wie BMWs Tacho); zeigt der Zeiger das genaue Signal
+ * (speedShow 'car'), steht sie um diesen Vorlauf tiefer (Umkehrung von widgets.shownSpeed), damit Zeiger und Marke sich
+ * beim Halten des Tempos decken */
+function accMark(a, o) {
+    if (!a || typeof a.speed !== 'number' || !isFinite(a.speed)) return [0, 0, 0, 0];
+    let v = a.speed;
+    if (!o || o.speedShow !== 'oem') v = v > 6.5 ? (v - 1.5) / 1.025 : v / (1.025 + 1.5 / 5);
+    const ang = Gm.angleOf(Math.max(0, Math.min(1, v / Gm.SPEED_MAX)), 'speed');
+    const b = Gm.at(ang, Gm.rc(ang, 'L') - Gm.RIM, 'L');
+    const dir = Math.atan2(Gm.C[1] - b[1], Gm.C[0] - b[0]) * 180 / Math.PI;
+    const kind = a.mode === 'lim' ? (a.active ? 3 : 1) : a.active ? 2 : 1;
+    const r2 = (x) => Math.round(x * 100) / 100;
+    return [r2(b[0]), r2(b[1]), r2(dir), kind];
+}
+
 function fragment(side, o) {
     // die Ebene liegt eingepasst auf screenRect().scr; gerechnet wird in Zeichenkoordinaten (nat)
     const R = Gm.screenRect(side, o).nat, right = side === 'R';
@@ -57,6 +82,7 @@ function fragment(side, o) {
     L.push('varying vec2 v_uv;', 'uniform sampler2D u_mask;', 'uniform sampler2D u_band;',
         'uniform vec4 u_nd;', 'uniform float u_still;', 'uniform float u_bg;',
         'uniform float u_fade;', 'uniform sampler2D u_veil;', 'uniform float u_map;');
+    if (!right) L.push('uniform vec4 u_acc;');
     L.push('const vec2 C = ' + v2(Gm.C[0], Gm.C[1]) + ';');
     L.push('void main() {');
     L.push('  vec2 p = ' + v2(R.x, R.y) + ' + v_uv * ' + v2(R.w, R.h) + ';');
@@ -110,6 +136,25 @@ function fragment(side, o) {
     L.push('  float under = 1.0 - step(0.5, art);');
     L.push('  col = mix(col, vec3(1.0, 0.14, 0.17) * clamp(2.4 * bv, 0.0, 1.0), trail * 0.55 * under);');
     L.push('  col = mix(col, vec3(1.0, 0.2, 0.24), clamp(edge, 0.0, 1.0) * 0.95 * under);');
+    // Marke des Tempomaten (nur Tacho): Dreieck vom Ring nach innen, mit kurzem Schein (accMark); vor dem Zeiger, der
+    // über sie hinweg läuft
+    L.push('  float mk = 0.0;');
+    if (!right) {
+        const M = ACC_MARK, c3 = (k) => 'vec3(' + ACC_RGB[k].map(n).join(', ') + ')', len = M.out + M.tip, cs = n(len / Math.hypot(len, M.half));
+        L.push('  if (u_acc.w > 0.5) {');
+        L.push('    vec2 dk = p - u_acc.xy;');
+        L.push('    if (dot(dk, dk) < ' + n(M.reach * M.reach) + ') {');
+        L.push('      vec2 uk = vec2(cos(radians(u_acc.z)), sin(radians(u_acc.z)));');
+        L.push('      float ak = dot(dk, uk) + ' + n(M.out) + ', ck = abs(dk.x * uk.y - dk.y * uk.x);');
+        L.push('      float dt = max(max(-ak, ak - ' + n(len) + '), (ck - ' + n(M.half) + ' * (1.0 - ak / ' + n(len) + ')) * ' + cs + ');');
+        L.push('      mk = clamp(0.6 - dt, 0.0, 1.0);');
+        L.push('      float gk = exp(-max(dt, 0.0) / 3.0) * 0.45 * (1.0 - mk);');
+        L.push('      vec3 ac = u_acc.w > 2.5 ? ' + c3(3) + ' : (u_acc.w > 1.5 ? ' + c3(2) + ' : ' + c3(1) + ');');
+        L.push('      col = mix(col, ac, max(mk, gk));');
+        L.push('      mk = max(mk, gk * 0.8);');
+        L.push('    }');
+        L.push('  }');
+    }
     // Zeiger, nur im Kreis um den Fuß (Länge + 40 px)
     L.push('  float body = 0.0, halo = 0.0, blob = 0.0;');
     L.push('  vec2 d = p - u_nd.xy; float rr = u_nd.w + 60.0;');
@@ -134,7 +179,7 @@ function fragment(side, o) {
     L.push('  }');
     // deckend: Deckfläche, Zeichnung, Band, Glühen, Zeiger
     // Kartenmodus: die Seitenfläche nach u_veil durchsichtig (Ring, Ziffern, Band, Zeiger bleiben deckend; veil oben)
-    L.push('  float alpha = max(max(step(0.5 / 255.0, art) * veil, u_bg), max(max(step(0.01, bv), edge), max(body, max(halo, blob) * 0.8)));');
+    L.push('  float alpha = max(max(step(0.5 / 255.0, art) * veil, u_bg), max(max(max(step(0.01, bv), edge), mk), max(body, max(halo, blob) * 0.8)));');
     L.push('  gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0) * clamp(u_fade, 0.0, 1.0));');
     L.push('}');
     return L.join('\n');
@@ -146,7 +191,7 @@ function uniformsFor(st, o) {
     const still = Glow.standstill(st.speed || 0);
     const L = needle('L', (st.speed || 0) / Gm.SPEED_MAX), R = needle('R', (st.rpm || 0) / 1000 / o.rpmMax, o.rpmMax);
     return {
-        L: { u_nd: L.u_nd, u_still: [still], u_bg: [o.bg ? 1 : 0], u_fade: [1], u_map: [st.map || 0] },
+        L: { u_nd: L.u_nd, u_still: [still], u_bg: [o.bg ? 1 : 0], u_fade: [1], u_map: [st.map || 0], u_acc: accMark(st.acc, o) },
         R: { u_nd: R.u_nd, u_still: [still], u_bg: [o.bg ? 1 : 0], u_fade: [1], u_map: [st.map || 0] },
     };
 }
@@ -228,4 +273,4 @@ function shiftFragment(o) {
     return L.join(String.fromCharCode(10));
 }
 
-module.exports = { fragment, needle, uniformsFor, webglPage, backFragment, shiftFragment };
+module.exports = { fragment, needle, accMark, uniformsFor, webglPage, backFragment, shiftFragment, ACC_MARK, ACC_RGB };

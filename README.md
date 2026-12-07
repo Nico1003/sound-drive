@@ -231,7 +231,7 @@ oder „Overlay-Mix: verbunden“ stehen. Wenn nicht, **Audio-Diagnose** öffnen
 |---|---|
 | Sound Drive (App) | 1.2.2 |
 | Sound Drive Audio (Tool) | 1.2.2 |
-| M Kombi (App) | 1.8.6 |
+| M Kombi (App) | 1.8.7 |
 | Cluster-Renderer (M Kombi) | 0.9.1003 |
 | Maps on cluster (M Kombi) | 0.15.1002 |
 | Fahrstil-Coach (App) | 1.0.3 |
@@ -241,9 +241,15 @@ zurückhaltend, Vollgas oben, Schub leiser). Ausgebaut sind wieder Begrenzer mit
 Resonanz-Suche, Motorordnungen, Rauigkeit und Schalteffekt; der Lautstärkeknopf gleicht wieder wie bis 1.1.3 im Player
 aus. Am PC gemessen ist Power Four bei Vollgas so laut wie 1.1.3, bei Teillast 2–3 dB leiser. Im Auto noch nicht geprüft.
 
-**M Kombi 1.8.6:** die Suche hat die Schnittstelle des Tempomaten im Kombi gefunden (FASuS mit Wunschtempo,
-Abstandsstufe und Fahrzeug davor); die App abonniert sie und schreibt jede Änderung ins QR-Log, daraus entsteht die
-Anzeige. Die Aussparung unten in der Karte ist wieder weg, wie bei Cockpit+. 1.8.5: die Karte in BMWs Anzeige hat jetzt die Form von Cockpit+: innen an den Ringen entlang ohne
+**M Kombi 1.8.7:** der Abstandstempomat ist zu sehen. Unter dem Digitaltempo über der Karte stehen wie bei BMW das
+Auto davor mit den Strichen der Abstandsstufe und das Wunschtempo, grün solange er regelt, grau unterbrochen, „LIM“
+beim Begrenzer. In der M-Anzeige steht eine grüne Marke am Tacho beim Wunschtempo (Einstellung „Abstandstempomat“).
+In BMWs Anzeige mit Karte beginnt die Karte seitlich wie bisher, blendet aber viel weiter zur Mitte hin ein, so dass
+BMWs Zeiger von Tempo und Drehzahl durchscheinen, und das M-Emblem kann dort auch oben in der Mitte stehen (Einstellung „Emblem: Auch in BMWs Anzeige mit Karte“).
+Gedeutet aus der Fahrt mit 1.8.6. Im Auto noch offen: ob das Wunschtempo in km/h kommt (im QR-Log abgeschnitten, das
+Protokoll zeigt es jetzt vorn) und wie „Fahrzeug davor“ gemeldet wird. 1.8.6: die Suche hat die Schnittstelle des
+Tempomaten im Kombi gefunden (FASuS mit Wunschtempo, Abstandsstufe und Fahrzeug davor); die App abonniert sie und
+schreibt jede Änderung ins QR-Log. Die Aussparung unten in der Karte ist wieder weg, wie bei Cockpit+. 1.8.5: die Karte in BMWs Anzeige hat jetzt die Form von Cockpit+: innen an den Ringen entlang ohne
 gerade Kante links und rechts, weich auslaufend, unten bis kurz vor die Leiste, und unten in der Mitte durchsichtig, so
 dass Check-Control-Meldungen und Symbole der Assistenten zu sehen sind. Die Suche nach dem Abstandstempomaten ist
 schärfer (1.8.4 fand im Auto vor allem ACCESS und ACCEPTED) und listet die Namensräume und die Schnittstellen der

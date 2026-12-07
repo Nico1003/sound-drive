@@ -46,7 +46,7 @@ const TILE = { y: 252, h: 112, gap: 12, cols: 4 };
 const TILES = [
     { key: 'shift', title: 'SCHALTANZEIGE', vals: [['flash', 'Blinkt'], ['glow', 'Ohne Blinken'], ['off', 'Aus']] },
     { key: 'intro', title: 'STARTANIMATION', vals: [['full', 'Logo und Zeiger'], ['logo', 'Nur Logo'], ['off', 'Aus']] },
-    { key: 'emblem', title: 'M-EMBLEM OBEN', vals: [['on', 'An'], ['off', 'Aus']] },
+    { key: 'emblem', title: 'M-EMBLEM OBEN', vals: [['on', 'M-Anzeige'], ['always', 'Auch mit Karte'], ['off', 'Aus']] },
     { key: 'ccHold', title: 'CHECK-CONTROL', vals: [[0, 'Bleibt stehen'], [10, '10 s BMW'], [20, '20 s BMW'], [30, '30 s BMW'], [60, '60 s BMW'], [120, '120 s BMW']] },
     { key: 'engine', title: 'MOTOR (SKALA)', vals: [['auto', 'Automatisch'], ['diesel', 'Diesel'], ['petrol', 'Benziner']] },
     { key: 'smooth', title: 'ZEIGER', vals: [['anim', 'Flüssig'], ['direct', 'Direkt']] },
