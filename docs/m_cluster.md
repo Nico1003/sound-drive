@@ -8,7 +8,7 @@ Reichweite, Uhrzeit, Außentemperatur, Fahrzeugbild, Fahrmodus und Check-Control
 
 **Mit Waze-Karte (seit 1.5.0, eigene Werkzeuge seit 1.6.0):** Ist [Waze on Cluster](#waze-karte-im-vollbild-seit-150) installiert, liegt die
 Karte in den Maßen von FullView (1632 × 540) hinter den Instrumenten, aber **nur im Kartenfenster**: innen in beiden
-Zifferblättern und in der Mitte dazwischen. Am Ring endet sie mit klarer Kante, oben und unten in der Mitte mit
+Zifferblättern und in der Mitte dazwischen, seit 1.7.6 oben und unten gerade und an den Seiten rund, ringsum mit
 demselben kurzen Schatten wie die Seitenfläche (abschaltbar). Bei einer neuen Check-Control-Meldung ist sie 20 s weg.
 Seit 1.7.0 wahlweise auch **überall** (in BMWs Anzeige, wenn ein anderer Fahrmodus gilt) und mit
 [Zusatzanzeigen](#zusatzanzeigen-seit-170) wie bei Cockpit+: Digitaltempo an BMWs Stelle und eine Infokarte (Musik, Fahrt,
@@ -111,7 +111,7 @@ Das Kombi ist hier nicht noch einmal abgebildet, die Seite zeigt nur Status und 
 - **rechts oben, M-Anzeige in:** ein großer Chip je Fahrmodus. Blau heißt gewählt, „JETZT“ mit dem Strich darunter
   markiert den Modus, in dem das Auto gerade ist. Antippen schaltet einen Modus um. Lang drücken lernt den jetzigen
   Wert vom Auto als diesen Modus.
-- **rechts unten, Einstellungen:** acht Kacheln in zwei Reihen für Schaltblitz, Startanimation, M-Emblem,
+- **rechts unten, Einstellungen:** acht Kacheln in zwei Reihen für Schaltanzeige, Startanimation, M-Emblem,
   Check-Control, Motor (Skala), Zeiger, Waze-Karte (nur M-Anzeige / überall / aus) und Zusatzanzeigen (mit Karte /
   immer / aus). Antippen schaltet weiter, die Punkte zeigen, welcher Wert gerade gilt. Alles andere steht
   unter Settings.
@@ -172,7 +172,10 @@ Die Skala richtet sich nach dem Motor:
   den Ziffern
 - rote Zeiger als gleichmäßig rote, weich leuchtende Linie von der Außenkontur bis an den inneren Rand des Bands, quer
   über das Band, seit 1.5.0 **in Richtung der grauen Linien von den großen Strichen zu ihren Ziffern** (zwischen zwei
-  Strichen gleitend übergeblendet; bei 0 wie die Linie zur „0“). 1.4.5 lag er radial zur Mitte des Bogens, im Auto
+  Strichen gleitend übergeblendet). **Bei 0 steht er seit 1.7.6 steil nach oben, leicht zur Skala hin geneigt**
+  (links -66°, rechts gespiegelt -114°, Bildschirmwinkel mit -90° = senkrecht; nach einer Skizze aus dem Auto) und
+  dreht sich bis zum ersten großen Strich weich in dessen Richtung. 1.7.5 stand er bei 0 genau senkrecht, bis 1.7.4
+  lag er wie die Linie zur „0“, schräg zur Ziffer hin; beides sah im Auto nicht gut aus. 1.4.5 lag er radial zur Mitte des Bogens, im Auto
   passte das nicht zu den Strichen; davor zeigte er auf BMWs Zielpunkt und lag unten flach im Band. Von
   dort läuft eine feine rote Linie am Rand zurück und verblasst, dazwischen schimmert das Band rot (wie in BMWs M-Kombi
   in Fahrt). Das graue Band von 0 bis zum Zeiger beginnt gleich an der Innenlinie, ist etwa halb so hell wie die
@@ -182,14 +185,20 @@ Die Skala richtet sich nach dem Motor:
   Bei 0 U/min endet der Drehzahlzeiger vor „1/min x1000“, damit er die Schrift nicht kreuzt. Steht der Zeiger ganz am Anfang (0 km/h), läuft die rote Linie
   von der Spitze nach vorn zu höheren Werten (wie in den Fotos bei 0 km/h; im Leerlauf läuft sie zurück zur 0). Das
   rote Punktraster-Glühen im Stand (bis 1.4.2) gibt es nicht mehr: im M-Kombi ist es nicht zu sehen
-- **Schaltblitz** (`shift.js`): ab 1000 U/min vor dem roten Bereich färbt sich das Drehzahlband zunehmend rot, ab
-  250 U/min davor (Schaltpunkt) blinkt es mit 4 Hz. Beim Diesel mit Rot ab 5000 also ab 4000 rot, ab 4750 blinkend.
-  Nur das Band innen im Drehzahlmesser, wo die App ohnehin zeichnet; Kontrollleuchten und Mitte bleiben frei.
-  Einstellbar: blinkend, nur rot oder aus.
+- **Schaltanzeige** (`shift.js`, seit 1.8.0, im Auto gewünscht nach einem Foto eines echten M-Kombis): oben in der
+  Mitte, gleich unter dem Emblem, je Seite fünf leuchtende Felder (22 × 20 px), die sich mit der Drehzahl von außen
+  zur Mitte füllen, außen orange, zur Mitte rot. Das erste Feld kommt 1500 U/min vor dem roten Bereich, jedes
+  weitere 250 U/min später (weich eingeblendet); am Schaltpunkt (250 U/min vor Rot) werden alle rot und blinken mit
+  4 Hz, erst 100 U/min darunter gehen sie wieder aus (kein Flackern genau an der Grenze). Beim Diesel mit Rot ab
+  5000: das erste Feld ab 3500, das fünfte ab 4500, ab 4750 alle rot und blinkend; beim Benziner (Rot ab 7000) ab
+  5500, Schaltpunkt 6750. Darunter ist sie unsichtbar (nichts gezeichnet). Eine eigene kleine Effektebene des
+  Renderers (x 800–1120, y 108–144 bei der Standard-Einpassung, ohne Texturen), die mit der M-Anzeige ein- und
+  ausblendet. Einstellbar: blinkend, ohne Blinken (rot stehend) oder aus. Bis 1.7.7 färbte sich stattdessen das
+  graue Drehzahlband rot und blinkte (Schaltblitz); das Band bleibt jetzt immer grau.
 - **Startanimation** (`intro.js`) beim Erscheinen der M-Anzeige (beim Start und beim Wechsel in einen gewählten
   Fahrmodus):
   - **im Stand:** beide Zeiger laufen einmal bis zum Skalenende und zurück auf den echten Wert (1,4 s, wie beim
-    Motorstart der M-Modelle), oben färbt sich das Drehzahlband rot; dazu das Logo;
+    Motorstart der M-Modelle), oben leuchtet die Schaltanzeige ganz rot (ohne Blinken); dazu das Logo;
   - **M-Logo:** das Emblem oben in der Mitte zoomt von 82 % auf und blendet ein, dann läuft ein schräger Lichtreflex
     darüber (1,3 s). Es bleibt in seinem Rechteck, die freie Mitte darunter wird nie berührt;
   - **in Fahrt nur das Logo**, damit nie falsche Werte im Kombi stehen. Fährt das Auto während des Zeigerausschlags
@@ -262,7 +271,10 @@ Fest eingebaut, nicht abschaltbar:
    (Check-Control, Fahrzeugbild, Hinweise). Dort zeichnet die App nie, auch nicht mit Feinjustage (die Ebenen werden
    an den Zonen beschnitten), und die Cut-outs halten auch Ebenen anderer Apps fern. **Ausnahme Emblem:** ist es an,
    beginnt die freie Mitte erst 4 px unter dem Emblem (mit dem jetzigen Bild: ab y 115); darüber zeichnet die App in der Mitte nur
-   das Emblem. Mit „Emblem: Aus“ ist die Mitte wieder über die ganze Höhe frei. **Ausnahme Waze-Karte** (seit
+   das Emblem. **Ausnahme Schaltanzeige** (seit 1.8.0): sie steht gleich unter dem Emblem, die freie Mitte beginnt
+   dann erst 4 px unter ihrer Ebene (Standard-Einpassung: ab y 148 statt 115, auch mit „Emblem: Aus“). Die Felder
+   leuchten nur kurz vor dem roten Bereich, sonst ist dort nichts gezeichnet. Mit „Emblem: Aus“ und „Schaltanzeige:
+   Aus“ ist die Mitte wieder über die ganze Höhe frei. **Ausnahme Waze-Karte** (seit
    1.5.0, Einstellung „Waze-Karte im Kombi“): sie liegt auch in der Mitte, der Cut-out der Mitte ist dann weg (er
    schnitte ein Loch in die Karte). Links und rechts bleibt sie draußen. **Zusatzanzeigen** (seit 1.7.0) liegen nur
    innen in den Instrumenten, nie in den drei Zonen und nicht in den Streifen, in die Waze seine Hinweise legt.
@@ -338,6 +350,25 @@ Der Ruck des Takts kommt vom Raster (16 ms gegen 16,7 ms je Bild): ab und zu zei
 vorige. Ein zusätzliches Bild je Meldung schickt die App nicht (das ergab im Takt ungleichmäßige Schritte). Kosten:
 etwa 100 Befehle bzw. 6 KB je Sekunde an den Renderer (zwei Zeiger × ein Wert je Takt), 4–25 µs je Meldung.
 
+**Trend (seit 1.7.5):** Bis 1.7.4 kam die Kurve an jedem neuen Wert zur Ruhe, und die nächste Meldung beschleunigte
+den Zeiger wieder; bei der Drehzahl (im Auto etwa alle 110–120 ms) blieb so ein leichtes Pulsieren. Jetzt merkt sich
+die App, wie schnell sich der Wert zwischen den letzten beiden Meldungen geändert hat, und lässt die Kurve am Ziel
+mit dieser Geschwindigkeit ankommen (höchstens mit der mittleren der Kurve, nur in Richtung der Bewegung, so läuft
+sie vorher nie über das Ziel). Kommt keine neue Meldung, läuft der Zeiger ein kleines Stück weiter und gleitet
+weich zurück aufs Ziel (höchstens 9 % des letzten Schritts, nach dem Doppelten der Kurvendauer wieder still). Der
+Preis ist etwas mehr Verzug:
+
+| Meldungen vom Auto (Drehzahl) | 1.7.4: Verzug / stockt / Ruck | 1.7.5 mit Trend |
+|---|---|---|
+| **etwa alle 120 ms, Zeitversatz 25 ms (wie im Auto)** | 215 ms / 3,5 % / 0,58 | 260 ms / 5,8 % / **0,51** |
+| 20/s (Zeitversatz, 5 % Pakete) | 95 ms / 1,6 % / 0,9 | 115 ms / 1,3 % / **0,69** |
+| 10/s | 175 ms / 1,6 % / 0,68 | 215 ms / 2,5 % / **0,5** |
+| 5/s | 300 ms / 4,9 % / 0,41 | 300 ms / 5,7 % / **0,36** |
+| 3/s | 300 ms / 13,5 % / 0,36 | 300 ms / 14 % / **0,32** |
+
+Die Prüfung „Flüssig“ hält seit 1.7.5 fest: 20/s Verzug bis 120 ms, Ruck unter 0,8; 10/s bis 220 ms; alle 120 ms
+Ruck unter 0,55, stockt unter 7 %, Verzug bis 270 ms.
+
 **Ältere Messungen (1.3.0–1.4.4, Animationen im Renderer, 3.12.2026).** Eine nachgestellte Fahrt (Diesel, Anfahren bis zum
 Schaltblitz, Zwischengas, Kickdown, Bremsen) geht wie vom Auto gemeldet in den echten Code; der Zeiger wird so
 nachgerechnet, wie der Renderer ihn abspielt (linear zwischen den Schlüsseln, 60 Bilder/s). „Stockt“: Anteil der
@@ -385,14 +416,69 @@ Leiste mit Reichweite, Uhr, Gang). Die Bögen, Ziffern und Zeiger liegen darübe
 mit der Karte eine Maske (`art.mapMask`, 816 × 270, halbe Auflösung, bilinear gestreckt, Feld `mask` beim `host`);
 der Renderer multipliziert die Karte damit. Das Fenster ist innen in beiden Seitenflächen plus die Mitte dazwischen
 (`geometry.mapWindow`):
-- **am Ring und an den Ziffern:** klare Kante (1,5 px geglättet), die genau unter der deckenden Kontur liegt; außen
-  um die Instrumente, in den Ecken und unter den Ziffern ist keine Karte;
-- **oben und unten in der Mitte**, wo nichts deckt: weicher Übergang mit genau dem Verlauf des Schattens der
-  Seitenfläche (`VEIL`: 4 px deckend, dann 72 % und auf 18 px auslaufend), so geht die Kante der Karte ohne Stufe
-  in den Saum der Instrumente über;
+- **Form (seit 1.7.6):** oben und unten gerade, links und rechts je ein halbes Oval, wie im Auto auf ein Foto
+  gezeichnet (Oval 304 × 208 px um x 544 / y 356, gespiegelt um x 1376). Gleichmäßig um 3 % verkleinert, damit
+  keine Ziffer der Skalen (5–8) ins Fenster ragt: Halbachsen 295 × 202, oben y 154. Die Form wandert und wächst mit
+  der Einpassung (Größe, Lage);
+- **unten größer (seit 1.7.7, im Auto gewünscht):** die untere Hälfte reicht bis y 563 (Halbachse 207) und ist
+  voller, eine Superellipse mit Exponent 2,35 statt der Ellipse. So rückt der Bogen links an „60“, „30“ und „0“
+  heran (rechts gespiegelt an „1“ und „0“), bei x 300 gut 20 px tiefer als 1.7.6. Mehr geht nicht: Alle Ziffern aller
+  Drehzahlskalen, „km/h“, „1/min x1000“ und BMWs Verkehrszeichen (gleich hinter „km/h“) bleiben frei, mit mindestens
+  2,5 px Abstand (die „60“ und beide „0“ begrenzen). Oben und an der Seite bleibt es wie 1.7.6, dort lässt die „180“
+  nur 4 px. Wo das Fenster unten über die Seitenfläche hinaus in die Deckfläche bis an BMWs Unterkante reicht, ist
+  auch die Deckfläche dort durchsichtig;
+- **Kante (seit 1.7.6 ringsum weich):** überall der Verlauf des Schattens der Seitenfläche (`VEIL`: 4 px deckend,
+  dann 72 % und auf 18 px auslaufend), so läuft die Karte ohne Stufe ins Schwarz. Bis 1.7.5 war die Kante am Ring
+  und an den Ziffern hart (1,5 px geglättet) und nur oben und unten in der Mitte weich;
 - **in den Instrumenten (Kartenmodus seit 1.5.1):** läuft die Karte (`hosting` live), blendet die App die dunkle
   Seitenfläche in 0,6 s aus und lässt am Ring nur den kurzen Schatten (`art.veil`, gleiche Kurve) stehen. Wartet die
   Karte oder Pause bei Check-Control: sofort wieder die dunkle Fläche.
+- **schwarz statt grau (seit 1.7.7):** Mit dem kleineren Fenster von 1.7.6 lag zwischen Fenster und Ziffern mehr von
+  der dunkelgrauen Seitenfläche, im Auto schien das Grau rechts und links hervor. Läuft die Karte, wird die
+  Seitenfläche im selben Übergang schwarz, wie die Mitte. `art.veil` markiert dafür die Stellen der Fläche (Werte
+  0–254: Deckkraft, schwarz; 255: wie gezeichnet), der Shader macht dort nur das Grau der Fläche schwarz (bis
+  Grauwert 60), Ziffern und Linien bleiben. Das graue Schattenband innen am Ring bleibt, es gehört zum M-Look
+  (G42-Foto). Ohne Karte bleibt die Fläche grau wie immer.
+
+**Form bis 1.7.5:** 1.7.5 senkte sich die Unterkante zur Mitte hin um 30 px (Bogen), oben folgte das Fenster dem
+Ring mit Ecken; bis 1.7.4 lief es gerade von Instrument zu Instrument, mit Ecken. Beides sah im Auto nicht schön aus,
+seit 1.7.6 ist der Bogen weg und oben wie unten gerade.
+
+**Unterlage (seit 1.7.5, Einstellung „Unter der Karte“, Standard schwarz):** Im Auto schien unter unserer Karte
+BMWs eigene Anzeige durch (seine alte Navigation, „Ziel erreicht“, die Ruhenadel). Jetzt liegt ganz unten eine
+schwarze Effektebene über dem Kartenrechteck (`art.backMask`: innen im Fenster deckend, 4 px weich nach außen); sie
+deckt BMWs Anzeige ab, weil sie schwarz und deckend ist. Sie ist außerdem `exclusive`: Die Karte legt der Renderer
+unter die unterste Ebene der App über dem Kartenrechteck, ist diese aber `exclusive`, gleich darüber
+(`tools/cluster-render/README.md`, „Hosting from layers“). Ohne `exclusive` läge die Karte unter dem Schwarz. Zu sehen ist sie nur, solange die Karte in der
+M-Anzeige liegt; in der Check-Control-Pause, in BMWs Anzeige („überall“) und ohne Karte ist sie weg. Außerdem ist
+die Seitenfläche jetzt überall außerhalb des Kartenfensters deckend (am unteren Rand lag bis 1.7.4 dort keine Karte,
+nur BMW). Zeigt der Renderer im Auto die Karte nicht über der Unterlage, bleibt das Fenster schwarz; dann
+„Unter der Karte: Durchsichtig“ wählen, das ist der Stand bis 1.7.4. Seit 1.7.6 kommt die Unterlage erst, wenn
+die Karte einmal lief (`hosting` live); ohne Waze on Cluster bleibt BMWs Mitte wie bis 1.7.4.
+
+**Navigation im Fenster, BMWs Kartenplatz (seit 1.7.6, mit „Unter der Karte: Schwarz“):** Im Auto fehlte bei
+laufender Zielführung die Route im Fenster, mit anderen Apps (Waze on Cluster allein, Cockpit+) ist sie da. Grund
+nach dem Protokoll des Renderers (`tools/cluster-render/README.md`): Er hält BMWs Abbiegebox von CarPlay (Inhalt
+0x01000310) nur zurück, solange das Ziel `map` in seinem eigenen Platz gezeigt wird, sonst gibt er sie frei. Holt die
+App die Karte in ihr Fenster, ist BMWs Kartenplatz (Slot 0x100) leer; bei Zielführung legt BMW dort seine eigene
+Navigation hin, und die Abbiegebox kommt zurück. Jetzt legt die App eine kleine schwarze Bildebene auf das Ziel
+`map` (`contend`, über die ganze Kartenfläche, unter unserer Anzeige), solange die Karte bei ihr liegt und einmal
+lief. Damit gilt der Kartenplatz als gezeigt, der Renderer hält die Abbiegebox zurück, und BMWs Navigation kommt
+nicht an die Stelle. Jeder Wechsel am Kartenplatz steht im QR-Log als „kombi: Kartenplatz shown (us)“ o. ä. (höchstens
+30 Zeilen). Das ist eine Annahme aus dem Protokoll und im Auto **ungetestet**; „Unter der Karte: Durchsichtig“
+schaltet Unterlage und Kartenplatz zusammen ab.
+
+**Karte bleibt aus (seit 1.7.7):** Kommt nach einem Bild 20 s lang keines mehr (Handy getrennt, Waze geschlossen),
+gibt die App Unterlage und Kartenplatz frei: BMWs Mitte und seine eigene Navigation sind wieder zu sehen, statt
+eines schwarzen Fensters (so blieb es bis 1.7.6). Mit dem nächsten Bild ist beides zurück. Im QR-Log steht dann
+„kombi: Waze-Karte seit 20 s ohne Bild: BMWs Mitte und Kartenplatz frei bis zum nächsten Bild“. Kurze Lücken
+(etwa beim Umschalten in Waze) ändern nichts.
+
+**Was die App nicht ändern kann:** Ob eine Route, Abbiegehinweise und Ziel auf der Karte stehen, entscheidet das
+Handy (Waze, Google Maps, Apple Maps) und Maps on cluster, das das Bild ins Kombi holt; die App legt nur das fertige
+Bild ins Fenster. Kommt vom Handy ein leeres oder stehendes Bild, gibt Maps on cluster den Platz nach 10 s an BMW
+zurück; BMWs Abbiegebox erscheint dann wieder (bis 1.7.4 schien sie unter unserer Karte durch, jetzt deckt die
+Unterlage sie ab).
 
 Ring, Ziffern, Band, roter Bereich und Zeiger bleiben deckend. Außer der Karte (und was Waze darauf zeichnet) zeigt
 die App dort nur ihre [Zusatzanzeigen](#zusatzanzeigen-seit-170), wenn sie an sind (Standard: mit der Karte).
@@ -465,7 +551,13 @@ hat):
     Titel (fett) und Interpret, rechts die Restzeit „-1:31“ über einem schmalen türkisen Fortschrittsbalken mit
     runden Enden; kein Kopf mehr. Angehalten steht „Pause“ vor der Restzeit. Ohne Cover rücken die Zeilen nach
     oben. Radio, USB und Bluetooth über `HmiMediaState`, CarPlay über `MediaPlayer`; zwischen zwei Meldungen läuft
-    die Zeit weiter. Bei einem Titelwechsel bleibt die Karte auf der Musik (bis 1.7.1 sprang sie kurz weg);
+    die Zeit weiter. Bei einem Titelwechsel bleibt die Karte auf der Musik (bis 1.7.1 sprang sie kurz weg).
+    **Seit 1.7.5 wie im Auto gemeldet:** Bei CarPlay schickt BMW (`HmiMediaState`) nur Interpret und Album, ohne
+    Titel; den Titel nimmt die App von CarPlay (`MediaPlayer.currentItemMetadata`, Schlüssel `TITLE`, `ARTIST`,
+    `COVER_FILE` mit `{ stringValue }`). Das Album zeigt die Karte nie (bis 1.7.4 stand es an Stelle des Titels).
+    Zusätze von Apple Music am Interpreten („• Lossless“, „• Dolby Atmos“, „Hi-Res“) fallen weg. Meldet nur BMW
+    etwas ohne Titel (CarPlay seit 30 s still), steht der Interpret allein oben. Spielzeit als Text („14“ von „134“
+    s) und Zustände als Namen („PLAYER_STATE_PAUSE“ ist Pause, bis 1.7.4 galt es als Wiedergabe) versteht sie jetzt;
   - **Fahrt:** Reichweite, Verbrauch im Schnitt (l/100 km, mpg oder km/l, wie das Auto es meldet), Schnitt in km/h
     und die Außentemperatur;
   - **Motor:** Öl- und Wassertemperatur, „Öl noch kalt“ in Blau unter der eingestellten Grenze (Standard 75 °C);
@@ -487,6 +579,12 @@ jedes 8×8-Blocks und überspringt bei Progressive den Rest ungelesen. Gelesen w
 (`cover.js`), die Zeiger laufen also weiter. Am PC dauert ein Cover mit 600 px 4–6 ms; die letzten sechs Cover
 bleiben im Speicher. Kommt nach einem Titelwechsel 5 s lang kein neues Bild, verschwindet das alte; meldet BMW
 „kein Bild“, nach 3 s.
+
+**Cover von CarPlay (seit 1.7.5):** Im Auto kommt das Cover bei CarPlay nicht über BMW (`coverArt` ist leer,
+`totalSize` 0), sondern als Datei: `COVER_FILE` in den Metadaten nennt einen Pfad unter `/tmp/…` (auch als
+`file://`). Die App liest die Datei gleich und noch einmal nach 1,2 s und 3,5 s (sie entsteht oft erst kurz nach den
+Metadaten). BMWs leeres Cover löscht ein Bild aus der Datei nicht mehr (bis 1.7.4 verschwand es so sofort wieder).
+Ist die Datei nicht lesbar, steht einmal je Grund `zusatz: Cover-Datei nicht lesbar (ENOENT)` o. ä. im QR-Log.
 
 **Übergänge** (seit 1.7.3): Tempo und Infokarte blenden beim Erscheinen in gut 0,3 s weich ein (über die Deckkraft
 der Ebenen, Schritte von 33 ms). Eine neue Karte (BC-Taste, anderer Inhalt, neuer Titel oder neues Cover) blendet aus
@@ -541,8 +639,10 @@ Zusatzanzeigen (Hinweis im Protokoll), alles andere läuft wie bisher.
 
 **Am PC ansehen:** `node kit/tools/m_cluster_car.js`, dann http://localhost:8794. Das ist der Auto-Simulator mit der
 echten App; dort gibt es Knöpfe für Musik (spielen, Pause, nächster Titel, Cover an/aus; eigene abstrakte Testbilder
-aus `kit/tools/m_cluster_covers`), die BC-Taste, kaltes Öl und zu wenig Reifendruck. BMWs
-Anzeige darunter ist nachgestellt (Digitaltempo und Widget an den Stellen, die Cockpit+ vermessen hat, Gang unten).
+aus `kit/tools/m_cluster_covers`; seit 1.7.5 „CarPlay / Radio“: CarPlay meldet wie im Auto, BMW nur Interpret und
+Album, das Cover als Datei), die BC-Taste, kaltes Öl und zu wenig Reifendruck. BMWs
+Anzeige darunter ist nachgestellt (Digitaltempo und Widget an den Stellen, die Cockpit+ vermessen hat, Gang unten;
+seit 1.7.7 das Verkehrszeichen gleich hinter „km/h“ wie im Auto, bis dahin stand es geraten weiter innen).
 
 ## Einstellungen
 
@@ -555,12 +655,13 @@ Anzeige darunter ist nachgestellt (Digitaltempo und Widget an den Stellen, die C
 | Roter Bereich ab | Auto | Auto (Diesel 5000, Benziner 7000), 4 … 7,5; gelb 250 U/min davor |
 | Bei Check-Control zurücktreten | Nie (Meldungen sind in der Mitte frei) | oder für 10–120 s ganz an BMW |
 | Hintergrund außerhalb der Instrumente | durchsichtig | oder schwarz |
-| Emblem oben in der Mitte | an | oder aus (dann ist die Mitte wieder ganz frei) |
-| Schaltblitz | blinkt am Schaltpunkt | oder nur rot ohne Blinken, oder aus |
+| Emblem oben in der Mitte | an | oder aus (mit Schaltanzeige aus ist die Mitte dann wieder ganz frei) |
+| Schaltanzeige | Felder unter dem Logo, blinken am Schaltpunkt | oder ohne Blinken, oder aus |
 | Startanimation beim Erscheinen | M-Logo und Zeigerausschlag (im Stand) | oder nur M-Logo, oder aus |
 | Größe (Einpassung) | 116 % | 110–122 % |
 | Lage seitlich / senkrecht | 0 / 0 px | ±12 px (seitlich + = nach außen, senkrecht + = nach unten) |
 | Waze-Karte im Kombi | Nur in der M-Anzeige (Kartenfenster hinter den Instrumenten) | oder überall (auch in BMWs Anzeige, wenn nur der Fahrmodus nicht passt), oder aus |
+| Unter der Karte | Schwarz (BMWs Anzeige scheint nicht durch, BMWs Kartenplatz wird gehalten) | oder durchsichtig (weder noch, wie bis 1.7.4) |
 | Zusatzanzeigen im Kombi | Mit der Waze-Karte | oder immer in der M-Anzeige, oder aus |
 | Digitaltempo über der Karte | an | oder aus (nur die Infokarte) |
 | Infokarte rechts | Automatisch (Musik, kaltes Öl, Fahrt) | oder fest: Musik, Fahrt, Öl und Wasser, Reifendruck; oder aus |
@@ -593,10 +694,28 @@ Befehle an den Cluster-Renderer (gegen eine Attrappe seines Clients), die Sicher
 WebGL im Browser, seit 1.7.0 alles zusammen im Auto-Simulator (`kit/tools/m_cluster_car.js`, echte App gegen eine
 Nachbildung des Renderers). **Nicht** geprüft, weil es nur im Auto geht:
 
-- **1.7.4:** warum Tacho und Drehzahlmesser im M-Layout im Auto bisher nicht zu sehen waren, ist noch offen.
-  Vermutet: die Deckkraft-Animation (`u_fade`) läuft im Auto nicht bis zum Ende (dagegen setzt 1.7.4 den
-  Endwert direkt nach) oder eine Ebene hängt (das zeigt jetzt der QR-Log). Ebenso offen, warum Cover und
-  Spielzeit nicht kamen, obwohl Titel und Interpret ankamen (die ersten Werte stehen jetzt im Log). Nicht lösbar:
+- **1.8.0, Schaltanzeige:** ob der Renderer die kleine Effektebene ohne Texturen annimmt und kompiliert (im
+  Simulator per WebGL geprüft; sonst steht „kombi: Schaltanzeige nicht angelegt“ bzw. ein Shaderfehler im QR-Log,
+  die Instrumente laufen dann weiter); ob die Schwellen sich gut anfühlen (Diesel 3500–4750, nicht im Auto
+  gefahren); ob BMW in der Mitte zwischen y 115 und 148 etwas zeigt, das dort jetzt nicht mehr frei ist (bis 1.7.7
+  gehörte der Streifen zur freien Mitte; was BMW dort zeigen kann, ist nicht geprüft; sonst „Schaltanzeige: Aus“);
+- **1.7.7, Kartenfenster unten, schwarze Seitenfläche:** ob der größere untere Bogen im Auto gut zu den Ziffern
+  passt und BMWs Verkehrszeichen ganz frei bleibt (seine Lage ist aus den Fotos geschlossen, nicht vermessen); ob die
+  Seitenfläche mit Karte im Auto wirklich schwarz wirkt (der Shader rechnet das, die GPU des Head Units muss die
+  Marke in `u_veil` genau lesen; sonst bliebe sie grau wie 1.7.6); ob nach 20 s ohne Bild BMWs Mitte sauber
+  zurückkommt;
+- **1.7.6, Kartenfenster, Zeiger, Navigation:** ob das neue Fenster (gerade, runde Seiten, weich) im Auto so liegt
+  wie skizziert und der Zeiger bei 0 auf der gezeichneten Linie; vor allem, ob der Renderer unsere Bildebene auf
+  `map` neben der Karte in unserem Fenster annimmt, ob die Route dann bei Zielführung im Fenster erscheint und
+  BMWs Navigation weg bleibt (QR-Log: „kombi: Kartenplatz …“ während einer Zielführung). Wenn das Fenster dabei
+  schwarz bleibt oder hängt: „Unter der Karte: Durchsichtig“;
+- **1.7.5, Unterlage:** ob der Renderer im Auto die Karte wirklich über die `exclusive`-Unterlage legt (so steht es
+  in seinem Protokoll, und so zeichnet es der Simulator nach). Wenn nicht, ist das Kartenfenster schwarz; dann
+  „Unter der Karte: Durchsichtig“. Ebenso, ob die App die Cover-Datei von CarPlay unter `/tmp` lesen darf (sonst
+  steht der Grund im QR-Log) und wie sich der Trend der Zeiger im Auto anfühlt;
+- **1.7.4:** Mit 1.7.4 erscheinen Tacho und Drehzahlmesser im M-Layout im Auto (QR-Log: alle Ebenen „shown“,
+  `u_fade` 1). Musik, Cover und Spielzeit kamen in anderen Formen als erwartet (`{ stringValue }`, Zahlen als Text,
+  Cover als Datei); das liest 1.7.5. Nicht lösbar:
   Über BMWs eigener Anzeige liegt unsere Karte über BMWs Zahlen; andere Apps legen die Karte unter BMWs Skala,
   dorthin kommt eine App über den Cluster-Renderer nicht;
 - **1.7.3, Übergänge:** ob der Renderer im Auto die Deckkraft (`opacity`) auch für Text-, Bild- und Effektebenen
@@ -662,7 +781,7 @@ Nachbildung des Renderers). **Nicht** geprüft, weil es nur im Auto geht:
 - ob Chips und Kacheln auf dem Touchscreen und mit dem iDrive-Knopf ankommen und lang drücken klappt (sonst ganz
   unten in den Einstellungen „Fahrmodus anlernen“);
 - ob BMWs Unterkante im Auto genau auf dem Ring der App liegt (sonst ein kleiner Absatz);
-- ob der Renderer des Kombis `u_fade` so animiert wie die Zeiger (Überblenden) und ob das Blinken des Schaltblitzes
+- ob der Renderer des Kombis `u_fade` so animiert wie die Zeiger (Überblenden) und ob das Blinken der Schaltanzeige
   (ein Uniform alle 125 ms) gleichmäßig ankommt;
 - die Startanimation: ob der Renderer neue Bilder des Emblems 20× je Sekunde annimmt (dafür setzt die App die
   Bildrate der Bildebene kurz auf 20, unbekannt ob der Renderer das per `set` kennt) und wie flüssig der
@@ -699,7 +818,7 @@ Meldung vollständig zu sehen ist, während die M-Anzeige stehen bleibt.
 | `native/patch_tools.js`, `pins.json`, `build.sh`, `assemble.js` | eigene Werkzeuge: Patch gegen das Original, Stand, Bau (docker), Ablage in `tools/` und `mgu-repo.json`; Workflow `.github/workflows/tools.yml` |
 | `apps/m_cluster/modes.js` | Fahrmodus erkennen (Name oder Zahl, `SIGNAL_…` = kein Wert), Auswahl der Fahrmodi, Anlernen je Modus (`drivemodes.json`) |
 | `apps/m_cluster/intro.js` | Startanimation: Ablauf des Zeigerausschlags, Bilder des Logos (Zoom, Lichtreflex) |
-| `apps/m_cluster/shift.js` | Schaltblitz: Stärke des Rots je Drehzahl, Blinken (gleich für Vorschau und Shader) |
+| `apps/m_cluster/shift.js` | Schaltanzeige (seit 1.8.0): Felder je Drehzahl, Blinken, Lage unter dem Emblem, Farben (gleich für Vorschau und Shader `shader.shiftFragment`) |
 | `apps/m_cluster/ui.js` | Bildschirm des Head Units (1600 × 520): Status, Chips der Fahrmodi (mit Balken beim lang Drücken), Kacheln der Einstellungen |
 | `apps/m_cluster/motion.js` | Zeigerbewegung: weiche Kurve je Meldung mit mitgenommener Geschwindigkeit, Abstand der Meldungen |
 | `apps/m_cluster/main.js` | Signale, Fahrmodi, Motorart → Drehzahlskala (`scaleOf`, `kit/runtime/engine.js`), Sicherheitsregeln (auch Karte überall nur bei weichem Grund), Bildschirm |

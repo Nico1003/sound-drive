@@ -12,7 +12,9 @@
  * Sport-Modi, in einer eigenen Auswahl (Häkchen oder Chips auf dem Bildschirm), immer oder nie. Ein neuer Fahrmodus
  * gilt erst nach DWELL_MS (beim Durchschalten springt das Kombi nicht hin und her), dann blendet die M-Anzeige weich
  * über. Erkennt die App einen Modus nicht (oder falsch), lernt sie ihn: Chip des Modus lang drücken.
- * Schaltblitz (shift.js): das Drehzahlband wird vor dem roten Bereich rot und blinkt am Schaltpunkt.
+ * Schaltanzeige (shift.js, seit 1.8.0 statt des Schaltblitzes am Drehzahlband): wie in den M-Modellen oben in der Mitte
+ * unter dem Emblem je Seite fünf Felder, die sich vor dem roten Bereich von außen füllen (orange, innen rot); am
+ * Schaltpunkt alle rot und blinkend.
  * Startanimation (intro.js) beim Erscheinen: im Stand Zeigerausschlag und M-Logo, sonst nur das Logo (nie falsche
  * Werte während der Fahrt).
  *
@@ -51,7 +53,7 @@ const Modes = require('./modes');
 const Ui = require('./ui');
 const { Info } = require('./info');
 
-const VERSION = '1.7.4';
+const VERSION = '1.8.0';
 const FES = 'de.bmw.infotainment.drivingexcitement.FES';
 const CCM = 'de.bmw.infotainment.checkcontrol.CheckControlMaster';
 const STALE_MS = 2500;
@@ -108,6 +110,8 @@ function makeCore(host) {
             wRight: settings.get('wRight') || 'auto',
             wBc: settings.get('wBc') === 'off' ? 'off' : 'on',
             wPlate: settings.get('wPlate') || 'soft',
+            // unter der Karte: 'black' (seit 1.7.5) deckt BMWs Anzeige im Kartenfenster ab und hält seit 1.7.6 BMWs Kartenplatz, 'off' weder noch
+            mapBack: settings.get('mapBack') === 'off' ? 'off' : 'black',
             speedShow: settings.get('speedShow') === 'oem' ? 'oem' : 'car',
             coldOil: Number(settings.get('coldOil')) || 75,
             // Feinjustage der Einpassung auf BMWs Bögen (Standard: vermessen)
@@ -308,7 +312,7 @@ function makeCore(host) {
         return t.title.charAt(0) + t.title.slice(1).toLowerCase() + ': ' + Ui.tileText(t, settings.get(key));
     }
     settings.onChange((k) => {
-        if (['rpmMax', 'redline', 'engine', 'background', 'smooth', 'emblem', 'fitScale', 'fitX', 'fitY', 'map', 'widgets', 'wSpeed', 'wRight', 'wPlate', 'speedShow', 'coldOil'].indexOf(k) >= 0) kombi.reconfigure();
+        if (['rpmMax', 'redline', 'engine', 'background', 'smooth', 'emblem', 'fitScale', 'fitX', 'fitY', 'map', 'mapBack', 'widgets', 'wSpeed', 'wRight', 'wPlate', 'speedShow', 'coldOil'].indexOf(k) >= 0) kombi.reconfigure();
         if (k === 'widgets' && opts().widgets !== 'off') info.start();
         if (k === 'rpmMax' || k === 'redline' || k === 'engine') demoRedline();
         decide();

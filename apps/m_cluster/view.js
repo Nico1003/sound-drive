@@ -11,12 +11,14 @@
  *     hell leuchtenden roten Kante, seitlich um den Zeiger herum auslaufend.
  * Gezeichnet in Zeichenkoordinaten; je Seite auf BMWs Bögen eingepasst (art.sideS / geometry.place).
  *
- *   drawDynamic(cv, st, opts)   st: { speed, rpm } (Digitaltempo und Gang zeigt BMW selbst); opts.shift 0..1 Schaltblitz
- *   drawFrame(cv, st, opts)     Hintergrund, Ebenen und bewegte Teile; opts.layers { base, top } (sonst direkt gezeichnet)
+ *   drawDynamic(cv, st, opts)   st: { speed, rpm } (Digitaltempo und Gang zeigt BMW selbst)
+ *   drawFrame(cv, st, opts)     Hintergrund, Ebenen und bewegte Teile; opts.layers { base, top } (sonst direkt gezeichnet);
+ *                               dazu die Schaltanzeige unter dem Emblem (shift.js; opts.shift, opts.t ms für das Blinken)
  */
 const Gm = require('./geometry');
 const Art = require('./art');
 const Glow = require('./glow');
+const Shift = require('./shift');
 
 const add = (p, u, d) => [p[0] + u[0] * d, p[1] + u[1] * d];
 // vom Fuß an der Außenkontur quer über das Band bis an seinen inneren Rand (needleGeom), seit 1.5.0 in Richtung der grauen
@@ -54,10 +56,9 @@ function bandDepth(side, a) {
     const i = Math.max(0, Math.min(359, Math.floor(a))), f = a - i;
     return DEPTH[side][i] * (1 - f) + DEPTH[side][i + 1] * f;
 }
-function band(S, side, aN, scale, flat, shift) {
-    // Schaltblitz (shift.js): das Band rot wie im Shader (Rot 1.0 / 0.2 / 0.13, die Kante heller)
-    const sh = Math.max(0, Math.min(1, shift || 0));
-    const tint = (v) => (sh > 0 ? [Math.round(v + (255 * (0.6 + 0.4 * v / 255) - v) * sh), Math.round(v + (51 * (0.6 + 0.4 * v / 255) - v) * sh), Math.round(v + (33 * (0.6 + 0.4 * v / 255) - v) * sh), 255] : [v, v, v, 255]);
+function band(S, side, aN, scale, flat) {
+    // grau (bis 1.7.7 färbte der Schaltblitz es rot; seit 1.8.0 zeigt das die Schaltanzeige, shift.js)
+    const tint = (v) => [v, v, v, 255];
     const a0 = Gm.angleOf(0, scale);
     if (a0 - aN < 0.3) return;
     const at = (a, d) => Gm.at(a, Gm.rc(a, side) - d, side);
@@ -187,6 +188,7 @@ function rayHit(p, u, poly, minT) {
  * (zu ihr läuft keine Linie, aber ihre Ziffer steht genauso daneben).
  */
 const TDIR = {};
+const ZERO_DIR = -66;      // Richtung des Zeigers bei 0 links (Bildschirm-Grad, -90 gerade nach oben); rechts gespiegelt
 function tickDirs(side, maxK) {
     const key = side + (side === 'R' ? maxK || 8 : '');
     if (TDIR[key]) return TDIR[key];
@@ -196,7 +198,11 @@ function tickDirs(side, maxK) {
     ticks.forEach((t) => {
         if (!t.major || !byLabel[t.label]) return;
         const a = Gm.angleOf(t.f, scale), p = Gm.at(a, Gm.rc(a, side) - Gm.RIM, side), tip = add(p, Gm.toPivot(p, side), 6.5), c = byLabel[t.label].c;
-        out.push([a, Math.atan2(c[1] - tip[1], c[0] - tip[0]) * 180 / Math.PI]);
+        // bei 0 (seit 1.7.6) steil nach oben, leicht zur Skala hin geneigt (ZERO_DIR, rechts gespiegelt), wie im Auto auf
+        // dem Bild eingezeichnet; 1.7.5 stand er senkrecht, bis 1.7.4 zeigte er schräg auf die "0". Bis zum ersten großen
+        // Strich gleitet er in dessen Richtung
+        const zero = side === 'R' ? -180 - ZERO_DIR : ZERO_DIR;
+        out.push([a, t.label === '0' ? zero : Math.atan2(c[1] - tip[1], c[0] - tip[0]) * 180 / Math.PI]);
     });
     // ohne Sprung über ±180 Grad
     for (let i = 1; i < out.length; i++) { while (out[i][1] - out[i - 1][1] > 180) out[i][1] -= 360; while (out[i][1] - out[i - 1][1] < -180) out[i][1] += 360; }
@@ -263,7 +269,7 @@ function drawDynamic(cv, st, opts) {
     if (o.stage !== 'front') {
         // im Stand (ab etwa 2 km/h blendet es aus, ab 10 km/h ist es weg; beide Instrumente)
         glow(SL, 'L', aS, still); glow(SR, 'R', aR, still);
-        band(SL, 'L', aS, 'speed'); band(SR, 'R', aR, 'rpm', false, o.shift);
+        band(SL, 'L', aS, 'speed'); band(SR, 'R', aR, 'rpm');
     }
     if (o.stage === 'glow') return;
     needle(SL, 'L', aS, 8, still); needle(SR, 'R', aR, o.rpmMax, still);
@@ -277,6 +283,7 @@ function drawFrame(cv, st, opts) {
     drawDynamic(cv, st, Object.assign({}, o, { stage: 'glow' }));
     if (o.layers && cv.blit) cv.blit(o.layers.top, o.ox, o.oy); else art('top');
     drawDynamic(cv, st, Object.assign({}, o, { stage: 'front' }));
+    if (o.shift !== 'off') Shift.draw(Art.scaled(cv, o.k, o.ox, o.oy), o, Shift.state(st.rpm || 0, o.redline, o.shift || 'flash', o.t || 0));
     if (o.zones) {
         const S = Art.scaled(cv, o.k, o.ox, o.oy);
         o.zones.forEach((z) => {

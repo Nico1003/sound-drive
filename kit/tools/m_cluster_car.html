@@ -70,7 +70,7 @@
     <div class="row"><label class="t">Werkzeuge</label><select id="tools"><option value="mk">M Kombi (1632×720, zugeschnitten)</option><option value="store">aus dem Store (1088×480, ohne Zuschnitt)</option><option value="none">kein Waze on Cluster</option></select></div>
    </div>
    <div class="card"><h2>Zusatzanzeigen (Musik, Öl, Reifen)</h2>
-    <div class="row"><label class="t">Musik <b id="v_media"></b></label><button data-k="media" data-v="play">Spielt</button><button data-k="media" data-v="pause">Pause</button><button data-k="media" data-v="next">Nächster Titel</button><button data-k="media" data-v="off">Keine Musik</button><button data-k="media" data-v="cover">Cover an/aus</button></div>
+    <div class="row"><label class="t">Musik <b id="v_media"></b></label><button data-k="media" data-v="play">Spielt</button><button data-k="media" data-v="pause">Pause</button><button data-k="media" data-v="next">Nächster Titel</button><button data-k="media" data-v="off">Keine Musik</button><button data-k="media" data-v="cover">Cover an/aus</button><button data-k="media" data-v="src">CarPlay / Radio</button></div>
     <div class="row"><button data-k="oilCold">Motor kalt (Öl 45 °C)</button><button data-k="tyreLow">Reifen hinten rechts 1,6 bar an/aus</button><button data-k="bc">BC-Taste (Blinkerhebel)</button></div>
     <div class="hint">Reichweite, Schnitt, Außentemperatur, Öl/Wasser und Reifendruck kommen je Sekunde wie BMWs Signale.</div>
    </div>
@@ -201,9 +201,29 @@ function drawGl(now) {
   gl.disable(gl.SCISSOR_TEST);
   gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, 0, 0xff); gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
   gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-  // Waze-Karte (host): Rechteck, Ausschnitt der Quelle, Maske der App
-  const h = scene.host;
-  if (h && scene.hosting.state === 'live' && $('showMap').checked && phone.ok) {
+  // Waze-Karte (host): Rechteck, Ausschnitt der Quelle, Maske der App. Wie der Renderer (PROTOCOL.md "Stacking"): gleich
+  // unter dem Anker (der untersten sichtbaren Ebene der App über dem Rechteck), über ihm, wenn er exclusive ist; ein
+  // sichtbares exclusive verdeckt alles darunter
+  const h = scene.host, showMap = !!(h && scene.hosting.state === 'live' && $('showMap').checked && phone.ok);
+  if (!$('showApp').checked) { if (showMap) drawMap(h); gl.disable(gl.STENCIL_TEST); return; }
+  let list = [];
+  // nur Ebenen der Fläche (panel); eine Ebene auf "map" hält BMWs Kartenplatz (unter der Fläche, siehe drawBmw)
+  scene.layers.forEach((L) => { if ((L.kind === 'effect' || L.kind === 'image' || L.kind === 'text') && L.o.visible && L.o.target !== 'map') list.push(L); });
+  list.sort((a, b) => (a.o.z || 0) - (b.o.z || 0) || a.ref - b.ref);
+  let ex = -1; list.forEach((L, i) => { if (L.o.exclusive) ex = i; });
+  if (ex > 0) list = list.slice(ex);
+  const over = (L) => h && L.o.x < h.x + h.w && L.o.x + L.o.w > h.x && L.o.y < h.y + h.h && L.o.y + L.o.h > h.y;
+  const ai = showMap ? list.findIndex(over) : -1, mapAt = ai < 0 ? 0 : list[ai].o.exclusive ? ai + 1 : ai;
+  if (showMap && mapAt === 0) drawMap(h);
+  list.forEach((L, i) => {
+    if (showMap && i === mapAt && mapAt > 0) drawMap(h);
+    drawLayer(L, now);
+  });
+  if (showMap && mapAt >= list.length && mapAt > 0) drawMap(h);
+  gl.disable(gl.STENCIL_TEST);
+}
+function drawMap(h) {
+  {
     gl.useProgram(P_MAP);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, mapTex);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, phone.cv);
@@ -216,11 +236,9 @@ function drawGl(now) {
     gl.uniform1i(gl.getUniformLocation(P_MAP, 'u_img'), 0); gl.uniform1i(gl.getUniformLocation(P_MAP, 'u_hm'), 1);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
-  if (!$('showApp').checked) { gl.disable(gl.STENCIL_TEST); return; }
-  const list = [];
-  scene.layers.forEach((L) => { if ((L.kind === 'effect' || L.kind === 'image' || L.kind === 'text') && L.o.visible) list.push(L); });
-  list.sort((a, b) => (a.o.z || 0) - (b.o.z || 0) || a.ref - b.ref);
-  list.forEach((L) => {
+}
+function drawLayer(L, now) {
+  {
     if (L.kind === 'text') { drawText(L); return; }
     if (L.kind === 'image') {
       gl.useProgram(P_IMG); gl.activeTexture(gl.TEXTURE0); if (!texOf(L)) return;
@@ -241,8 +259,7 @@ function drawGl(now) {
     const names = new Set(Object.keys(L.uniforms).concat(Object.keys(L.anims)));
     names.forEach((n) => setU(L.prog, L.loc, n, uval(L, n, now)));
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-  });
-  gl.disable(gl.STENCIL_TEST);
+  }
 }
 /** Textebene wie der Renderer: Zeile so hoch wie size (sonst die Ebene), Vorschub der Schrift, Ausrichtung, Abstand */
 function drawText(L) {
@@ -371,6 +388,8 @@ function telltale(g, x, y, kind, color) {
   else if (kind === 'park') { g.beginPath(); g.arc(0, 0, 15, 0, 7); g.stroke(); g.font = '700 17px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('P', 0, 1); }
   g.restore();
 }
+/** hält die App BMWs Kartenplatz (eine sichtbare Ebene auf dem Ziel "map")? */
+function slotHeld() { let on = false; scene.layers.forEach((L) => { if (L.o.target === 'map' && L.kind !== 'asset' && L.o.visible) on = true; }); return on; }
 function drawBmw(now) {
   const g = bmw; g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, 1920, 720); g.fillStyle = '#000'; g.fillRect(0, 0, 1920, 720);
   if (!ST || !LAY || !$('showBmw').checked) return;
@@ -396,7 +415,7 @@ function drawBmw(now) {
   g.textAlign = 'center'; g.font = '600 18px system-ui';
   ['P', 'R', 'N', 'D'].forEach((k, j) => { g.fillStyle = k === stage || (k === 'D' && stage === 'S') ? '#fff' : '#5c6168'; g.fillText(k === 'D' && stage === 'S' ? 'S' : k, 1318 + j * 24, 700); });
   if (stage !== 'P' && c.gear) { g.fillStyle = '#fff'; g.font = '600 30px system-ui'; g.fillText(String(c.gear), 1476, 704); }
-  if (c.limit) { const x = L[0] + 205, y = 575; g.fillStyle = '#fff'; g.beginPath(); g.arc(x, y, 30, 0, 7); g.fill(); g.lineWidth = 7; g.strokeStyle = '#e1251b'; g.beginPath(); g.arc(x, y, 26, 0, 7); g.stroke(); g.fillStyle = '#000'; g.font = '700 23px system-ui'; g.textBaseline = 'middle'; g.fillText(String(c.limit), x, y + 1); g.textBaseline = 'alphabetic'; }
+  if (c.limit) { const x = LAY.sign ? LAY.sign[0] : L[0] + 205, y = LAY.sign ? LAY.sign[1] : 575; g.fillStyle = '#fff'; g.beginPath(); g.arc(x, y, 30, 0, 7); g.fill(); g.lineWidth = 7; g.strokeStyle = '#e1251b'; g.beginPath(); g.arc(x, y, 26, 0, 7); g.stroke(); g.fillStyle = '#000'; g.font = '700 23px system-ui'; g.textBaseline = 'middle'; g.fillText(String(c.limit), x, y + 1); g.textBaseline = 'alphabetic'; }
   // Leiste unten: Tank/Reichweite, Uhr/Außen, Fahrmodus, Öl/km-Stand
   g.font = '400 22px system-ui'; g.fillStyle = '#d6dade'; g.textAlign = 'left';
   bar(g, 190, 668, 170, c.fuel / 100, c.fuel < 12 ? '#f0a020' : '#e6e8ea'); g.fillText(Math.round(c.range * c.fuel / 62) + ' km', 372, 676);
@@ -411,6 +430,8 @@ function drawBmw(now) {
     g.fillStyle = '#ffc400'; g.beginPath(); g.moveTo(960, 272); g.lineTo(994, 330); g.lineTo(926, 330); g.closePath(); g.fill();
     g.fillStyle = '#000'; g.font = '800 34px system-ui'; g.textAlign = 'center'; g.fillText('!', 960, 324);
     g.fillStyle = '#fff'; g.font = '500 19px system-ui'; wrap(g, c.cc[c.cc.length - 1], 960, 366, 200, 24);
+  } else if (slotHeld()) {
+    // BMWs Kartenplatz hält die App (schwarze Ebene auf "map"): dort zeigt BMW nichts (auch nicht seine Navigation)
   } else if (phone.ok && !(scene.host && scene.hosting.state === 'live') && $('showMap').checked && phone.cv.width) {
     // ohne M-Anzeige: Waze on Cluster zeigt die Karte in BMWs Kartenbereich (Lage nachgestellt: zwischen BMWs
     // Digitaltempo und Widget rechts, die links und rechts davon frei bleiben)
@@ -466,7 +487,7 @@ function drawOvl() {
   }
   if ($('showRects').checked) {
     ovl.lineWidth = 1; ovl.strokeStyle = 'rgba(255,90,90,.9)';
-    scene.layers.forEach((L) => { if (L.kind !== 'asset' && L.o.visible) ovl.strokeRect(L.o.x + 0.5, L.o.y + 0.5, L.o.w, L.o.h); });
+    scene.layers.forEach((L) => { if (L.kind !== 'asset' && L.o.visible && L.o.target !== 'map') ovl.strokeRect(L.o.x + 0.5, L.o.y + 0.5, L.o.w, L.o.h); });
   }
 }
 
@@ -527,7 +548,7 @@ function syncControls() {
     '<div>Karte in BMWs Anzeige: ' + (a.alone ? '<b class="ok">ja (Einstellung „Überall“)</b>' : 'nein') + '</div>' +
     '<div>Zusatzanzeigen: ' + (a.widgets ? (a.widgets.on ? '<b class="ok">an</b> · ' + esc(Object.keys(a.widgets.texts).map((k) => k + ' „' + a.widgets.texts[k] + '“').join(', ')) : 'aus') : 'nicht angelegt') + '</div>' +
     '<div>Drehzahlskala: bis ' + a.rpmMax + ', rot ab ' + a.redline + ' · ' + esc(a.engine) + '</div>';
-  if (ST.media) $('v_media').textContent = ST.media.on ? (ST.media.playing ? '▶ ' : '❚❚ ') + ST.media.title : 'aus';
+  if (ST.media) $('v_media').textContent = ST.media.on ? (ST.media.src === 'cp' ? 'CarPlay ' : 'Radio ') + (ST.media.playing ? '▶ ' : '❚❚ ') + ST.media.title : 'aus';
   syncSettings();
 }
 const esc = (t) => String(t).replace(/[&<>]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[ch]);

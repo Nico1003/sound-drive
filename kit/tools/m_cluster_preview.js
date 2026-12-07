@@ -11,7 +11,7 @@
  *   node kit/tools/m_cluster_preview.js --cid                  -> der Bildschirm des Head Units (1600 x 520, ui.js) über
  *                                                                 den Kit-Recorder und seine Wiedergabe, wie im Auto ohne GPU
  *        [--modeNow sport --raw 2 --mode custom --show 0 --demo --toast "Text" --press eco]  gestellter Fahrmodus und Status
- *   node kit/tools/m_cluster_preview.js --webgl x.html [--speed .. --rpm .. --shift 0..1] [--map]   Shader-Prüfseite (Browser);
+ *   node kit/tools/m_cluster_preview.js --webgl x.html [--speed .. --rpm ..] [--map]   Shader-Prüfseite (Browser);
  *        --map: mit einer nachgestellten Waze-Karte dahinter (Kartenmodus, u_map 1), zugeschnitten wie von unserem
  *        cluster-render (art.mapMask); --nomask: ohne Zuschnitt (so sieht es mit einem fremden Renderer aus)
  */
@@ -55,12 +55,12 @@ const has = (name) => process.argv.indexOf('--' + name) >= 0;
 const drive = has('drive'), diesel = has('diesel');
 const st = {
     speed: Number(arg('speed', drive ? 128 : diesel ? 74 : 0)), rpm: Number(arg('rpm', drive ? 3900 : diesel ? 2100 : 980)),
-    shift: Number(arg('shift', 0)),        // Schaltblitz 0..1 (nur --webgl: u_shift)
 };
 // Feinjustage wie die Einstellungen der App (Größe %, seitlich px nach außen, senkrecht px nach unten)
 const fit = { scale: Number(arg('fitScale', 116)), x: Number(arg('fitX', 0)), y: Number(arg('fitY', 0)) };
+// --shift flash|glow|off: Schaltanzeige unter dem Emblem (shift.js; leuchtet erst kurz vor dem roten Bereich, z. B. --rpm 6200)
 const opts = { rpmMax: Number(arg('rpmMax', diesel ? 6 : 8)), redline: Number(arg('redline', diesel ? 5 : 7)), fit, emblem: !has('noEmblem'),
-    zones: null };
+    shift: arg('shift', 'flash'), zones: null };
 if (has('zones')) opts.zones = require(path.join(APP, 'emblem')).zones(opts);
 
 if (has('webgl')) {

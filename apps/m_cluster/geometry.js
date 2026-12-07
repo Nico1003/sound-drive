@@ -242,13 +242,39 @@ function freeZones() { return ZONES.map((z) => Object.assign({}, z)); }
 /** Rechteck der Waze-Karte im Kombi (Bildschirm), wie FullView von Cockpit+: 1632 breit in der Mitte (die Zonen der
  * Kontrollleuchten bleiben frei), y 76-616 (darunter BMWs Leiste mit Reichweite, Uhr, Gang) */
 const MAP_RECT = { x: 144, y: 76, w: 1632, h: 540 };
-/* Kartenfenster (seit 1.6.0): wo die Waze-Karte zu sehen ist, innen in beiden Instrumenten (facePoly, an den Ziffern
- * entlang) und dazwischen die Mitte, oben und unten gerade von Instrument zu Instrument. Ein geschlossener Linienzug in
- * Bildschirmkoordinaten (facePoly läuft je Seite von der Mitte unten außen herum zur Mitte oben). Liegt ganz im
- * Kartenrechteck MAP_RECT. */
+/* Kartenfenster: wo die Waze-Karte zu sehen ist. Ein geschlossener Linienzug in Bildschirmkoordinaten, ganz im
+ * Kartenrechteck MAP_RECT und ganz innerhalb der Ziffern.
+ * Seit 1.7.6 oben und unten gerade, links und rechts je ein halbes Oval (wie im Auto gewünscht, nach einer Skizze
+ * auf dem Bild des Simulators: Ovale um x 544 / 1376, y 356 mit Halbachsen 304 x 208). Gleichmäßig 3 % kleiner als
+ * skizziert, so liegen alle Ziffern aller Skalen ganz draußen (skizziert ragte die Ecke der "180" 1 % hinein).
+ * Seit 1.7.7 unten größer (im Auto gewünscht): die untere Hälfte reicht tiefer (bLow statt b) und ist voller, eine
+ * Superellipse |x/a|^nLow + |y/bLow|^nLow = 1 statt der Ellipse; so rückt der Bogen an "60", "30" und die "0" heran,
+ * nur so weit, dass alle Ziffern (aller Drehzahlskalen), "km/h", "1/min x1000" und BMWs Verkehrszeichen frei bleiben
+ * (mindestens 2,5 px; mehr Platz ist dort nicht: die "60" und beide "0" begrenzen). Oben und an der Seite unverändert:
+ * die "180" lässt dort nur 4 px. An der Seite treffen sich beide Hälften senkrecht, ohne Knick.
+ * Maße bei der Standard-Einpassung in WIN (Bildschirm: Mitte des linken Ovals x 544, y 356, Halbachsen a 295, oben
+ * b 202, unten bLow 207, also oben y 154 und unten y 563; das rechte gespiegelt zur Mitte 960), mit der Einpassung
+ * verschoben und skaliert. Auf den geraden Kanten liegen Punkte alle WIN.run px.
+ * Bis 1.7.4 folgte es innen den Zifferblättern (facePoly, an den Ziffern entlang) mit einer geraden Unterkante von
+ * Instrument zu Instrument, 1.7.5 dazu mit einem Bogen unten in der Mitte. */
+const WIN = { cx: 544, cy: 356, a: 295, b: 202, bLow: 207, nLow: 2.35, step: 3, run: 32 };
 function mapWindow(o) {
-    const sc = (side) => { const t = place(side, o); return facePoly(side).map((p) => [p[0] * t.s + t.tx, p[1] * t.s + t.ty]); };
-    return sc('L').concat(sc('R').reverse());
+    const f = (o && o.fit) || {}, k = place('L', o).s / FIT.s;
+    const cx = FIT.q[0] - (Number(f.x) || 0) + (WIN.cx - FIT.q[0]) * k, cy = FIT.q[1] + (Number(f.y) || 0) + (WIN.cy - FIT.q[1]) * k;
+    const a = WIN.a * k, b = WIN.b * k, bl = WIN.bLow * k, e = 2 / WIN.nLow, cxR = 2 * MID - cx, win = [];
+    // Punkt des Ovals um x0 bei d Grad (0 = außen rechts, 90 = unten): oben Ellipse, unten Superellipse
+    const pt = (x0, d) => {
+        const r = d * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+        return s > 1e-12 ? [x0 + a * Math.sign(c) * Math.pow(Math.abs(c), e), cy + bl * Math.pow(s, e)] : [x0 + a * c, cy + b * s];
+    };
+    const arc = (x0, d0, d1) => { for (let d = d0; d <= d1 + 1e-9; d += WIN.step) win.push(pt(x0, d)); };
+    const line = (x0, x1, y) => { const n = Math.max(1, Math.round(Math.abs(x1 - x0) / WIN.run)); for (let i = 1; i < n; i++) win.push([x0 + (x1 - x0) * i / n, y]); };
+    // oben von links nach rechts, rechts über außen nach unten, unten zurück, links über außen nach oben
+    line(cx, cxR, cy - b);
+    arc(cxR, -90, 90);
+    line(cxR, cx, cy + bl);
+    arc(cx, 90, 270);
+    return win;
 }
 /** Zeichenrechtecke (Zeichenkoordinaten) */
 const RECT_L = { x: 190, y: 88, w: 740, h: 612 };
@@ -272,7 +298,7 @@ function boxOn(box, side, o) {
 
 module.exports = {
     W, H, AXIS, C, PIVOT, A0, A1, RIM, SPEED_MAX, POS: M.POS, LABELS: M.LABELS, STEP: M.STEP, BOTTOM: M.BOTTOM, KNOTS: M.KNOTS,
-    RECT_L, RECT_R, FIT, ZONES, MAP_RECT,
+    RECT_L, RECT_R, FIT, ZONES, MAP_RECT, WIN,
     dir, polar, rc, at, toPivot, angleOf, fOf, mirror, mx, S, offset, outline, inline, outlineM, coverM, panel, panelEdge, CUT, speedTicks, rpmTicks,
     facePoly, mapWindow, freeZones, place, fwd, screenRect, boxOn, labels,
 };

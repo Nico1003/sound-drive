@@ -108,7 +108,7 @@ function shade(S, side) { shadeRuns(side).forEach((r) => S.polyline(r.pts, 3.4, 
  * mit einer eigenen ab (geometry.panel): dunkelgrau, nach unten etwas heller, zum Ring hin weich ins Schwarz des
  * Rings auslaufend, an der schrägen Kante zur Mitte eine hellere Fase wie bei BMW. In der Maske je Pixel gerechnet
  * (Graustufen mit leichtem Raster gegen Stufen), auf dem Bildschirm einfarbig mit Fase. */
-const PANEL = { top: 16, bottom: 30, bevel: 40, bevelW: 8, rim0: 8, rim1: 32 };      // rim0/rim1: FACE_INSET - 6 / + 18
+const PANEL = { top: 16, bottom: 30, bevel: 40, bevelW: 8, rim0: 8, rim1: 32, max: 60 };      // rim0/rim1: FACE_INSET - 6 / + 18; max: hellster Wert in der Maske
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const DITHER = [-0.375, 0.125, 0.375, -0.125];
 /** Grau der Seitenfläche bei p (Zeichenkoordinaten): dRim Abstand zum Ring, dEdge zur Kante zur Mitte */
@@ -160,7 +160,7 @@ function panelMask(cv, side, o, R) {
             for (let x = xa; x <= xb; x++) {
                 const p = [(x + R.x + 0.5 - t.tx) / t.s, py];
                 const g = panelGrey(p, distSegs(p, rimRow, 99), distSegs(p, edgeRow, 99));
-                const v = Math.max(2, Math.min(60, Math.round(g + DITHER[(y & 1) * 2 + (x & 1)]))), i = (y * R.w + x) * 4;
+                const v = Math.max(2, Math.min(PANEL.max, Math.round(g + DITHER[(y & 1) * 2 + (x & 1)]))), i = (y * R.w + x) * 4;
                 cv.d[i] = v; cv.d[i + 1] = v; cv.d[i + 2] = v; cv.d[i + 3] = 255;
             }
         }
@@ -178,29 +178,40 @@ function panelDraw(S, side) {
 }
 
 /* ---------- Kartenmodus (seit 1.5.1, Fenster und Maske seit 1.6.0) ----------
- * Liegt die Waze-Karte hinter den Instrumenten, ist sie nur im Kartenfenster zu sehen (Gm.mapWindow: innen in beiden
- * Instrumenten und die Mitte dazwischen). Zwei Bilder machen den Übergang:
- *   mapMask  r8 über dem Kartenrechteck (halbe Auflösung): Deckkraft der Karte, an den Ziffern ein harter Schnitt
- *            (dort liegt unsere deckende Fläche darüber), in der Mitte oben und unten derselbe Verlauf wie der Schatten
- *            der Seitenfläche (1 - veilAt): die Karte läuft dort ins Schwarz darunter aus und sieht genauso aus wie
- *            unter unserer Fläche, ohne Stufe dazwischen; außerhalb des Fensters 0. Der Renderer (unsere Fassung,
- *            host mask) schneidet die Karte damit zu.
+ * Liegt die Waze-Karte hinter den Instrumenten, ist sie nur im Kartenfenster zu sehen (Gm.mapWindow: seit 1.7.6 oben
+ * und unten gerade, außen je ein halbes Oval). Zwei Bilder machen den Übergang:
+ *   mapMask  r8 über dem Kartenrechteck (halbe Auflösung): Deckkraft der Karte, an allen Kanten derselbe weiche
+ *            Verlauf wie der Schatten der Seitenfläche (1 - veilAt): die Karte läuft ins Schwarz darunter bzw. in
+ *            unsere Seitenfläche aus, ohne Stufe; außerhalb des Fensters 0. Der Renderer (unsere Fassung, host mask)
+ *            schneidet die Karte damit zu. Bis 1.7.5 lag das Fenster an den Ziffern, dort war der Schnitt hart.
  *   veil     r8 je Seite: Deckkraft unserer Seitenfläche im Kartenmodus. Am Rand an den Ziffern VEIL.hold px voll
  *            deckend (der Schnitt der Karte liegt darunter), dann eine deutliche Stufe auf VEIL.peak und ein kurzer
  *            Schatten über VEIL.fade px, der zur Mitte hin quadratisch ausläuft: wie eine Karte unter Glas hinter dem
- *            Ring. Ring, Striche, Ziffern und Band bleiben deckend. (Shader: u_veil, nur mit u_map.)
- * Längen in Zeichenkoordinaten (veil) bzw. Bildschirmpixeln (mapMask). */
+ *            Ring. Ring, Striche, Ziffern und Band bleiben deckend. (Shader: u_veil, nur mit u_map.) Seit 1.7.5 bleibt
+ *            die Fläche außerhalb des Kartenfensters deckend (1 - mapMask): unten zwischen Fenster und Ring schien sonst
+ *            BMWs Anzeige durch (im Auto BMWs eigener Zeiger in Ruhestellung neben der 0).
+ *            Seit 1.7.7 ist die Seitenfläche im Kartenmodus schwarz statt grau (im Auto schien das Grau zwischen Fenster
+ *            und Ring hervor). Dafür trägt veil eine Marke: 0..254 = Deckkraft (Wert / 254) einer Stelle der Seitenfläche,
+ *            die der Shader schwarz macht (nur, wo die Maske dort höchstens das Grau der Fläche hat, PANEL.max; Ziffern
+ *            und Linien darauf bleiben); 255 = deckend wie gezeichnet (Ring, Ziffern, und am Rand zum Ring, wo das
+ *            Schattenband liegt, FACE_INSET px). Wo das Kartenfenster unten über die Seitenfläche hinaus in die Deckfläche
+ *            reicht, gilt dort dasselbe (durchsichtig nach der Maske der Karte, schwarz).
+ *   backMask r8 wie mapMask (seit 1.7.5): die schwarze Unterlage unter der Karte, im ganzen Fenster deckend und außen
+ *            über BACK.soft px auslaufend. Sie deckt BMWs Anzeige darunter ab (graue Kartenfläche, Abbiegebox,
+ *            Fahrerassistenz), wenn die Karte am Rand ausläuft oder gerade kein Bild hat (cluster.js, refs.back).
+ * Längen in Zeichenkoordinaten (veil) bzw. Bildschirmpixeln (mapMask, backMask). */
 const VEIL = { hold: 4, peak: 0.72, fade: 18 };
-const MASK = { aa: 1.5, scale: 2 };
+const MASK = { scale: 2 };
+const BACK = { soft: 4 };
 function veilAt(d) {
     if (d <= VEIL.hold) return 1;
     const u = Math.min(1, (d - VEIL.hold) / VEIL.fade);
     return VEIL.peak * (1 - u) * (1 - u);
 }
 function veil(side, opts) {
-    const o = Object.assign({}, opts), R = Gm.screenRect(side, o).scr, t = Gm.place(side, o), poly = Gm.panel(side);
+    const o = Object.assign({}, opts), R = Gm.screenRect(side, o).scr, t = Gm.place(side, o), poly = Gm.panel(side), mm = mapMasks(o).map;
     const reach = VEIL.hold + VEIL.fade + 2;
-    const px = Buffer.alloc(R.w * R.h, 255), rimS = segs(panelRim(side), reach);
+    const px = Buffer.alloc(R.w * R.h, 255), rimS = segs(panelRim(side), reach), inPanel = Buffer.alloc(R.w * R.h);
     const sy = poly.map((p) => p[1] * t.s + t.ty - R.y);
     const y0 = Math.max(0, Math.floor(Math.min.apply(null, sy))), y1 = Math.min(R.h - 1, Math.ceil(Math.max.apply(null, sy)));
     for (let y = y0; y <= y1; y++) {
@@ -219,54 +230,88 @@ function veil(side, opts) {
                 const xc = (x + R.x + 0.5 - t.tx) / t.s, h = 0.25 / t.s;
                 let v = 0;
                 for (let q = -1.5; q <= 1.5; q += 1) v += veilAt(distSegs([xc + q * h, py], rimRow, reach));
-                px[y * R.w + x] = Math.round(255 * v / 4);
+                // außerhalb des Kartenfensters deckend (dort ist keine Karte, nur BMW darunter)
+                const op = Math.max(v / 4, 1 - mapCover(mm, x + R.x + 0.5, y + R.y + 0.5));
+                // schwarz (0..254), außer deckend am Rand zum Ring, wo das Schattenband liegt (255: wie gezeichnet)
+                px[y * R.w + x] = op >= 1 && distSegs([xc, py], rimRow, reach) < FACE_INSET ? 255 : Math.min(254, Math.round(254 * op));
+                inPanel[y * R.w + x] = 1;
             }
         }
+    }
+    // Deckfläche außerhalb der Seitenfläche, die im Kartenfenster liegt (seit 1.7.7 reicht es unten unter die Fläche bis
+    // an BMWs Unterkante): dort ebenso durchsichtig, wo die Karte ist, und schwarz (sonst deckte sie die Karte mit Kante)
+    const W = mapEdges(o).win, wx = W.map((q) => q[0]), wy = W.map((q) => q[1]);
+    const bx0 = Math.max(0, Math.floor(Math.min.apply(null, wx)) - R.x), bx1 = Math.min(R.w - 1, Math.ceil(Math.max.apply(null, wx)) - R.x);
+    const by0 = Math.max(0, Math.floor(Math.min.apply(null, wy)) - R.y), by1 = Math.min(R.h - 1, Math.ceil(Math.max.apply(null, wy)) - R.y);
+    for (let y = by0; y <= by1; y++) for (let x = bx0; x <= bx1; x++) {
+        const i = y * R.w + x;
+        if (inPanel[i]) continue;
+        const cov = mapCover(mm, x + R.x + 0.5, y + R.y + 0.5);
+        if (cov > 0) px[i] = Math.min(254, Math.round(254 * (1 - cov)));
     }
     return { w: R.w, h: R.h, pixels: px };
 }
 
-/** Kanten des Kartenfensters (Bildschirm), je mit hard: außen davor liegt unsere deckende Fläche (Abdeckung unter den
- * Ziffern), dort darf der Schnitt hart sein; sonst (die Mitte oben und unten) weich */
+/** Kanten des Kartenfensters (Bildschirm): { win, edges: [{ a, b }] } */
 function mapEdges(o) {
-    const win = Gm.mapWindow(o), covers = {};
-    ['L', 'R'].forEach((side) => {
-        const t = Gm.place(side, o);
-        covers[side] = coverPolys(side).map((poly) => poly.map((p) => [p[0] * t.s + t.tx, p[1] * t.s + t.ty]));
-    });
-    const under = (p) => ['L', 'R'].some((side) => covers[side].some((poly) => insidePoly(p, poly)));
-    const out = [];
+    const win = Gm.mapWindow(o), out = [];
     for (let i = 0; i < win.length; i++) {
-        const a = win[i], b = win[(i + 1) % win.length], vx = b[0] - a[0], vy = b[1] - a[1], l = Math.hypot(vx, vy);
-        if (l < 1e-6) continue;
-        const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], n = [-vy / l * 6, vx / l * 6];
-        const o1 = [m[0] + n[0], m[1] + n[1]], o2 = [m[0] - n[0], m[1] - n[1]];
-        const outer = insidePoly(o1, win) ? o2 : o1;
-        out.push({ a, b, hard: under(outer) });
+        const a = win[i], b = win[(i + 1) % win.length];
+        if (Math.hypot(b[0] - a[0], b[1] - a[1]) >= 1e-6) out.push({ a, b });
     }
     return { win, edges: out };
 }
-/** Maske der Karte über Gm.MAP_RECT, MASK.scale-fach verkleinert: { w, h, pixels, scale } */
-function mapMask(opts) {
-    const o = Object.assign({}, opts), M = Gm.MAP_RECT, k = MASK.scale, W = Math.ceil(M.w / k), H = Math.ceil(M.h / k);
-    const E = mapEdges(o), px = Buffer.alloc(W * H), ds = Gm.place('L', o).s;   // Bildschirm -> Zeichenkoordinaten
+/**
+ * Maske der Karte und Unterlage über Gm.MAP_RECT, MASK.scale-fach verkleinert: { map, back } je { w, h, pixels, scale }.
+ * Zeilenweise: innen aus den Schnittpunkten der Zeile mit dem Fenster, Abstände nur zu den Kanten, die der Zeile nahe
+ * genug kommen (weiter weg zählt nur innen oder außen). Die letzte Rechnung bleibt (veil braucht sie je Seite).
+ */
+const MM = { key: null, v: null };
+function mapMasks(opts) {
+    const o = Object.assign({}, opts), key = JSON.stringify(o.fit || null);
+    if (MM.key === key) return MM.v;
+    const M = Gm.MAP_RECT, k = MASK.scale, W = Math.ceil(M.w / k), H = Math.ceil(M.h / k);
+    const E = mapEdges(o), ds = Gm.place('L', o).s;   // Bildschirm -> Zeichenkoordinaten
+    const far = (VEIL.hold + VEIL.fade) * ds + BACK.soft + 3;
+    const list = E.edges.map((e) => ({ a: e.a, b: e.b, y0: Math.min(e.a[1], e.b[1]) - far, y1: Math.max(e.a[1], e.b[1]) + far }));
+    const map = Buffer.alloc(W * H), back = Buffer.alloc(W * H), win = E.win;
     for (let j = 0; j < H; j++) {
-        const sy = M.y + (j + 0.5) * k;
+        const sy = M.y + (j + 0.5) * k, row = list.filter((e) => sy >= e.y0 && sy <= e.y1), xs = [];
+        for (let i = 0, n = win.length - 1; i < win.length; n = i++) {
+            const a = win[i], b = win[n];
+            if ((a[1] > sy) !== (b[1] > sy)) xs.push(a[0] + (b[0] - a[0]) * (sy - a[1]) / (b[1] - a[1]));
+        }
+        xs.sort((a, b) => a - b);
+        let c = 0;
         for (let i = 0; i < W; i++) {
-            const p = [M.x + (i + 0.5) * k, sy], inside = insidePoly(p, E.win);
-            let d = 1e9, hard = false;
-            for (let e = 0; e < E.edges.length; e++) {
-                const s = E.edges[e], a = s.a, b = s.b, vx = b[0] - a[0], vy = b[1] - a[1], l2 = vx * vx + vy * vy;
-                const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / l2));
-                const dd = Math.hypot(p[0] - a[0] - vx * t, p[1] - a[1] - vy * t);
-                if (dd < d) { d = dd; hard = s.hard; }
+            const px = M.x + (i + 0.5) * k;
+            while (c < xs.length && xs[c] <= px) c++;
+            const inside = (c & 1) === 1;
+            let d = far;
+            for (let e = 0; e < row.length; e++) {
+                const s = row[e], a = s.a, b = s.b, vx = b[0] - a[0], vy = b[1] - a[1], l2 = vx * vx + vy * vy || 1;
+                const t = Math.max(0, Math.min(1, ((px - a[0]) * vx + (sy - a[1]) * vy) / l2));
+                d = Math.min(d, Math.hypot(px - a[0] - vx * t, sy - a[1] - vy * t));
             }
-            const v = hard ? Math.max(0, Math.min(1, 0.5 + (inside ? d : -d) / MASK.aa))
-                : (inside ? 1 - veilAt(d / ds) : 0);
-            px[j * W + i] = Math.round(255 * v);
+            map[j * W + i] = inside ? Math.round(255 * (1 - veilAt(d / ds))) : 0;
+            back[j * W + i] = inside ? 255 : Math.round(255 * Math.max(0, 1 - d / BACK.soft));
         }
     }
-    return { w: W, h: H, pixels: px, scale: k };
+    MM.key = key;
+    MM.v = { map: { w: W, h: H, pixels: map, scale: k }, back: { w: W, h: H, pixels: back, scale: k } };
+    return MM.v;
+}
+/** Maske der Karte über Gm.MAP_RECT, MASK.scale-fach verkleinert: { w, h, pixels, scale } */
+function mapMask(opts) { return mapMasks(opts).map; }
+/** Unterlage unter der Karte (seit 1.7.5), ebenso */
+function backMask(opts) { return mapMasks(opts).back; }
+/** Deckkraft der Karte (0..1) am Bildschirmpunkt sx, sy (bilinear aus der verkleinerten Maske) */
+function mapCover(mm, sx, sy) {
+    const M = Gm.MAP_RECT, k = mm.scale, fx = (sx - M.x) / k - 0.5, fy = (sy - M.y) / k - 0.5;
+    if (fx < -1 || fy < -1 || fx > mm.w || fy > mm.h) return 0;
+    const x0 = Math.floor(fx), y0 = Math.floor(fy), u = fx - x0, v = fy - y0;
+    const at = (x, y) => (x < 0 || y < 0 || x >= mm.w || y >= mm.h ? 0 : mm.pixels[y * mm.w + x]);
+    return ((at(x0, y0) * (1 - u) + at(x0 + 1, y0) * u) * (1 - v) + (at(x0, y0 + 1) * (1 - u) + at(x0 + 1, y0 + 1) * u) * v) / 255;
 }
 
 /* ---------- große Striche: Kerbe und Linie zur Ziffer ----------
@@ -389,4 +434,4 @@ function mask(side, opts) {
     return { w: R.w, h: R.h, pixels: px };
 }
 
-module.exports = { draw, mask, veil, VEIL, mapMask, mapEdges, MASK, scaled, sideS, rpmZone, rpmZonePts, coverPolys, FACE_INSET, WHITE, GREY, RED, YELLOW, BLUE };
+module.exports = { draw, mask, veil, VEIL, PANEL, mapMask, backMask, mapMasks, mapCover, BACK, mapEdges, MASK, scaled, sideS, rpmZone, rpmZonePts, coverPolys, FACE_INSET, WHITE, GREY, RED, YELLOW, BLUE };

@@ -6,7 +6,8 @@
  * Bildschirmauflösung; der Shader rechnet in Zeichenkoordinaten, alles skaliert so mit):
  *   u_mask  statische Zeichnung; Wert ab 1 = Deckfläche (schwarz, deckend), sonst durchsichtig
  *   u_band  das graue Band in voller Länge (gleichmäßig hell, nach innen dunkler)
- *   u_veil  Deckkraft der Seitenfläche, wenn die Waze-Karte dahinter liegt (art.veil; nur gebunden mit Karte)
+ *   u_veil  Deckkraft der Seitenfläche, wenn die Waze-Karte dahinter liegt (art.veil; nur gebunden mit Karte); seit 1.7.7
+ *           0..254 = Deckkraft / 254 und schwarz statt grau, 255 = deckend wie gezeichnet
  * Je Bildpunkt rechnet der Shader nur (nach den Fotos von BMWs M-Kombi):
  *   - das Band bis zum Zeiger freigeben (nahe am Zeiger an seiner Linie, sonst am Winkel um C), zum Zeiger hin heller,
  *     am Anfang weich einblendend – wie view.js;
@@ -23,8 +24,8 @@
  *   u_still float 0..1 im Stand (rote Linie auch nach vorn)
  *   u_bg    float 1: ganzes Rechteck schwarz (Testbild / Einstellung)
  *   u_fade  float 0..1 Deckkraft der ganzen Ebene (Ein- und Ausblenden beim Wechsel des Fahrmodus)
- *   u_shift float 0..1 Schaltblitz: das Band wird rot (shift.js; nur die Drehzahl nutzt es)
- *   u_map   float 0..1 die Waze-Karte liegt dahinter: die Seitenfläche wird nach u_veil durchsichtig (0: deckend wie immer)
+ *   u_map   float 0..1 die Waze-Karte liegt dahinter: die Seitenfläche wird nach u_veil durchsichtig und schwarz (0: deckend
+ *           und grau wie immer)
  *
  *   fragment(side, opts)        GLSL-Text
  *   needle(side, f, opts)       Uniform u_nd (und zur Prüfung u_na, den Winkel) zum Skalenanteil f
@@ -34,6 +35,7 @@
 const Gm = require('./geometry');
 const View = require('./view');
 const Glow = require('./glow');
+const Art = require('./art');
 
 const n = (x) => { const s = (Math.round(x * 1e5) / 1e5).toString(); return s.indexOf('.') < 0 && s.indexOf('e') < 0 ? s + '.0' : s; };
 const v2 = (a, b) => 'vec2(' + n(a) + ', ' + n(b) + ')';
@@ -54,12 +56,20 @@ function fragment(side, o) {
     L.push('#ifdef GL_FRAGMENT_PRECISION_HIGH', 'precision highp float;', '#else', 'precision mediump float;', '#endif');
     L.push('varying vec2 v_uv;', 'uniform sampler2D u_mask;', 'uniform sampler2D u_band;',
         'uniform vec4 u_nd;', 'uniform float u_still;', 'uniform float u_bg;',
-        'uniform float u_fade;', 'uniform float u_shift;', 'uniform sampler2D u_veil;', 'uniform float u_map;');
+        'uniform float u_fade;', 'uniform sampler2D u_veil;', 'uniform float u_map;');
     L.push('const vec2 C = ' + v2(Gm.C[0], Gm.C[1]) + ';');
     L.push('void main() {');
     L.push('  vec2 p = ' + v2(R.x, R.y) + ' + v_uv * ' + v2(R.w, R.h) + ';');
     L.push('  float art = texture2D(u_mask, v_uv).r;');
     L.push('  float bnd = texture2D(u_band, v_uv).r;');
+    // Kartenmodus: die Seitenfläche nach u_veil durchsichtig und seit 1.7.7 schwarz statt grau (nur das Grau der Fläche,
+    // nicht Ziffern und Linien darauf; 255 in u_veil: deckend wie gezeichnet, etwa das Schattenband am Ring)
+    L.push('  float veil = 1.0, dark = 0.0;');
+    L.push('  if (u_map > 0.0) {');
+    L.push('    float vm = clamp(u_map, 0.0, 1.0), vt = texture2D(u_veil, v_uv).r * 255.0;');
+    L.push('    veil = mix(1.0, min(1.0, vt / 254.0), vm);');
+    L.push('    dark = vm * (1.0 - step(254.5, vt)) * (1.0 - step(' + n((Art.PANEL.max + 0.5) / 255) + ', art));');
+    L.push('  }');
     // Band: Winkel um C (rechts gespiegelt), nur wo das Band liegt
     L.push('  float bv = 0.0, trail = 0.0, edge = 0.0;');
     L.push('  if (bnd > 0.0) {');
@@ -95,13 +105,11 @@ function fragment(side, o) {
     L.push('    float dh = max(0.0, u_ta - a), fwd = u_still * clamp(1.0 - (' + n(A0) + ' - u_na) / 14.0, 0.0, 1.0);');
     L.push('    edge = (smoothstep(0.003, 0.02, bp) - smoothstep(0.05, 0.11, bp)) * (exp(-daE / 7.0) * onE * fade + exp(-dh / 8.0) * (1.0 - onE) * fwd);');
     L.push('  }');
-    L.push('  vec3 col = vec3(art);');
+    L.push('  vec3 col = vec3(art * (1.0 - dark));');
     L.push('  col = max(col, vec3(bv));');
     L.push('  float under = 1.0 - step(0.5, art);');
     L.push('  col = mix(col, vec3(1.0, 0.14, 0.17) * clamp(2.4 * bv, 0.0, 1.0), trail * 0.55 * under);');
     L.push('  col = mix(col, vec3(1.0, 0.2, 0.24), clamp(edge, 0.0, 1.0) * 0.95 * under);');
-    // Schaltblitz: das Band rot (die helle Kante bleibt heller)
-    L.push('  col = mix(col, vec3(1.0, 0.2, 0.13) * (0.6 + 0.4 * bv), step(0.01, bv) * clamp(u_shift, 0.0, 1.0));');
     // Zeiger, nur im Kreis um den Fuß (Länge + 40 px)
     L.push('  float body = 0.0, halo = 0.0, blob = 0.0;');
     L.push('  vec2 d = p - u_nd.xy; float rr = u_nd.w + 60.0;');
@@ -125,9 +133,7 @@ function fragment(side, o) {
     L.push('    col = mix(col, vec3(1.0, 0.62, 0.62), core);');
     L.push('  }');
     // deckend: Deckfläche, Zeichnung, Band, Glühen, Zeiger
-    // Kartenmodus: die Seitenfläche nach u_veil durchsichtig (Ring, Ziffern, Band, Zeiger bleiben deckend)
-    L.push('  float veil = 1.0;');
-    L.push('  if (u_map > 0.0) veil = mix(1.0, texture2D(u_veil, v_uv).r, clamp(u_map, 0.0, 1.0));');
+    // Kartenmodus: die Seitenfläche nach u_veil durchsichtig (Ring, Ziffern, Band, Zeiger bleiben deckend; veil oben)
     L.push('  float alpha = max(max(step(0.5 / 255.0, art) * veil, u_bg), max(max(step(0.01, bv), edge), max(body, max(halo, blob) * 0.8)));');
     L.push('  gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0) * clamp(u_fade, 0.0, 1.0));');
     L.push('}');
@@ -140,8 +146,8 @@ function uniformsFor(st, o) {
     const still = Glow.standstill(st.speed || 0);
     const L = needle('L', (st.speed || 0) / Gm.SPEED_MAX), R = needle('R', (st.rpm || 0) / 1000 / o.rpmMax, o.rpmMax);
     return {
-        L: { u_nd: L.u_nd, u_still: [still], u_bg: [o.bg ? 1 : 0], u_fade: [1], u_shift: [0], u_map: [st.map || 0] },
-        R: { u_nd: R.u_nd, u_still: [still], u_bg: [o.bg ? 1 : 0], u_fade: [1], u_shift: [st.shift || 0], u_map: [st.map || 0] },
+        L: { u_nd: L.u_nd, u_still: [still], u_bg: [o.bg ? 1 : 0], u_fade: [1], u_map: [st.map || 0] },
+        R: { u_nd: R.u_nd, u_still: [still], u_bg: [o.bg ? 1 : 0], u_fade: [1], u_map: [st.map || 0] },
     };
 }
 
@@ -177,4 +183,49 @@ function webglPage(sides, u, bg) {
         '</script></body></html>';
 }
 
-module.exports = { fragment, needle, uniformsFor, webglPage };
+/**
+ * Schwarze Unterlage unter der Waze-Karte (seit 1.7.5; cluster.js refs.back): deckt BMWs Anzeige im Kartenfenster ab
+ * (art.backMask über dem Kartenrechteck, gestreckt). Die Ebene ist "exclusive": der Renderer legt die gehostete Karte
+ * dann gleich darüber statt darunter (PROTOCOL.md "Stacking"), die Karte läuft so in Schwarz aus statt in BMWs Anzeige.
+ */
+function backFragment() {
+    return ['#ifdef GL_FRAGMENT_PRECISION_HIGH', 'precision highp float;', '#else', 'precision mediump float;', '#endif',
+        'varying vec2 v_uv;', 'uniform sampler2D u_mask;',
+        'void main() {', '  gl_FragColor = vec4(0.0, 0.0, 0.0, texture2D(u_mask, v_uv).r);', '}'].join(String.fromCharCode(10));
+}
+
+/**
+ * Schaltanzeige (seit 1.8.0, shift.js): eigene kleine Effektebene über Shift.layer(o), ohne Texturen. Je Bildpunkt das
+ * nächste Feld (gespiegelt um die Mitte, Felder von außen gezählt): abgerundetes Rechteck, oben etwas heller, mit kurzem
+ * Schein außen herum; Farbe von außen orange nach innen rot, am Schaltpunkt alle rot.
+ *   u_lit  float 0..N wie viele Felder je Seite leuchten (gebrochen: das nächste blendet ein, Shift.litOf)
+ *   u_red  float 0/1 Schaltpunkt: alle rot
+ *   u_on   float 1 oder Shift.DIM (Blinken)
+ *   u_fade float 0..1 wie die Instrumente (Ein- und Ausblenden beim Wechsel des Fahrmodus)
+ */
+function shiftFragment(o) {
+    const Shift = require('./shift');
+    const Ly = Shift.layer(o), Bb = Shift.bar(o), B = Shift.BAR, m = Bb.x - Ly.x, top = Bb.y - Ly.y, c3 = (c) => 'vec3(' + c.map(n).join(', ') + ')';
+    const L = ['#ifdef GL_FRAGMENT_PRECISION_HIGH', 'precision highp float;', '#else', 'precision mediump float;', '#endif',
+        'varying vec2 v_uv;', 'uniform float u_lit;', 'uniform float u_red;', 'uniform float u_on;', 'uniform float u_fade;',
+        'float rbox(vec2 p, vec2 h, float r) { vec2 q = abs(p) - h + vec2(r); return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }',
+        'void main() {',
+        '  vec2 p = v_uv * ' + v2(Ly.w, Ly.h) + ';',
+        '  vec2 q = vec2(min(p.x, ' + n(Ly.w) + ' - p.x), p.y);',
+        '  float dm = 1.0e5, lm = 0.0; vec3 cm = vec3(0.0);'];
+    for (let i = 0; i < Shift.N; i++) {
+        const cx = m + i * (B.sw + B.gap) + B.sw / 2, cy = top + B.sh / 2;
+        L.push('  { float d = rbox(q - ' + v2(cx, cy) + ', ' + v2(B.sw / 2, B.sh / 2) + ', ' + n(B.r) + ');' +
+            ' if (d < dm) { dm = d; lm = clamp((u_lit - ' + n(i) + ') / ' + n(Shift.FADE) + ', 0.0, 1.0); cm = mix(' + c3(Shift.COLORS[i]) + ', ' + c3(Shift.RED) + ', clamp(u_red, 0.0, 1.0)); } }');
+    }
+    L.push('  float shape = clamp(0.5 - dm, 0.0, 1.0);',
+        '  float halo = (1.0 - shape) * 0.3 * exp(-max(dm, 0.0) / 3.0);',
+        '  float vy = clamp((q.y - ' + n(top) + ') / ' + n(B.sh) + ', 0.0, 1.0);',
+        '  vec3 col = cm * mix(1.0, 1.06 - 0.16 * vy, shape);',
+        '  float a = (shape + halo) * lm * clamp(u_on, 0.0, 1.0) * clamp(u_fade, 0.0, 1.0);',
+        '  gl_FragColor = vec4(min(col, vec3(1.0)), clamp(a, 0.0, 1.0));',
+        '}');
+    return L.join(String.fromCharCode(10));
+}
+
+module.exports = { fragment, needle, uniformsFor, webglPage, backFragment, shiftFragment };

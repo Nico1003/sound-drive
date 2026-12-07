@@ -128,13 +128,15 @@ let lastTarget = '';
 function targetState() {
     const c = sim.client;
     if (!c) return;
-    let any = false;
-    sim.scene.layers.forEach((L) => { if (L.kind !== 'asset' && L.o.visible) any = true; });
+    let any = false, slot = false;
+    sim.scene.layers.forEach((L) => { if (L.kind !== 'asset' && L.o.visible) { if (L.o.target === 'map') slot = true; else any = true; } });
     const st = sim.blocked ? 'waiting' : any ? 'shown' : 'idle';
-    const key = st;
+    // BMWs Kartenplatz (Ziel "map"): von der App gehalten, sonst bei Waze on Cluster bzw. BMW
+    const ms = slot ? 'shown' : sim.scene.host ? 'idle' : 'shown', mh = slot ? 'us' : sim.scene.host ? '' : 'Waze on Cluster';
+    const key = st + '|' + ms + '|' + mh;
     if (key === lastTarget) return;
     lastTarget = key;
-    setTimeout(() => c.emit('target', 'panel', st, sim.blocked ? 'Kombi' : '', sim.blocked ? 'Warnung im Kombi' : ''), 0);
+    setTimeout(() => { c.emit('target', 'panel', st, sim.blocked ? 'Kombi' : '', sim.blocked ? 'Warnung im Kombi' : ''); c.emit('target', 'map', ms, mh, ''); }, 0);
 }
 /** Waze on Cluster: läuft die Karte (Handy liefert ein Bild) oder wartet sie */
 function hostingState() {
@@ -204,14 +206,16 @@ const car = {
     oil: 40, range: 540, odo: 23817,
     // für die Zusatzanzeigen (1.7.0)
     coolant: 60, consumption: 6.4, avgSpeed: 47, tyres: { fl: 2.5, fr: 2.5, rl: 2.4, rr: 2.4 },
-    media: { on: true, playing: true, i: 0, elapsed: 47, src: 'hmi', cover: true },
+    // src 'cp' (seit 1.7.5, wie im Auto mit CarPlay laut QR-Log): BMW meldet nur Interpret und Album, CarPlay den Titel mit
+    // Namen als Schlüssel ({ stringValue }) und das Cover als Datei; 'hmi': Radio/USB mit Titelzeile und Cover in Stücken
+    media: { on: true, playing: true, i: 0, elapsed: 47, src: 'cp', cover: true },
 };
 const TRACKS = [
-    { title: 'Midnight City', artist: 'M83', total: 243 },
-    { title: 'Blinding Lights', artist: 'The Weeknd', total: 200 },
-    { title: 'Café del Mar (Energy 52 Remix) – Extended Version', artist: 'Energy 52', total: 568 },
-    { title: 'Bohemian Rhapsody', artist: 'Queen', total: 354 },
-    { title: 'Wish You Were Here - Remastered 2011', artist: 'Pink Floyd', total: 334 },
+    { title: 'Midnight City', artist: 'M83', album: 'Hurry Up, We\'re Dreaming', total: 243 },
+    { title: 'Blinding Lights', artist: 'The Weeknd', album: 'After Hours', total: 200 },
+    { title: 'Café del Mar (Energy 52 Remix) – Extended Version', artist: 'Energy 52', album: 'Café del Mar', total: 568 },
+    { title: 'Bohemian Rhapsody', artist: 'Queen', album: 'A Night at the Opera', total: 354 },
+    { title: 'Wish You Were Here - Remastered 2011', artist: 'Pink Floyd', album: 'Wish You Were Here', total: 334 },
 ];
 const CC_TEXTS = ['Reifendruck prüfen', 'Waschwasser nachfüllen', 'Motoröl nachfüllen bei nächstem Tankstopp', 'Service fällig', 'Tür hinten links offen'];
 const sig = (iface) => handlers[iface] || {};
@@ -222,19 +226,42 @@ function sendCond() { const h = sig('de.bmw.infrastructure.VehicleCondition').Ve
 function sendCc() { const h = sig('de.bmw.infotainment.checkcontrol.CheckControlMaster').basicList; if (h) h({ list: car.cc.map((c) => ({ ccmId: c.id, activeState: 'AKTIV' })) }); }
 /* Zusatzwerte wie das Auto sie meldet (Rohwerte; die App rechnet um) */
 const call = (iface, field, v) => { const h = sig(iface)[field]; if (h) h(v); };
+const HMI = 'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState', CPM = 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer';
+const CP_COVER = path.join(os.tmpdir(), 'mk_sim_carplay_cover.img');     // immer derselbe Name, wie vermutlich im Auto
+// im Auto ein Pfad mit / vorn (/tmp/...): unter Windows ohne Laufwerk (gilt für das aktuelle), sonst nimmt die App ihn nicht
+const CP_COVER_PATH = CP_COVER.replace(/^[A-Za-z]:/, '').split(path.sep).join('/');
 function sendMeta() {
     const t = TRACKS[car.media.i % TRACKS.length];
     if (!car.media.on) return;
-    call('de.bmw.infotainment.hmi.hmimediastate.HmiMediaState', 'playerMetadata', { firstLineText: t.title, firstLineType: 3, secondLineText: t.artist, secondLineType: 1 });
-    // das Cover kurz nach dem Titel, in Stücken wie BMWs HMI (eigene abstrakte Testbilder, kit/tools/m_cluster_covers)
     const i = car.media.i;
+    if (car.media.src === 'cp') {
+        // wie im Auto (QR-Log 1.7.4): BMW nur Interpret (mit " • Lossless") und Album, CarPlay alles mit Namen
+        const sv = (s) => ({ stringValue: s });
+        call(HMI, 'playerMetadata', { sink: 'FRONT', menuEntry: '0', trackId: '0', uiType: 'TWO_LINES', firstLineText: t.artist + ' • Lossless', firstLineType: 'ARTIST', secondLineText: t.album, secondLineType: 'ALBUM', threeRowText: '' });
+        call(CPM, 'currentItemMetadata', [{ key: 'ARTIST', value: sv(t.artist + ' • Lossless') }, { key: 'ALBUM', value: sv(t.album) }, { key: 'TITLE', value: sv(t.title) }, { key: 'COVER_FILE', value: sv(CP_COVER_PATH) }]);
+        call(CPM, 'playerState', car.media.playing ? 'PLAYER_STATE_PLAY' : 'PLAYER_STATE_PAUSE');
+        // BMW meldet dazu "kein Bild"; das Handy schreibt die Datei erst etwas nach dem Titel
+        setTimeout(() => call(HMI, 'coverArt', { sink: 'FRONT', menuEntry: '0', trackId: '0', coverArt: [], coverArtId: '0', totalSize: 0, offset: 0 }), 200);
+        setTimeout(() => writeCpCover(i), 500);
+        return;
+    }
+    call(HMI, 'playerMetadata', { firstLineText: t.title, firstLineType: 3, secondLineText: t.artist, secondLineType: 1 });
+    // das Cover kurz nach dem Titel, in Stücken wie BMWs HMI (eigene abstrakte Testbilder, kit/tools/m_cluster_covers)
     setTimeout(() => sendCover(i), 300);
 }
 const COVERS = ['cover_1.jpg', 'cover_2.jpg', 'cover_3.jpg', 'cover_4.png'];
 const COVER_CHUNK = 8192;
+function writeCpCover(i) {
+    if (!car.media.on || car.media.i !== i) return;
+    try {
+        if (car.media.cover) fs.writeFileSync(CP_COVER, fs.readFileSync(path.join(__dirname, 'm_cluster_covers', COVERS[i % COVERS.length])));
+        else fs.unlinkSync(CP_COVER);
+    } catch (e) { /* egal */ }
+}
 function sendCover(i) {
     if (!car.media.on || car.media.i !== i) return;
-    if (!car.media.cover) { call('de.bmw.infotainment.hmi.hmimediastate.HmiMediaState', 'coverArt', { coverArt: [], totalSize: 0, offset: 0 }); return; }
+    if (car.media.src === 'cp') { writeCpCover(i); return; }
+    if (!car.media.cover) { call(HMI, 'coverArt', { coverArt: [], totalSize: 0, offset: 0 }); return; }
     let buf;
     try { buf = fs.readFileSync(path.join(__dirname, 'm_cluster_covers', COVERS[i % COVERS.length])); } catch (e) { return; }
     for (let off = 0; off < buf.length; off += COVER_CHUNK) {
@@ -258,12 +285,15 @@ function sendSlow() {
     call('de.bmw.infrastructure.EnvironmentalInformation', 'ExteriorTemperature', { temperatureExterior: Math.round((car.outside + 40) * 2) });
     const T = car.tyres;
     call('de.bmw.infotainment.vehicle.TPMS', 'statusTyrePressure', { actualValuePressureTyreFLH: Math.round(T.fl * 10), actualValuePressureTyreFRH: Math.round(T.fr * 10), actualValuePressureTyreRLH: Math.round(T.rl * 10), actualValuePressureTyreRRH: Math.round(T.rr * 10) });
-    // Musik: je Sekunde eine Meldung des Fortschritts (in Sekunden, wie BMWs HMI)
+    // Musik: je Sekunde eine Meldung des Fortschritts (in Sekunden, wie BMWs HMI; im Auto als Text), bei CarPlay dazu
+    // dessen Spielzeit in ms
     const m = car.media, t = TRACKS[m.i % TRACKS.length];
     if (m.on) {
         if (m.playing) m.elapsed += 1;
         if (m.elapsed >= t.total) { m.i++; m.elapsed = 0; sendMeta(); }
-        call('de.bmw.infotainment.hmi.hmimediastate.HmiMediaState', 'trackProgress', { elapsed: m.elapsed, total: TRACKS[m.i % TRACKS.length].total, hasProgress: true });
+        const tot = TRACKS[m.i % TRACKS.length].total;
+        call(HMI, 'trackProgress', { sink: 'FRONT', elapsed: String(m.elapsed), total: String(tot), hasProgress: true, isSeekable: false });
+        if (m.src === 'cp') call(CPM, 'currentItemTime', { elapsed: m.elapsed * 1000 + 826, total: tot * 1000 + 862 });
     }
     if (car.on) car.coolant = Math.min(90, car.coolant + 0.15);
 }
@@ -333,7 +363,9 @@ function layout() {
             c: Gm.fwd(Gm.S(Gm.C, s), s, DEF), pts,
         };
     };
-    return { W: Gm.W, H: Gm.H, zones: Gm.freeZones(), map: Gm.MAP_RECT, L: side('L'), R: side('R'), version: VERSION,
+    // BMWs Verkehrszeichen: unten gleich hinter "km/h" (im Auto; bis 1.7.6 stand es hier geraten weiter innen, bei x 720)
+    const sign = Gm.fwd([680, 596], 'L', DEF).map(Math.round);
+    return { W: Gm.W, H: Gm.H, zones: Gm.freeZones(), map: Gm.MAP_RECT, L: side('L'), R: side('R'), version: VERSION, sign,
         safe: { mk: [356, 136, 920, 414], store: [244, 90, 600, 300] } };
 }
 
@@ -346,7 +378,7 @@ function status() {
             fuel: car.fuel, outside: car.outside, limit: car.limit, oil: car.oil, range: car.range, odo: car.odo, mspeed: car.mspeed, mrpm: car.mrpm, consumption: car.consumption },
         sim: { tools: sim.tools, phone: sim.phone, blocked: sim.blocked, hosting: sim.scene.hosting },
         app: { show: core.state.show, why: core.state.why, alone: core.state.alone, ks: k.status(), map: k.mapStatus(), rpmMax: core.opts().rpmMax, redline: core.opts().redline, engine: core.engineInfo(), widgets: k.widgetState() },
-        media: { on: car.media.on, playing: car.media.playing, title: TRACKS[car.media.i % TRACKS.length].title, cover: car.media.cover, coolant: car.coolant, tyreRR: car.tyres.rr },
+        media: { on: car.media.on, playing: car.media.playing, title: TRACKS[car.media.i % TRACKS.length].title, src: car.media.src, cover: car.media.cover, coolant: car.coolant, tyreRR: car.tyres.rr },
         settings: vals,
     };
 }
@@ -394,7 +426,8 @@ function action(a) {
         case 'limit': car.limit = Number(v); break;
         case 'media':
             if (v === 'play') { car.media.on = true; car.media.playing = true; sendMeta(); }
-            else if (v === 'pause') car.media.playing = false;
+            else if (v === 'pause') { car.media.playing = false; if (car.media.src === 'cp') call(CPM, 'playerState', 'PLAYER_STATE_PAUSE'); }
+            else if (v === 'src') { car.media.src = car.media.src === 'cp' ? 'hmi' : 'cp'; car.media.on = true; sendMeta(); }
             else if (v === 'next') { car.media.on = true; car.media.i++; car.media.elapsed = 0; sendMeta(); }
             else if (v === 'off') { car.media.on = false; car.media.playing = false; call('de.bmw.infotainment.hmi.hmimediastate.HmiMediaState', 'trackProgress', { hasProgress: false, elapsed: 0, total: 0 }); }
             else if (v === 'cover') { car.media.cover = !car.media.cover; sendCover(car.media.i); }

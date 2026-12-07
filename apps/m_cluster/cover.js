@@ -4,8 +4,11 @@
  *
  * Woher: BMW schickt das Bild der laufenden Musik in Stücken über HmiMediaState.coverArt (Instanz HMI_CID): je Meldung
  * { coverArt: Bytes, offset, totalSize, coverArtId, trackId, sink }; Stücke für die Fondbildschirme (sink 1/2, FOND_*)
- * gelten nicht; totalSize 0: kein Bild. JPEG oder PNG, höchstens MAX_BYTES. CarPlay nennt manchmal stattdessen eine Datei
- * (MediaPlayer.currentItemMetadata, Schlüssel 17).
+ * gelten nicht; totalSize 0: kein Bild. JPEG oder PNG, höchstens MAX_BYTES. CarPlay nennt stattdessen eine Datei
+ * (MediaPlayer.currentItemMetadata, "COVER_FILE"; im Auto kommt bei CarPlay über HmiMediaState nur "kein Bild", das
+ * löscht ein Bild aus der Datei nicht). Die Datei wird gleich und noch zweimal kurz danach gelesen (FILE_RETRY_MS: das
+ * Handy schreibt sie womöglich erst nach dem Titel, oft unter demselben Namen); geht das nicht, steht der Grund einmal
+ * im Log.
  * Daraus wird ein kleines quadratisches Bild: die Mitte des Bildes, auf SIDE px gemittelt, mit runden Ecken (RGBA).
  * Gelesen wird in Zeitscheiben von SLICE_MS mit setImmediate dazwischen (jpeg.js ist ein Generator), so laufen Zeiger
  * und Karte währenddessen weiter. Die letzten CACHE Bilder bleiben (dieselben Bytes: sofort da).
@@ -32,6 +35,7 @@ const CACHE = 6;
 const STALE_MS = 5000;     // neuer Titel ohne neues Bild: so lange bleibt das alte (es kommt oft erst nach dem Titel)
 const FRESH_MS = 1500;     // kam das Bild so kurz vor dem Titel, gehört es schon zum neuen
 const EMPTY_MS = 3000;     // BMW meldet "kein Bild": so lange warten (oft kommt gleich danach das neue)
+const FILE_RETRY_MS = [1200, 3500];   // die Datei des Covers (CarPlay) so lange danach noch einmal lesen
 
 const isPng = (b) => b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47;
 const isJpeg = (b) => b.length > 4 && b[0] === 0xFF && b[1] === 0xD8;
@@ -86,6 +90,8 @@ class Cover {
         this.srcId = '';           // coverArtId:trackId des aktuellen Bilds
         this.emptyMs = o.emptyMs || EMPTY_MS; this.staleMs = o.staleMs || STALE_MS;
         this.clearT = null;
+        this.fileT = [];
+        this.fileErr = {};         // Gründe, aus denen eine Datei nicht lesbar war (je Grund einmal ins Log)
         this.dead = false;
     }
 
@@ -98,7 +104,8 @@ class Cover {
             const off = typeof v.offset === 'number' && isFinite(v.offset) && v.offset >= 0 ? v.offset : 0;
             const id = idOf(v.coverArtId) + ':' + idOf(v.trackId);
             if (!chunk || !chunk.length || total <= 0) {
-                if (total === 0) { this.chunks = null; this._clearIn(this.emptyMs); }
+                // "kein Bild" von BMW: gilt nicht für ein Bild aus der Datei von CarPlay (dafür meldet BMW immer leer)
+                if (total === 0 && this.srcId.indexOf('file:') !== 0) { this.chunks = null; this._clearIn(this.emptyMs); }
                 return;
             }
             if (total > MAX_BYTES) return;
@@ -114,14 +121,32 @@ class Cover {
         } catch (e) { this.log.warn('zusatz: Cover: ' + e.message); }
     }
 
-    /** Bild aus einer Datei (CarPlay, Schlüssel 17 der Metadaten) */
+    /** Bild aus einer Datei (CarPlay, "COVER_FILE" der Metadaten; auch als file://) */
     file(p) {
-        if (typeof p !== 'string' || p.charAt(0) !== '/' || p.length > 360) return;
+        if (typeof p !== 'string') return;
+        if (/^file:\/\//i.test(p)) { try { p = decodeURIComponent(p.slice(7)); } catch (e) { p = p.slice(7); } }
+        if (p.charAt(0) !== '/' || p.length > 360 || p.indexOf(String.fromCharCode(0)) >= 0) return;
         if (this.lastFile === p) return;
         this.lastFile = p;
+        this.fileT.forEach((t) => clearTimeout(t));
+        this.fileT = FILE_RETRY_MS.map((ms) => { const t = setTimeout(() => { if (this.lastFile === p) this._readFile(p, true); }, ms); if (t.unref) t.unref(); return t; });
+        this._readFile(p, false);
+    }
+    _readFile(p, again) {
+        const fail = (why) => {
+            if (again || this.fileErr[why]) return;            // beim ersten Mal fehlt sie womöglich nur noch
+            this.fileErr[why] = true;
+            this.log.info('zusatz: Cover-Datei nicht lesbar (' + why + ')');
+        };
         fs.stat(p, (err, st) => {
-            if (err || !st || !st.isFile() || st.size > MAX_BYTES || this.dead) return;
-            fs.readFile(p, (e2, buf) => { if (!e2 && buf && !this.dead) { this._keep(); this._full(buf, 'file:' + p); } });
+            if (this.dead || this.lastFile !== p) return;
+            if (err) { fail(err.code || 'stat'); return; }
+            if (!st.isFile() || st.size > MAX_BYTES || st.size < 16) { fail(st.isFile() ? st.size + ' Bytes' : 'keine Datei'); return; }
+            fs.readFile(p, (e2, buf) => {
+                if (this.dead || this.lastFile !== p) return;
+                if (e2 || !buf) { fail((e2 && e2.code) || 'read'); return; }
+                this._keep(); this._full(buf, 'file:' + p);
+            });
         });
     }
 
@@ -141,7 +166,7 @@ class Cover {
         if (this.current) { this.current = null; this.onChange(); }
     }
 
-    stop() { this.dead = true; this._keep(); this.job = null; }
+    stop() { this.dead = true; this._keep(); this.job = null; this.fileT.forEach((t) => clearTimeout(t)); this.fileT = []; }
 
     _keep() { if (this.clearT) { clearTimeout(this.clearT); this.clearT = null; } }
     _clearIn(ms) {
@@ -201,4 +226,4 @@ class Cover {
     }
 }
 
-module.exports = { Cover, thumb, bytesOf, SIDE, RADIUS, MAX_BYTES, SLICE_MS, STALE_MS, FRESH_MS, EMPTY_MS };
+module.exports = { Cover, thumb, bytesOf, SIDE, RADIUS, MAX_BYTES, SLICE_MS, STALE_MS, FRESH_MS, EMPTY_MS, FILE_RETRY_MS };

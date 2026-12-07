@@ -13,12 +13,17 @@
  *   TPMS.statusTyrePressure              actualValuePressureTyreFLH/FRH/RLH/RRH x 0.1 in der Einheit des Autos: 0,5-6,5
  *                                        bar, 7-65 psi, 65-600 kPa (umgerechnet in bar); nur Abfrage (pollMs)
  *   HmiMediaState.playerMetadata (Instanz HMI_CID)   firstLineText / secondLineText mit firstLineType / secondLineType
- *                                        (1 Interpret, 2 Album, 3 Titel; auch als Name)
- *   HmiMediaState.trackProgress          elapsed / total (Sekunden, über 21600 Millisekunden), hasProgress
- *   HmiMediaState.coverArt               das Albumcover in Stücken (cover.js)
- *   MediaPlayer.playerState (Instanz CarPlayMedia)   1 spielt, 2 Pause, 3 Stopp; currentItemMetadata: Liste
- *                                        { key, value } (3 Titel, 5 Interpret, 17 Datei des Covers);
- *                                        currentItemTime wie trackProgress (die Spielzeit von CarPlay)
+ *                                        (1 Interpret, 2 Album, 3 Titel; auch als Name). Im Auto (QR-Log 1.7.4) bei
+ *                                        CarPlay nur "ARTIST" und "ALBUM", kein Titel: dann gilt der Titel von CarPlay
+ *   HmiMediaState.trackProgress          elapsed / total (Sekunden, über 21600 Millisekunden), hasProgress; im Auto
+ *                                        als Text ("14", "134")
+ *   HmiMediaState.coverArt               das Albumcover in Stücken (cover.js); bei CarPlay leer (totalSize 0)
+ *   MediaPlayer.playerState (Instanz CarPlayMedia)   1 spielt, 2 Pause, 3 Stopp (im Auto "PLAYER_STATE_PLAY");
+ *                                        currentItemMetadata: Liste { key, value }, im Auto mit Namen und
+ *                                        { stringValue } ("TITLE", "ARTIST", "ALBUM", "COVER_FILE": Pfad des Covers),
+ *                                        früher angenommen 3 / 5 / 17; currentItemTime { elapsed, total } in ms
+ *                                        (die Spielzeit von CarPlay)
+ * Apple Music hängt an den Interpreten Zusätze wie " • Lossless" oder " • Dolby Atmos": die fallen weg (artistOf).
  *   Light.IndicatorSteeringColumn(Complete)  operationColumnStalks: Bitmaske des Blinkerhebels, 0x40 die BC-Taste;
  *                                        loslassen nach höchstens BC_TAP_MS zählt als Druck (länger: BMW setzt den
  *                                        Bordcomputer zurück, das zählt nicht); nicht, solange die Taste des
@@ -48,6 +53,9 @@ const BC_GAP_MS = 350;         // zwei Drücke so kurz hintereinander: einer (be
 const COVER_ASK_MS = 700;      // neuer Titel ohne neues Cover: so spät das Cover einmal abfragen
 
 const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
+/** Zahl, auch als Text ("14": so kommt die Spielzeit von BMW im Auto) */
+const numText = (v) => (typeof v === 'string' && /^\s*-?\d+(\.\d+)?\s*$/.test(v) ? parseFloat(v) : num(v));
+const CP_HOLD_MS = 30000;      // so lange nach dem letzten Titel von CarPlay gilt ein Titel ohne Titelzeile von BMW nicht
 /** Text aus dem Auto: ohne Nullzeichen und doppelte Leerzeichen, höchstens max Zeichen */
 function clean(s, max) {
     if (typeof s !== 'string') return '';
@@ -91,32 +99,51 @@ function tyresOf(v) {
     return t.fl === null && t.fr === null && t.rl === null && t.rr === null ? null : t;
 }
 const TYPES = { 1: 'artist', 2: 'album', 3: 'title', ARTIST: 'artist', ALBUM: 'album', TITLE: 'title' };
-/** { title, artist } aus HmiMediaState.playerMetadata */
+/** Interpret ohne die Zusätze von Apple Music (" • Lossless", " • Dolby Atmos", " · Hi-Res Lossless") */
+function artistOf(s) {
+    const t = clean(s);
+    return t.replace(/\s*[•·]\s*(hi-?res\s+)?(lossless|dolby\s+atmos|dolby\s+audio|spatial\s+audio|hi-?res|apple\s+digital\s+master)\s*$/i, '').trim() || t;
+}
+/**
+ * { title, artist } aus HmiMediaState.playerMetadata. Ohne Titelzeile (CarPlay im Auto: Interpret und Album) ist
+ * title leer und artist der Interpret; das Album zeigt die Karte nie.
+ */
 function hmiMetaOf(v) {
     if (!v || typeof v !== 'object') return null;
     const l1 = clean(v.firstLineText), l2 = clean(v.secondLineText), t1 = TYPES[v.firstLineType], t2 = TYPES[v.secondLineType];
     let title = '', artist = '';
-    if (t1 === 'title') { title = l1; artist = t2 === 'artist' || t2 === 'album' ? l2 : ''; }
-    else if (t2 === 'title') { title = l2; artist = t1 === 'artist' || t1 === 'album' ? l1 : ''; }
-    else { title = l1; artist = l2; }
+    if (t1 === 'title') { title = l1; artist = t2 === 'artist' ? artistOf(l2) : ''; }
+    else if (t2 === 'title') { title = l2; artist = t1 === 'artist' ? artistOf(l1) : ''; }
+    else if (t1 === 'artist' || t2 === 'artist' || t1 === 'album' || t2 === 'album') artist = artistOf(t1 === 'artist' ? l1 : t2 === 'artist' ? l2 : '');
+    else { title = l1; artist = artistOf(l2); }
     if (!title && clean(v.threeRowText)) title = clean(v.threeRowText);
     return { title, artist };
 }
-/** { elapsed, total } in ms aus trackProgress, oder null (kein Fortschritt) */
+/** { elapsed, total } in ms aus trackProgress, oder null (kein Fortschritt); Zahlen auch als Text */
 function progressOf(v) {
-    if (!v || typeof v !== 'object' || v.hasProgress === false) return null;
-    const e = num(v.elapsed), t = num(v.total);
+    if (!v || typeof v !== 'object' || v.hasProgress === false || v.hasProgress === 'false') return null;
+    const e = numText(v.elapsed), t = numText(v.total);
     if (e === null || t === null || t <= 0 || e < 0) return null;
     const k = t > 21600 || e > 21600 ? 1 : 1000;
     return { elapsed: Math.min(e, t) * k, total: t * k };
+}
+const CP_KEYS = { 3: 'title', 5: 'artist', 17: 'file', TITLE: 'title', ARTIST: 'artist', COVER_FILE: 'file' };
+/** Text eines Werts der Metadaten: im Auto { stringValue }, sonst Text oder Zahl */
+function cpText(x) {
+    if (x === undefined || x === null) return '';
+    if (typeof x === 'object') return cpText(x.stringValue !== undefined ? x.stringValue : x.string !== undefined ? x.string : x.value);
+    return String(x);
 }
 /** { title, artist, file } aus MediaPlayer.currentItemMetadata (Liste { key, value }; file: Pfad des Covers oder '') */
 function cpMetaOf(v) {
     const list = Array.isArray(v) ? v : v && Array.isArray(v.metadata) ? v.metadata : v && Array.isArray(v.items) ? v.items : null;
     if (!list) return null;
     const m = {};
-    list.forEach((x) => { if (x && (x.key === 3 || x.key === 5 || x.key === 17)) m[x.key] = clean(String(x.value === undefined ? '' : x.value), 360); });
-    return m[3] ? { title: m[3], artist: m[5] || '', file: m[17] || '' } : null;
+    list.forEach((x) => {
+        const k = x && CP_KEYS[typeof x.key === 'string' ? x.key.toUpperCase() : x.key];
+        if (k && !m[k]) m[k] = clean(cpText(x.value), 360);
+    });
+    return m.title ? { title: m.title, artist: artistOf(m.artist || ''), file: m.file || '' } : null;
 }
 /** BC-Taste aus Light.IndicatorSteeringColumn: true gedrückt, false nicht, null unbekannt (oder Fernlichtassistent gedrückt) */
 function bcOf(v) {
@@ -147,8 +174,9 @@ function brief(v) {
 /** true spielt, false Pause/Stopp, null unbekannt */
 function cpPlayingOf(v) {
     const x = v && typeof v === 'object' ? (v.playerState !== undefined ? v.playerState : v.state) : v;
-    if (x === 1 || /^PLAY/i.test(String(x))) return true;
-    if (x === 2 || x === 3 || /PAUSE|STOP/i.test(String(x))) return false;
+    // erst Pause und Stopp ("PLAYER_STATE_PAUSE" beginnt auch mit PLAY)
+    if (x === 2 || x === 3 || /PAUSE|STOP|IDLE/i.test(String(x))) return false;
+    if (x === 1 || /PLAY/i.test(String(x))) return true;
     return null;
 }
 
@@ -158,7 +186,7 @@ class Info {
         this.log = o.log; this.signals = o.signals; this.clock = o.clock || Date.now;
         this.started = false;
         this.v = { range: null, consumption: null, avgSpeed: null, outside: null, tyres: null };
-        this.m = { title: '', artist: '', src: '', elapsed: null, total: null, at: 0, moved: 0, cp: null, changed: 0, cpTitle: '', hmiAt: 0 };
+        this.m = { title: '', artist: '', src: '', elapsed: null, total: null, at: 0, moved: 0, cp: null, changed: 0, cpTitle: '', cpAt: 0, hmiAt: 0 };
         this.rev = 0;      // zählt jede Änderung (die Anzeigen schreiben nur bei neuer Nummer)
         this.bc = 0;       // zählt die Drücke auf die BC-Taste
         this.bcAt = 0; this.stalk = {}; this.subs = {}; this.askT = null; this.seen = {};
@@ -187,7 +215,7 @@ class Info {
         w(IF.tpms, '1', { statusTyrePressure: (v) => this._put('tyres', tyresOf(v)) }, { pollMs: TPMS_POLL_MS });
         w(IF.hmi, 'HMI_CID', { playerMetadata: (v) => this._meta(hmiMetaOf(v), 'hmi'), trackProgress: (v) => { const p = progressOf(v); if (p) this.m.hmiAt = this.clock(); this._progress(p); }, coverArt: (v) => this.cover.feed(v) });
         w(IF.cp, 'CarPlayMedia', {
-            currentItemMetadata: (v) => { const m = cpMetaOf(v); if (m) this.m.cpTitle = m.title; this._meta(m, 'cp'); if (m && m.file) this.cover.file(m.file); },
+            currentItemMetadata: (v) => { const m = cpMetaOf(v); if (m) { this.m.cpTitle = m.title; this.m.cpAt = this.clock(); } this._meta(m, 'cp'); if (m && m.file) this.cover.file(m.file); },
             playerState: (v) => { this.m.cp = cpPlayingOf(v); this.rev++; },
             // Spielzeit von CarPlay: nur für den Titel von CarPlay, und nur wenn BMWs eigene (trackProgress) fehlt
             currentItemTime: (v) => { if (this.m.cpTitle && this.m.cpTitle === this.m.title && (this.m.src === 'cp' || this.clock() - this.m.hmiAt > 3000)) this._progress(progressOf(v)); },
@@ -214,7 +242,14 @@ class Info {
         this.v[k] = v; this.rev++;
     }
     _meta(m, src) {
-        if (!m || !m.title) return;
+        if (!m) return;
+        if (!m.title) {
+            // BMW ohne Titelzeile (bei CarPlay nur Interpret und Album): läuft CarPlay, gilt dessen Titel; sonst steht der
+            // Interpret allein in der Karte (das Album nie)
+            if (src !== 'hmi' || !m.artist) return;
+            if (this.m.cpTitle && (this.m.cp === true || this.clock() - this.m.cpAt < CP_HOLD_MS)) return;
+            m = { title: m.artist, artist: '' };
+        }
         // CarPlay meldet seinen Titel auch über HmiMediaState; der zuletzt gemeldete gilt
         if (m.title === this.m.title && m.artist === this.m.artist) return;
         // spielte es eben noch, spielt der neue Titel weiter (sonst spränge die Karte bis zur zweiten Meldung der
@@ -283,4 +318,4 @@ class Info {
     }
 }
 
-module.exports = { Info, IF, rangeOf, consumptionOf, avgSpeedOf, outsideOf, barOf, tyresOf, hmiMetaOf, progressOf, cpMetaOf, cpPlayingOf, bcOf, clean, PLAY_MS, TPMS_POLL_MS, BC_BIT, BC_TAP_MS, BC_GAP_MS };
+module.exports = { Info, IF, rangeOf, consumptionOf, avgSpeedOf, outsideOf, barOf, tyresOf, hmiMetaOf, progressOf, cpMetaOf, cpPlayingOf, bcOf, clean, artistOf, PLAY_MS, TPMS_POLL_MS, BC_BIT, BC_TAP_MS, BC_GAP_MS, CP_HOLD_MS };

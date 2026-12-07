@@ -222,16 +222,17 @@ einem Fahrlehrer auf dem Beifahrersitz:
   <img src="docs/screens/m_cluster_drive.png" alt="M Kombi: Tacho und Drehzahl im Stil der M-Modelle" width="100%">
 </p>
 
-Die dritte App (Version 1.7.4) legt Tacho und Drehzahlmesser im Stil der M-Modelle direkt ins Kombi, genau über
+Die dritte App (Version 1.8.0) legt Tacho und Drehzahlmesser im Stil der M-Modelle direkt ins Kombi, genau über
 BMWs eigene Bögen eingepasst und im Layout dem G42-Kombi mit M-Skala nachgemessen: sechseckiger Tachobogen bis
 330 km/h, Drehzahlbogen mit gelb/rotem Bereich, der sich dem Motor anpasst (Diesel erkannt: bis 6, rot ab 5000 U/min;
 Benziner: bis 8, rot ab 7000; einstellbar), dazu ein Emblem oben in der Mitte
 (Bild `apps/m_cluster/emblem.png`, austauschbar und abschaltbar). Standardmäßig kommt sie nur im Fahrmodus Sport
 Individual (einstellbar: alle Sport-Modi, eigene Auswahl, immer; jeder Modus lässt sich anlernen) und blendet beim Wechsel weich
-über, mit einer Startanimation (M-Logo, im Stand dazu ein Zeigerausschlag); am Schaltpunkt blinkt das Drehzahlband rot. Der Bildschirm im Head Unit zeigt Status,
+über, mit einer Startanimation (M-Logo, im Stand dazu ein Zeigerausschlag); unter dem Logo füllt sich vor dem Schaltpunkt wie in den M-Modellen eine Schaltanzeige (je Seite fünf Felder von außen, orange bis rot), am Schaltpunkt blinkt sie rot. Der Bildschirm im Head Unit zeigt Status,
 Fahrmodus, Auswahl der Fahrmodi und Drehzahlskala. Alles andere
 bleibt durchsichtig: Digitaltempo, Gang, Tank, Öl, Reichweite und Uhrzeit zeigt BMW selbst. Mit Waze on Cluster liegt
-die Karte hinter den Instrumenten (nur in der M-Anzeige, überall oder aus), dazu auf Wunsch Zusatzanzeigen wie bei
+die Karte hinter den Instrumenten in einem Fenster, oben und unten gerade, an den Seiten rund und ringsum weich (nur in
+der M-Anzeige, überall oder aus; darunter schwarz, damit BMWs eigene Anzeige und Navigation nicht durchscheinen), dazu auf Wunsch Zusatzanzeigen wie bei
 Cockpit+: das Digitaltempo an BMWs Stelle und gegenüber eine Infokarte mit Musik, Reichweite und Verbrauch, Öl und Wasser oder Reifendruck. Die
 Zeiger laufen flüssig, weil die App sie zwischen den Meldungen des Autos weich weiterrechnet. BMWs Kontrollleuchten und die Mitte
 mit Check-Control bleiben immer frei, Check-Control-Meldungen erscheinen dort, während die M-Anzeige stehen bleibt (wahlweise

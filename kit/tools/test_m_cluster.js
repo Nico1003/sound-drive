@@ -167,7 +167,7 @@ check('Emblem: emblem.png lesbar, oben mittig, nie in den freien Zonen', () => {
     const fits = [{}];
     [110, 116, 122].forEach((scale) => [-12, 0, 12].forEach((x) => [-12, 0, 12].forEach((y) => fits.push({ fit: { scale, x, y } }))));
     fits.forEach((o) => {
-        const b = Emblem.box(o), zs = Emblem.zones(Object.assign({ emblem: true }, o));
+        const b = Emblem.box(o), zs = Emblem.zones(Object.assign({ emblem: true, shift: 'off' }, o));
         assert(b.x >= 0 && b.y >= 0 && b.x + b.w <= Gm.W && b.y + b.h <= Gm.H, 'Emblem außerhalb: ' + JSON.stringify(b));
         // sichtbarer Teil waagrecht mittig, senkrecht LIFT px über der Höhe der Drehzahlziffer 8
         let ix0 = e.w, ix1 = -1, iy0 = e.h, iy1 = -1;
@@ -186,8 +186,8 @@ check('Emblem: emblem.png lesbar, oben mittig, nie in den freien Zonen', () => {
         // Emblem nicht über der Kontur der Instrumente
         ['L', 'R'].forEach((sd) => assert(!overlap(Gm.screenRect(sd, o).scr, b), 'Emblem über ' + sd));
     });
-    // ohne Emblem: die ganze Mitte frei
-    assert.deepStrictEqual(Emblem.zones({ emblem: false }), Gm.freeZones());
+    // ohne Emblem und Schaltanzeige: die ganze Mitte frei
+    assert.deepStrictEqual(Emblem.zones({ emblem: false, shift: 'off' }), Gm.freeZones());
 });
 check('Konturabstand stetig (kein Sprung über 3 px je 0,5°), Unterkante wie gemessen', () => {
     ['L', 'R'].forEach((sd) => {
@@ -297,7 +297,15 @@ check('Drehzahlskalen 5, 6, 7, 8: Ziffern, Zeigerspitzen und roter Bereich passe
         // Zahlen als float geschrieben (GLSL ES 1.00 wandelt int nicht in float)
         assert(!/[^\w.](\d+)\s*[*/+-]\s*q\./.test(fs2), s + ': ganze Zahl in float-Rechnung');
         assert(fs2.length < 20000, 'Shader zu lang: ' + fs2.length);
+        assert(fs2.indexOf('u_shift') < 0, s + ': Schaltblitz noch im Shader (seit 1.8.0 eigene Schaltanzeige)');
     });
+    // Schaltanzeige (seit 1.8.0): eigener kleiner Shader
+    const fs3 = Sh.shiftFragment({ fit: { scale: 116, x: 0, y: 0 } });
+    ['u_lit', 'u_red', 'u_on', 'u_fade', 'gl_FragColor', 'v_uv'].forEach((u) => assert(fs3.indexOf(u) >= 0, 'Schaltanzeige ohne ' + u));
+    assert(!/undefined|NaN|Infinity|\$\{|#version/.test(fs3), 'Schaltanzeige: JS-Rest oder #version');
+    let d3 = 0; for (const ch of fs3) { if (ch === '{' || ch === '(') d3++; if (ch === '}' || ch === ')') d3--; assert(d3 >= 0, 'Klammer'); }
+    assert.strictEqual(d3, 0, 'Schaltanzeige: Klammern');
+    assert(!/[^\w.]\d+\s*[*/+-]\s*[a-z]/.test(fs3.replace(/vec[234]\(/g, '')), 'Schaltanzeige: ganze Zahl in float-Rechnung');
     const u = Sh.uniformsFor({ speed: 330, rpm: 8000 }, { rpmMax: 8, redline: 7 });
     assert(Math.abs(footAngle(u.L.u_nd, 'L') - Gm.A1) < 1e-6 && u.L.u_nd.length === 4 && u.L.u_still[0] === 0 && !u.L.u_na, 'Uniforms bei Vollgas');
     // der Shader rechnet den Winkel des Bands aus dem Fuß des Zeigers: der liegt in jedem Winkel genau dort
@@ -352,9 +360,11 @@ const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, 
     const em = by('image')[1].o, ee = require(path.join(APP, 'emblem')).load();
     assert.deepStrictEqual([em.w, em.h, em.iw, em.ih], [ee.w, ee.h, ee.w, ee.h], 'Emblem 1:1');
     by('image').forEach((im) => zonesNow().forEach((z) => assert(!overlap(im.o, z), 'Bildebene in Zone ' + z.name)));
-    const fx = by('effect');
-    assert(fx.length === 2, 'Effektebenen: ' + fx.length);
-    fx.forEach((f) => { assert(f.o.fs.indexOf('u_mask') >= 0 && f.o.visible === true); zonesNow().forEach((z) => assert(!overlap(f.o, z), 'Effektebene in Zone ' + z.name)); });
+    const fxAll = by('effect'), fx = fxAll.filter((f) => f.o.fs.indexOf('u_mask') >= 0);
+    assert(fxAll.length === 3 && fx.length === 2, 'Effektebenen: ' + fxAll.length + ' (Instrumente ' + fx.length + ', dazu die Schaltanzeige)');
+    fxAll.forEach((f) => { assert(f.o.visible === true); zonesNow().forEach((z) => assert(!overlap(f.o, z), 'Effektebene in Zone ' + z.name)); });
+    const sx = fxAll.filter((f) => /u_lit/.test(f.o.fs))[0].o, sl = require(path.join(APP, 'shift')).layer({ fit: { scale: 116, x: 0, y: 0 } });
+    assert.deepStrictEqual([sx.x, sx.y, sx.w, sx.h, sx.contend], [sl.x, sl.y, sl.w, sl.h, true], 'Schaltanzeige: ' + JSON.stringify(sx));
     // Lage wie berechnet, Texturen in derselben Größe
     ['L', 'R'].forEach((sd, i) => {
         const R = Gm.screenRect(sd, {}).scr;
@@ -433,7 +443,7 @@ const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, 
     // Feinjustage: alles neu und 4 px weiter außen
     cr.msgs.length = 0; o.fit = { scale: 116, x: 4, y: 0 }; k.reconfigure();
     const fx = cr.msgs.filter((m) => m.op === 'effect');
-    assert.strictEqual(fx.length, 2, 'nach Feinjustage nicht neu angelegt');
+    assert.strictEqual(fx.length, 3, 'nach Feinjustage nicht neu angelegt');
     assert.strictEqual(fx[0].o.x, Gm.screenRect('L', o).scr.x);
     // verborgen neu angelegt bleibt verborgen
     k.show(false); cr.msgs.length = 0; o.fit = { scale: 117, x: 0, y: 0 }; k.reconfigure();
@@ -441,9 +451,13 @@ const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, 
     // Emblem aus: neu angelegt, nur noch die Bildebene des Drehzahlbereichs
     cr.msgs.length = 0; o.emblem = false; k.reconfigure();
     assert.strictEqual(cr.msgs.filter((m) => m.op === 'image').length, 1, 'Emblem trotz "Aus"');
-    // und die Mitte ist wieder über die ganze Höhe frei
+    // die Mitte beginnt dann gleich unter der Schaltanzeige (seit 1.8.0), ohne beides ist sie über die ganze Höhe frei
+    const sl = require(path.join(APP, 'shift')).layer(o);
     const mc = cr.msgs.filter((m) => m.op === 'cutout' && m.id === 3 && m.r)[0];
-    assert(mc && mc.r.y === 0 && mc.r.h === Gm.H, 'Mitte ohne Emblem nicht ganz frei: ' + JSON.stringify(mc && mc.r));
+    assert(mc && mc.r.y === sl.y + sl.h + 4 && mc.r.y + mc.r.h === Gm.H, 'Mitte ohne Emblem nicht unter der Schaltanzeige: ' + JSON.stringify(mc && mc.r));
+    cr.msgs.length = 0; o.shift = 'off'; k.reconfigure();
+    const mc2 = cr.msgs.filter((m) => m.op === 'cutout' && m.id === 3 && m.r)[0];
+    assert(mc2 && mc2.r.y === 0 && mc2.r.h === Gm.H, 'Mitte ohne Emblem und Schaltanzeige nicht ganz frei: ' + JSON.stringify(mc2 && mc2.r));
 });
 (SHADER_READY ? check : pending)('Kombi: verborgen gibt alles frei, Fehler werden Status statt Absturz', () => {
     const clk = { t: 3e6 }, { k } = kombiWith({}, clk);
@@ -466,7 +480,7 @@ const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, 
     assert.strictEqual(cr2.msgs.filter((m) => m.op === 'effect').length, 0);
     assert.strictEqual(k2.status().kind, 'error');
 });
-(SHADER_READY ? check : pending)('Kombi: überblendet beim Fahrmodus (u_fade), sofort ohne; Schaltblitz am Drehzahlband', () => {
+(SHADER_READY ? check : pending)('Kombi: überblendet beim Fahrmodus (u_fade), sofort ohne; Schaltanzeige unter dem Emblem (seit 1.8.0)', () => {
     const clk = { t: 7e6 }, q = [];
     const timer = {
         set: (fn, ms) => { const t = { fn, at: clk.t + ms }; q.push(t); return t; },
@@ -483,13 +497,20 @@ const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, 
     cr.hello(HELLO);
     const fx = cr.msgs.filter((m) => m.op === 'effect').map((m) => m.ref), img = cr.msgs.filter((m) => m.op === 'image').map((m) => m.ref);
     assert(cr.msgs.some((m) => m.op === 'uniform' && m.name === 'u_fade' && m.v[0] === 1), 'u_fade nicht auf 1 angelegt');
+    // Schaltanzeige: eigene kleine Effektebene unter dem Emblem, so groß wie Shift.layer
+    const S = require(path.join(APP, 'shift')), barM = cr.msgs.filter((m) => m.op === 'effect' && /u_lit/.test(m.o.fs));
+    assert.strictEqual(barM.length, 1, 'Schaltanzeige: ' + barM.length + ' Ebenen');
+    const bar = barM[0].ref, L0 = S.layer(o);
+    assert.deepStrictEqual([barM[0].o.x, barM[0].o.y, barM[0].o.w, barM[0].o.h], [L0.x, L0.y, L0.w, L0.h], 'Schaltanzeige nicht an ihrem Platz');
+    assert(fx.indexOf(bar) >= 0 && fx.length === 3, 'Effektebenen: ' + fx.length);
     const sets = () => cr.msgs.filter((m) => m.op === 'set');
     // aus, weich: erst blendet u_fade aus, die Bildebenen in der Mitte, die Effektebenen am Ende
     cr.msgs.length = 0;
     k.show(false, true);
     assert.strictEqual(sets().length, 0, 'sofort verborgen statt überblendet');
     const an = cr.msgs.filter((m) => m.op === 'animate' && m.o.name === 'u_fade');
-    assert.strictEqual(an.length, 2); assert.strictEqual(an[0].o.keys[1][1], 0);
+    assert.strictEqual(an.length, 3, 'u_fade nicht für beide Instrumente und die Schaltanzeige'); assert(an.some((m) => m.ref === bar));
+    assert.strictEqual(an[0].o.keys[1][1], 0);
     run(220); assert.deepStrictEqual(sets().map((m) => m.ref).sort(), img.slice().sort(), 'Bildebenen nicht in der Mitte verborgen');
     run(300); assert(fx.every((r) => sets().some((m) => m.ref === r && m.o.visible === false)), 'Effektebenen am Ende nicht verborgen');
     assert.strictEqual(k.status().kind, 'off');
@@ -504,21 +525,38 @@ const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, 
     k.show(false, true); cr.msgs.length = 0; k.show(true, false); k.show(false, false);
     assert.strictEqual(sets().filter((m) => m.o.visible === false).length, fx.length + img.length, 'nicht sofort alles verborgen');
     assert.strictEqual(q.length, 0, 'Zeitgeber übrig');
-    // Schaltblitz: unter redline - 1000 nichts, darüber steigend, am Schaltpunkt blinkt es (eigener Takt), danach aus
+    // Schaltanzeige (rot ab 7000: Schaltpunkt 6750, das erste Feld ab 5500): darunter nichts, dann von außen steigend,
+    // am Schaltpunkt alle rot und blinkend (eigener Takt), erst HYST darunter wieder aus; das Band bleibt grau
     k.show(true, false);
-    const shiftV = () => { const u = cr.msgs.filter((m) => m.op === 'uniform' && m.name === 'u_shift'); return u.length ? u[u.length - 1] : null; };
-    cr.msgs.length = 0; clk.t += 100; k.update({ speed: 80, rpm: 5900 }, 'live'); assert.strictEqual(shiftV(), null, 'Schaltblitz zu früh');
-    clk.t += 100; k.update({ speed: 80, rpm: 6500 }, 'live');
-    assert(shiftV() && shiftV().ref === fx[1] && Math.abs(shiftV().v[0] - 2 / 3) < 0.01, 'Rot steigt nicht an: ' + JSON.stringify(shiftV()));
-    clk.t = Math.ceil(clk.t / 250) * 250; k.update({ speed: 80, rpm: 6900 }, 'live');
+    const uv = (name, ref) => { const u = cr.msgs.filter((m) => m.op === 'uniform' && m.name === name && m.ref === (ref || bar)); return u.length ? u[u.length - 1].v[0] : null; };
+    cr.msgs.length = 0; clk.t += 100; k.update({ speed: 80, rpm: 5400 }, 'live');
+    assert.strictEqual(uv('u_lit'), null, 'Schaltanzeige zu früh'); assert.strictEqual(uv('u_red'), null);
+    clk.t += 100; k.update({ speed: 80, rpm: 6000 }, 'live'); assert.strictEqual(uv('u_lit'), 2, 'Felder steigen nicht an: ' + uv('u_lit'));
+    clk.t += 100; k.update({ speed: 80, rpm: 6003 }, 'live'); assert.strictEqual(cr.msgs.filter((m) => m.name === 'u_lit').length, 1, 'jede Kleinigkeit gesendet');
+    clk.t = Math.ceil(clk.t / 250) * 250; k.update({ speed: 80, rpm: 6800 }, 'live');
     // (neben dem Takt der Zeiger, FRAME_MS)
     const blinkT = () => q.filter((t) => t.every && t.every !== Cl.FRAME_MS);
-    assert.strictEqual(shiftV().v[0], 1); assert.strictEqual(blinkT().length, 1, 'kein Takt fürs Blinken');
-    clk.t += 125; blinkT()[0].fn(); assert.strictEqual(shiftV().v[0], require(path.join(APP, 'shift')).DIM, 'blinkt nicht');
-    clk.t += 100; k.update({ speed: 80, rpm: 3000 }, 'live');
-    assert.strictEqual(shiftV().v[0], 0); assert.strictEqual(blinkT().length, 0, 'Takt läuft weiter');
-    o.shift = 'off'; cr.msgs.length = 0; clk.t += 100; k.update({ speed: 80, rpm: 6900 }, 'live'); assert.strictEqual(shiftV(), null, 'Schaltblitz trotz Aus');
-    o.shift = 'glow'; clk.t += 100; k.update({ speed: 80, rpm: 6950 }, 'live'); assert.strictEqual(shiftV().v[0], 1); assert.strictEqual(blinkT().length, 0, '"ohne Blinken" blinkt');
+    assert.strictEqual(uv('u_lit'), S.N); assert.strictEqual(uv('u_red'), 1, 'am Schaltpunkt nicht rot'); assert.strictEqual(blinkT().length, 1, 'kein Takt fürs Blinken');
+    clk.t += 125; blinkT()[0].fn(); assert.strictEqual(uv('u_on'), S.DIM, 'blinkt nicht');
+    clk.t += 125; blinkT()[0].fn(); assert.strictEqual(uv('u_on'), 1, 'blinkt nicht zurück');
+    clk.t += 100; k.update({ speed: 80, rpm: 6700 }, 'live'); assert.strictEqual(uv('u_red'), 1, 'ohne Hysterese');
+    clk.t += 100; k.update({ speed: 80, rpm: 6600 }, 'live');
+    assert.strictEqual(uv('u_red'), 0); assert.strictEqual(uv('u_on'), 1); assert(Math.abs(uv('u_lit') - 4.4) < 0.01, 'u_lit ' + uv('u_lit'));
+    assert.strictEqual(blinkT().length, 0, 'Takt läuft weiter');
+    clk.t += 100; k.update({ speed: 80, rpm: 3000 }, 'live'); assert.strictEqual(uv('u_lit'), 0);
+    assert(!cr.msgs.some((m) => m.name === 'u_shift'), 'Band färbt sich noch (u_shift)');
+    o.shift = 'glow'; clk.t += 100; k.update({ speed: 80, rpm: 6950 }, 'live');
+    assert.strictEqual(uv('u_red'), 1); assert.strictEqual(uv('u_on'), 1); assert.strictEqual(blinkT().length, 0, '"ohne Blinken" blinkt');
+    // Aus: Ebenen neu ohne Schaltanzeige, die freie Mitte gleich unter dem Emblem; wieder an: wieder da, Mitte darunter
+    const mid = () => cr.msgs.filter((m) => m.op === 'cutout' && m.id === 3).pop().r;
+    o.shift = 'off'; cr.msgs.length = 0; k.reconfigure();
+    assert(!cr.msgs.some((m) => m.op === 'effect' && /u_lit/.test(m.o.fs)), 'Schaltanzeige trotz Aus');
+    const eb = require(path.join(APP, 'emblem')).box(o);
+    assert.strictEqual(mid().y, eb.y + eb.h + 4, 'Mitte ohne Schaltanzeige: ' + JSON.stringify(mid()));
+    clk.t += 100; k.update({ speed: 80, rpm: 6950 }, 'live'); assert.strictEqual(blinkT().length, 0, 'Takt trotz Aus');
+    o.shift = 'flash'; cr.msgs.length = 0; k.reconfigure();
+    assert.strictEqual(cr.msgs.filter((m) => m.op === 'effect' && /u_lit/.test(m.o.fs)).length, 1, 'Schaltanzeige nicht zurück');
+    assert.strictEqual(mid().y, L0.y + L0.h + 4, 'Mitte mit Schaltanzeige: ' + JSON.stringify(mid()));
     k.close(); assert.strictEqual(q.length, 0);
 });
 (SHADER_READY ? check : pending)('Startanimation: Logo-Bilder im Emblem-Rechteck, Zeigerausschlag nur im Stand, Abbruch beim Losfahren', () => {
@@ -545,7 +583,10 @@ const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, 
     run(I.T.up);
     const angR = () => lastAngle(cr.msgs, fxR, 'R');
     assert(Math.abs(angR() - Gm.angleOf(1, 'rpm')) < 3, 'Zeiger nicht am Ende: ' + angR());
-    assert(cr.msgs.some((m) => m.op === 'uniform' && m.name === 'u_shift' && m.v[0] === 1), 'Band oben nicht rot');
+    // oben (über dem Schaltpunkt): die Schaltanzeige ganz und rot, ohne Blinken
+    const fxS = cr.msgs.filter((m) => m.op === 'effect' && /u_lit/.test(m.o.fs))[0].ref, uS = (nm) => cr.msgs.filter((m) => m.op === 'uniform' && m.ref === fxS && m.name === nm).map((m) => m.v[0]);
+    assert(uS('u_lit').indexOf(5) >= 0 && uS('u_red').indexOf(1) >= 0, 'Schaltanzeige oben nicht ganz und rot: ' + uS('u_lit') + ' / ' + uS('u_red'));
+    assert(uS('u_on').every((v) => v === 1), 'Schaltanzeige blinkt in der Startanimation');
     // Logo: Bilder in Emblemgröße, am Ende genau das Emblem, Bildrate zurück
     const px = cr.msgs.filter((m) => m.op === 'pixels' && m.ref === em.ref);
     assert(px.length >= 10, 'zu wenige Logo-Bilder: ' + px.length);
@@ -554,6 +595,7 @@ const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, 
     assert.strictEqual(k.introState(), null, 'Startanimation endet nicht');
     assert.strictEqual(q.length, 0, 'Zeitgeber übrig');
     assert(Math.abs(angR() - Gm.angleOf(800 / 6000, 'rpm')) < 2, 'nicht zurück auf dem echten Wert: ' + angR());
+    assert.strictEqual(uS('u_lit').pop(), 0, 'Schaltanzeige leuchtet nach der Startanimation'); assert.strictEqual(uS('u_red').pop(), 0);
     const lastPx = cr.layers.get(em.ref).px; assert(lastPx.equals(e.pixels), 'Emblem nach der Animation nicht wie vorher');
     assert(cr.msgs.filter((m) => m.op === 'set' && m.ref === em.ref).some((m) => m.o.fps === 1));
     // losfahren bricht ab: sofort echte Werte, Emblem ruhig
@@ -586,9 +628,10 @@ check('Flüssig: Zeigerverlauf einer Fahrt bei 60 Bildern/s (Renderer-Modell, m_
     ['R', 'L'].forEach((s) => {
         assert(a[s].stallPct < 5, s + ': Zeiger stockt in ' + a[s].stallPct + ' % der Bilder');
         assert(a[s].jumpPct < 2, s + ': Sprünge in ' + a[s].jumpPct + ' % der Bilder');
-        assert(a[s].lagMs <= 100, s + ': Verzug ' + a[s].lagMs + ' ms');
+        // seit 1.7.5 kommt der Zeiger mit dem Trend am Ziel an (motion.js): ruhiger (Ruck 0,69 statt 0,9), dafür etwa 20 ms mehr Verzug
+        assert(a[s].lagMs <= 120, s + ': Verzug ' + a[s].lagMs + ' ms');
         assert(a[s].seamDeg < 0.5, s + ': Ansatz ' + a[s].seamDeg + '°');
-        assert(t[s].stallPct < 5 && t[s].lagMs <= 180, s + ' bei 10 Hz: ' + JSON.stringify(t[s]));
+        assert(t[s].stallPct < 5 && t[s].lagMs <= 220, s + ' bei 10 Hz: ' + JSON.stringify(t[s]));
     });
     // selten meldendes Auto (5 bzw. 3 neue Werte je Sekunde, wie es der G42 wohl tut): der Zeiger bleibt in Bewegung und ruckt
     // nicht (1.3.0 stand hier in 17 bzw. 51 % der Bilder, Ruck 0,8)
@@ -596,12 +639,14 @@ check('Flüssig: Zeigerverlauf einer Fahrt bei 60 Bildern/s (Renderer-Modell, m_
     const s3 = Perf.run({ seconds: 46, period: { rpm: 333, speed: 333 }, jitter: 40, bunch: 0.03 }, 98, { smooth: 'anim' });
     assert(s5.R.stallPct < 8 && s5.R.jerk < 0.6, 'bei 5 Hz: ' + JSON.stringify(s5.R));
     assert(s3.R.stallPct < 15 && s3.R.jerk < 0.5, 'bei 3 Hz: ' + JSON.stringify(s3.R));
-    assert(a.R.jerk < 1.2, 'Ruck bei 20 Hz: ' + a.R.jerk);
+    assert(a.R.jerk < 0.8, 'Ruck bei 20 Hz: ' + a.R.jerk);
     // wie im Auto gemessen (Drehzahl etwa alle 120 ms, Protokoll 1.4.3): gleichmäßig (seit 1.5.0 setzt die App die Zeiger
     // im eigenen Takt, 16 ms gegen 60 Bilder/s des Modells: etwas Ruck durch das Raster, 0,58; 1.4.3 im Modell 0,49, im
     // Auto aber ruckelig)
     const s8 = Perf.run({ seconds: 46, period: { rpm: 118, speed: 118 }, jitter: 25, bunch: 0.03 }, 4242, { smooth: 'anim' });
-    assert(s8.R.jerk < 0.7 && s8.R.stallPct < 5 && s8.R.lagMs <= 230, 'bei 120 ms: ' + JSON.stringify(s8.R));
+    // seit 1.7.5 (Trend, motion.js): Ruck 0,51 statt 0,58, dafür etwa 45 ms mehr Verzug und ein paar Bilder mehr, in denen
+    // der Zeiger hinter der Wahrheit zurückbleibt
+    assert(s8.R.jerk < 0.55 && s8.R.stallPct < 7 && s8.R.lagMs <= 270, 'bei 120 ms: ' + JSON.stringify(s8.R));
     // wie im Auto 1.4.x: Drehzahl alle 110 ms, Tempo alle 20 ms; "Direkt" war dort besser als die Animationen. Der Takt
     // muss viel ruhiger sein als "Direkt"
     const car = { seconds: 46, period: { rpm: 110, speed: 20 }, jitter: 10, bunch: 0.03 };
@@ -622,7 +667,8 @@ check('Zeiger: liegt wie die grauen Linien von den großen Strichen zu ihren Zif
             // wie art.js: Kerbe an der Innenlinie, Spitze 6,5 px nach innen, Linie zur Mitte der Ziffer
             const a = Gm.angleOf(t.f, scale), p = Gm.at(a, Gm.rc(a, side) - Gm.RIM, side), u = Gm.toPivot(p, side);
             const tip = [p[0] + u[0] * 6.5, p[1] + u[1] * 6.5], lc = byLabel[t.label].c;
-            let want = Math.atan2(lc[1] - tip[1], lc[0] - tip[0]) * 180 / Math.PI;
+            // bei 0 seit 1.7.6 steil nach oben, leicht zur Skala hin (links -66°, rechts gespiegelt), nicht schräg zur Ziffer
+            let want = t.label === '0' ? (side === 'R' ? -114 : -66) : Math.atan2(lc[1] - tip[1], lc[0] - tip[0]) * 180 / Math.PI;
             const g = View.needleGeom(side, a, maxK);
             if (prev) want = prev.d + wrap(want - prev.d);
             assert(Math.abs(wrap(ang(g.u) - want)) < 0.5, side + ' ' + t.label + ': Zeiger ' + ang(g.u).toFixed(1) + '°, Linie ' + want.toFixed(1) + '°');
@@ -719,20 +765,63 @@ check('Kartenmodus: Seitenfläche innen durchsichtig, an den Ziffern deckend mit
         // unter dem Rand der Karte (y > 616): deckend, dort ist keine Karte
         for (let x = R.x; x < R.x + R.w; x += 7) for (let y = M.y + M.h; y < R.y + R.h; y += 3) assert.strictEqual(at(x, y), 255, side + ': (' + x + ', ' + y + ') unter der Karte durchsichtig');
         // von innen zum Ring hin: nie heller werdend, Schatten höchstens hold + fade (+ Kantenglättung) breit, dann deckend
+        // (seit 1.7.7: 254 = deckend und schwarz, 255 = deckend wie gezeichnet)
         const y = Math.round(c[1]), dir = side === 'L' ? -1 : 1;
         let x = Math.round(c[0]);
         while (at(x, y) === 0) x += dir;
         const x0 = x;
-        for (; at(x, y) < 255 && x > R.x && x < R.x + R.w - 1; x += dir) assert(at(x + dir, y) >= at(x, y), side + ': Schatten nicht stetig bei x ' + x);
-        assert(at(x0, y) < 255 * V.peak, side + ': kein Schatten');
+        for (; at(x, y) < 254 && x > R.x && x < R.x + R.w - 1; x += dir) assert(at(x + dir, y) >= at(x, y), side + ': Schatten nicht stetig bei x ' + x);
+        assert(at(x0, y) < 254 * V.peak, side + ': kein Schatten');
         assert(Math.abs(x - x0) <= Math.ceil((V.hold + V.fade) * t.s) + 3, side + ': Schatten zu breit: ' + Math.abs(x - x0) + ' px');
+        // dahinter bis zum Rand am Ring schwarz (254), am Ring selbst (Schattenband) wie gezeichnet (255)
+        for (; at(x, y) === 254 && x > R.x && x < R.x + R.w - 1; x += dir);
+        assert.strictEqual(at(x, y), 255, side + ': am Ring nicht wie gezeichnet');
+        assert(Math.abs(x - x0) > 10, side + ': zu wenig schwarze Seitenfläche: ' + Math.abs(x - x0) + ' px');
     });
     assert(V.peak < 0.9 && V.peak > 0.5 && V.fade >= 10 && V.fade <= 40, 'Schatten: ' + JSON.stringify(V));
     // der Shader nutzt u_veil nur mit u_map (ohne Karte deckend wie immer)
     const fs2 = Sh.fragment('L', {});
     assert(/uniform sampler2D u_veil/.test(fs2) && /if \(u_map > 0\.0\)/.test(fs2), 'Shader ohne Kartenmodus');
 });
-check('Kartenfenster und Maske der Karte (art.mapMask): innen ganz, außen nichts, an den Ziffern hart, in der Mitte wie der Schatten', () => {
+check('Kartenmodus (seit 1.7.7): Seitenfläche schwarz statt grau, Ziffern, Linien und Schattenband bleiben', () => {
+    const Art = require(path.join(APP, 'art'));
+    const o = { rpmMax: 6, redline: 5, fit: { scale: 116, x: 0, y: 0 }, emblem: true };
+    // der Shader macht genau das Grau der Seitenfläche schwarz (u_veil unter 255, Maske höchstens PANEL.max)
+    const fs = Sh.fragment('L', o);
+    assert(/vec3 col = vec3\(art \* \(1\.0 - dark\)\)/.test(fs), 'Grau nicht abgedunkelt');
+    assert(/step\(254\.5, vt\)/.test(fs) && fs.indexOf(String((Art.PANEL.max + 0.5) / 255).slice(0, 6)) > 0, 'Marke oder Grenze fehlt');
+    // nachgerechnet wie im Shader, je Seite: deckende Stellen der Seitenfläche werden schwarz, Ziffern und Linien bleiben
+    const dark = (vt, art, m) => m * (vt < 254.5 ? 1 : 0) * (art < (Art.PANEL.max + 0.5) / 255 ? 1 : 0);
+    ['L', 'R'].forEach((side) => {
+        const v = F.veil(side, o), mk = F.mask(side, o);
+        let grey = 0, black = 0, lit = 0;
+        for (let i = 0; i < v.pixels.length; i++) {
+            const art = mk.pixels[i] / 255, vt = v.pixels[i];
+            if (vt !== 254 || art < 1.5 / 255) continue;
+            const col = art * (1 - dark(vt, art, 1));
+            if (mk.pixels[i] <= Art.PANEL.max) { grey++; if (col === 0) black++; } else if (col !== art) lit++;
+        }
+        assert(grey > 2000 && black === grey, side + ': Seitenfläche nicht schwarz (' + black + ' von ' + grey + ')');
+        // ohne Karte (u_map 0) bleibt alles wie gezeichnet
+        assert.strictEqual(dark(254, 20 / 255, 0), 0);
+        // was heller als die Fläche ist (Linien, Ziffern), bleibt wie gezeichnet
+        assert.strictEqual(lit, 0, side + ': helle Zeichnung abgedunkelt');
+        // wo die Karte ganz zu sehen ist, ist unsere Fläche überall durchsichtig, auch unten, wo das Fenster unter der
+        // Seitenfläche in die Deckfläche reicht (sonst deckte sie dort die Karte mit einer Kante)
+        const mm = Art.mapMask(o), R = Gm.screenRect(side, o).scr;
+        let full = 0, hidden = 0, below = 0, edge = 0;
+        for (let y = 0; y < R.h; y++) for (let x = 0; x < R.w; x++) {
+            const cov = Art.mapCover(mm, x + R.x + 0.5, y + R.y + 0.5), i = y * R.w + x;
+            // unten (unter der Seitenfläche): so durchsichtig, wie die Karte dort zu sehen ist
+            if (cov > 0.01 && y + R.y > 545 && mk.pixels[i] >= 1) { below++; if (v.pixels[i] > Math.round(254 * (1 - cov)) + 2) edge++; }
+            if (cov < 0.999) continue;
+            full++; if (v.pixels[i] > 1) hidden++;
+        }
+        assert(full > 20000 && hidden === 0, side + ': Karte verdeckt an ' + hidden + ' von ' + full + ' Stellen');
+        assert(below > 300 && edge === 0, side + ': unten in der Deckfläche Karte verdeckt an ' + edge + ' von ' + below + ' Stellen');
+    });
+});
+check('Kartenfenster und Maske der Karte (art.mapMask): innen ganz, außen nichts, an allen Kanten weich wie der Schatten', () => {
     const Art = require(path.join(APP, 'art')), M = Gm.MAP_RECT;
     const o = { rpmMax: 6, redline: 5, fit: { scale: 116, x: 0, y: 0 }, emblem: true };
     const win = Gm.mapWindow(o), m = F.mapMask(o), k = Art.MASK.scale;
@@ -746,19 +835,16 @@ check('Kartenfenster und Maske der Karte (art.mapMask): innen ganz, außen nicht
     ['L', 'R'].forEach((side) => { const t = Gm.place(side, o), q = [Gm.C[0], Gm.C[1] + 40], c = side === 'R' ? Gm.mirror(q) : q; assert.strictEqual(at(c[0] * t.s + t.tx, c[1] * t.s + t.ty), 255, side + ': Zifferblatt'); });
     // Ziffern liegen außerhalb des Fensters (die Karte nie hinter den Ziffern)
     ['L', 'R'].forEach((side) => { const t = Gm.place(side, o); Gm.labels(side === 'R' ? 'rpm' : 'speed', 6).forEach((l) => { const X = l.c[0] * t.s + t.tx, Y = l.c[1] * t.s + t.ty; if (X > M.x && X < M.x + M.w && Y > M.y && Y < M.y + M.h) assert.strictEqual(at(X, Y), 0, side + ' Ziffer ' + l.label); }); });
-    // harte Kanten (an den Ziffern) und weiche (Mitte oben und unten)
-    const E = Art.mapEdges(o);
-    assert(E.edges.filter((e) => e.hard).length >= 20, 'zu wenig harte Kanten');
-    const soft = E.edges.filter((e) => !e.hard);
-    assert(soft.some((e) => (e.a[0] + e.b[0]) / 2 > 900 && (e.a[0] + e.b[0]) / 2 < 1020 && (e.a[1] + e.b[1]) / 2 < 200), 'oben in der Mitte nicht weich');
-    // weich in der Mitte oben: von der Kante nach unten stetig zunehmend, nach hold + fade ganz
-    const top = soft.filter((e) => Math.min(e.a[0], e.b[0]) < 960 && Math.max(e.a[0], e.b[0]) > 960)[0];
-    assert(top, 'keine Kante über der Mitte');
-    const yt = top.a[1] + (top.b[1] - top.a[1]) * (960 - top.a[0]) / (top.b[0] - top.a[0]), V = Art.VEIL, s = Gm.place('L', o).s;
-    let last = -1;
-    for (let d = -4; d < (V.hold + V.fade) * s + 4; d += k) { const v = at(960, yt + d); assert(v >= last, 'nicht stetig bei ' + d); last = v; }
-    assert.strictEqual(at(960, yt + (V.hold + V.fade) * s + 4), 255);
-    assert.strictEqual(at(960, yt - 4), 0);
+    // weich an allen Kanten (seit 1.7.6; bis 1.7.5 hart an den Ziffern): von der Kante nach innen stetig zunehmend, nach
+    // hold + fade ganz; geprüft oben in der Mitte und außen an beiden Ovalen
+    const V = Art.VEIL, s = Gm.place('L', o).s, W = Gm.WIN, reach = (V.hold + V.fade) * s;
+    [[960, W.cy - W.b, 0, 1], [W.cx - W.a, W.cy, 1, 0], [1920 - W.cx + W.a, W.cy, -1, 0]].forEach((q) => {
+        let last = -1;
+        for (let d = -4; d < reach + 4; d += k) { const v = at(q[0] + q[2] * d, q[1] + q[3] * d); assert(v >= last, 'nicht stetig bei ' + q + ' ' + d); last = v; }
+        assert.strictEqual(at(q[0] + q[2] * (reach + 4), q[1] + q[3] * (reach + 4)), 255, 'innen nicht ganz bei ' + q);
+        assert.strictEqual(at(q[0] - q[2] * 4, q[1] - q[3] * 4), 0, 'außen nicht leer bei ' + q);
+        assert(at(q[0] + q[2] * 2, q[1] + q[3] * 2) === 0 && at(q[0] + q[2] * reach / 2, q[1] + q[3] * reach / 2) < 250, 'Kante nicht weich bei ' + q);
+    });
 });
 check('Kombi: Waze-Karte im Vollbild hinter den Instrumenten, nie über den Kontrollleuchten, Pause bei Check-Control', () => {
     const clk = { t: 5e6 }, o = { map: 'full' }, { k, q, run } = kombiWith(o, clk);
@@ -1284,7 +1370,7 @@ check('Shader der App (seit 1.7.4): keine Namen, die der Renderer selbst belegt 
     // der Renderer (iDrive 7, RAMSES) gibt jedem Wort u_mvp, u_mv, u_m, u_v, u_p, u_normal in einem Shader die Bedeutung
     // einer Matrix; ein float u_p ließ bis 1.7.3 den Balken im Auto nicht kompilieren ("effect did not compile")
     const word = (src, w) => new RegExp('(^|[^A-Za-z0-9_])' + w + '(?![A-Za-z0-9_])').test(src);
-    const shaders = { plate: Wg.FS_PLATE, bar: Wg.FS_BAR, L: Sh.fragment('L', {}), R: Sh.fragment('R', {}) };
+    const shaders = { plate: Wg.FS_PLATE, bar: Wg.FS_BAR, L: Sh.fragment('L', {}), R: Sh.fragment('R', {}), shift: Sh.shiftFragment({}) };
     Object.keys(shaders).forEach((n) => Wg.RESERVED.forEach((w) => assert(!word(shaders[n], w), n + ' benutzt ' + w)));
     assert(word(Wg.FS_BAR, Wg.U_PROG) && Wg.RESERVED.indexOf(Wg.U_PROG) < 0);
     // weicher Schatten: Standard; über der Karte weich, ohne Karte scharf und deckend
@@ -1407,6 +1493,227 @@ check('Kombi: Waze-Karte überall – auch in BMWs Anzeige (mit unsichtbarem Hal
     assert.strictEqual(c2.msgs.filter((m) => m.op === 'host').length, 0, '"nur M-Anzeige" hostet in BMWs Anzeige');
     assert.strictEqual(c2.msgs.filter((m) => m.op === 'image' && m.o.w === 4).length, 0, 'Halter ohne "überall"');
 });
+check('Musik, wie das Auto sie meldet (seit 1.7.5): Titel von CarPlay, Interpret ohne " • Lossless", nie das Album, Zahlen als Text', () => {
+    // Zusätze von Apple Music fallen weg, sonst bleibt der Name, wie er ist
+    assert.strictEqual(Info.artistOf('Die Band • Lossless'), 'Die Band');
+    assert.strictEqual(Info.artistOf('Die Band · Dolby Atmos'), 'Die Band');
+    assert.strictEqual(Info.artistOf('Die Band • Hi-Res Lossless'), 'Die Band');
+    assert.strictEqual(Info.artistOf('A • B'), 'A • B'); assert.strictEqual(Info.artistOf('Lossless'), 'Lossless');
+    // HmiMediaState im Auto (CarPlay): Interpret und Album, keine Titelzeile; das Album nie
+    const HMI = { uiType: 'TWO_LINES', firstLineText: 'Die Band • Lossless', firstLineType: 'ARTIST', secondLineText: 'Das Album', secondLineType: 'ALBUM' };
+    assert.deepStrictEqual(Info.hmiMetaOf(HMI), { title: '', artist: 'Die Band' });
+    assert.deepStrictEqual(Info.hmiMetaOf({ firstLineText: 'Ein Titel', firstLineType: 'TITLE', secondLineText: 'Das Album', secondLineType: 'ALBUM' }), { title: 'Ein Titel', artist: '' });
+    // MediaPlayer.currentItemMetadata im Auto: Schlüssel als Namen, Werte als { stringValue }
+    const CPM = (t) => [{ key: 'ARTIST', value: { stringValue: 'Die Band • Lossless' } }, { key: 'ALBUM', value: { stringValue: 'Das Album' } }, { key: 'TITLE', value: { stringValue: t } }, { key: 'COVER_FILE', value: { stringValue: '/tmp/media/cover_' + t.length + '.jpg' } }];
+    assert.deepStrictEqual(Info.cpMetaOf(CPM('Erster Titel')), { title: 'Erster Titel', artist: 'Die Band', file: '/tmp/media/cover_12.jpg' });
+    // Spielzeit als Text (s), CarPlay in ms; Zustand als Name ("PLAYER_STATE_PAUSE" ist keine Wiedergabe)
+    assert.deepStrictEqual(Info.progressOf({ elapsed: '14', total: '134', hasProgress: true }), { elapsed: 14000, total: 134000 });
+    assert.deepStrictEqual(Info.progressOf({ elapsed: 14826, total: 134862 }), { elapsed: 14826, total: 134862 });
+    assert.strictEqual(Info.progressOf({ elapsed: '14', total: '134', hasProgress: 'false' }), null);
+    assert.strictEqual(Info.progressOf({ elapsed: 'gleich', total: '134' }), null);
+    assert.strictEqual(Info.cpPlayingOf('PLAYER_STATE_PLAY'), true); assert.strictEqual(Info.cpPlayingOf('PLAYER_STATE_PAUSE'), false);
+    assert.strictEqual(Info.cpPlayingOf({ playerState: 'PLAYER_STATE_STOPPED' }), false); assert.strictEqual(Info.cpPlayingOf('SONSTWAS'), null);
+    // Ablauf wie im Auto
+    const h = {}, clk = { t: 2e6 };
+    const signals = { watch: (iface, i, hs) => { h[iface] = hs; return Promise.resolve({ available: true }); } };
+    const info = new Info.Info({ log: { info() {}, warn() {} }, signals, clock: () => clk.t });
+    info.cover.file = () => {};
+    info.start();
+    const tm = () => { const m = info.data().media; return [m.title, m.artist]; };
+    // BMW zuerst, CarPlay noch still: der Interpret allein (oben in der Karte), nicht das Album
+    h[Info.IF.hmi].playerMetadata(HMI);
+    assert.deepStrictEqual(tm(), ['Die Band', '']);
+    // CarPlay mit Titel: Titel und Interpret
+    clk.t += 200; h[Info.IF.cp].currentItemMetadata(CPM('Erster Titel'));
+    assert.deepStrictEqual(tm(), ['Erster Titel', 'Die Band']);
+    // BMW meldet wieder nur Interpret und Album (auch nach einer Pause): der Titel von CarPlay bleibt
+    h[Info.IF.cp].playerState('PLAYER_STATE_PLAY'); assert.strictEqual(info.data().media.playing, true);
+    clk.t += 1000; h[Info.IF.hmi].playerMetadata(HMI); assert.deepStrictEqual(tm(), ['Erster Titel', 'Die Band'], 'BMW ohne Titel ersetzt CarPlay');
+    clk.t += Info.CP_HOLD_MS * 2; h[Info.IF.hmi].playerMetadata(Object.assign({}, HMI, { secondLineText: 'Anderes Album' }));
+    assert.deepStrictEqual(tm(), ['Erster Titel', 'Die Band'], 'während CarPlay spielt, gilt BMW ohne Titel');
+    h[Info.IF.cp].playerState('PLAYER_STATE_PAUSE'); assert.strictEqual(info.data().media.playing, false, 'Pause als Wiedergabe');
+    // nächster Titel; die Spielzeit als Text
+    h[Info.IF.cp].playerState('PLAYER_STATE_PLAY'); h[Info.IF.cp].currentItemMetadata(CPM('Zweiter Titel'));
+    h[Info.IF.hmi].trackProgress({ elapsed: '14', total: '134', hasProgress: true });
+    assert.deepStrictEqual(tm(), ['Zweiter Titel', 'Die Band']); assert.strictEqual(info.data().media.total, 134000);
+    // lange kein CarPlay mehr und es spielt nicht: BMW ohne Titel zeigt den Interpreten
+    h[Info.IF.cp].playerState('PLAYER_STATE_STOPPED'); clk.t += Info.CP_HOLD_MS + 1000;
+    h[Info.IF.hmi].playerMetadata({ firstLineText: 'Andere Band', firstLineType: 'ARTIST', secondLineText: 'Album', secondLineType: 'ALBUM' });
+    assert.deepStrictEqual(tm(), ['Andere Band', '']);
+    info.cover.stop();
+});
+check('Unterlage der Karte (seit 1.7.5) und BMWs Kartenplatz (seit 1.7.6): schwarz, nur solange die Karte bei uns liegt und einmal lief', () => {
+    const clk = { t: 7e6 }, { k, run, logs } = kombiWith({ map: 'full' }, clk);
+    k.show(true);
+    const cr = ClientMod.ClusterRender.last;
+    cr.hello(Object.assign({ hostLayers: true }, HELLO));
+    const backs = cr.msgs.filter((m) => m.op === 'effect' && m.o.exclusive);
+    assert.strictEqual(backs.length, 1, 'keine oder mehrere Unterlagen');
+    const b = backs[0], M = Gm.MAP_RECT;
+    assert.deepStrictEqual([b.o.x, b.o.y, b.o.w, b.o.h], [M.x, M.y, M.w, M.h], 'nicht über dem Kartenrechteck');
+    assert.strictEqual(b.o.target, Cl.TARGET);
+    cr.msgs.filter((m) => (m.op === 'effect' || m.op === 'image') && m.ref !== b.ref).forEach((m) => assert((m.o.z || 0) > b.o.z, 'Unterlage nicht ganz unten (z ' + b.o.z + ' gegen ' + m.o.z + ')'));
+    zonesNow().filter((z) => z.name !== 'Mitte').forEach((z) => assert(!overlap(b.o, z), 'Unterlage über ' + z.name));
+    assert(/gl_FragColor = vec4\(0\.0, ?0\.0, ?0\.0, ?texture2D\(u_mask/.test(b.o.fs), 'nicht schwarz mit Maske: ' + b.o.fs);
+    assert(cr.msgs.some((m) => m.op === 'bind' && m.ref === b.ref && m.s === 'u_mask'), 'Maske nicht gebunden');
+    const vis = () => !!cr.layers.get(b.ref).o.visible;
+    // BMWs Kartenplatz: schwarze 4x4-Bildebene auf "map", über das ganze Ziel, über allem dort, nimmt sich den Platz
+    const slots = cr.msgs.filter((m) => m.op === 'image' && m.o.target === 'map');
+    assert.strictEqual(slots.length, 1, 'kein (oder mehr als ein) Halter für BMWs Kartenplatz');
+    const sl = slots[0], slot = () => !!cr.layers.get(sl.ref).o.visible;
+    assert.deepStrictEqual([sl.o.x, sl.o.y, sl.o.w, sl.o.h, sl.o.klass, sl.o.contend], [0, 0, 1088, 480, 'overlay', true], JSON.stringify(sl.o));
+    const spx = cr.layers.get(sl.ref).px;
+    assert(spx && spx.length === 64 && [0, 1, 2].every((c) => spx[c] === 0) && spx[3] === 255 && spx[63] === 255, 'nicht schwarz und deckend');
+    // angefordert, aber noch kein Bild (z. B. ohne Waze on Cluster): beides nicht da, BMWs Mitte bleibt wie sie war
+    assert.strictEqual(vis(), false, 'Unterlage, bevor die Karte einmal lief'); assert.strictEqual(slot(), false, 'Kartenplatz gehalten, bevor die Karte lief');
+    cr.emit('hosting', 'map', { state: 'live' });
+    assert.strictEqual(vis(), true, 'Karte läuft, Unterlage nicht da'); assert.strictEqual(slot(), true, 'Karte läuft, Kartenplatz nicht gehalten');
+    // kurz ohne Bild: beides bleibt (sonst käme BMWs Navigation zurück)
+    cr.emit('hosting', 'map', { state: 'waiting', reason: 'no picture' });
+    assert.strictEqual(vis(), true); assert.strictEqual(slot(), true, 'Kartenplatz ohne Bild frei');
+    // lange ohne Bild (seit 1.7.7: Handy getrennt, Waze zu): nach 20 s beides frei, BMWs Mitte wieder zu sehen; mit dem
+    // nächsten Bild zurück. Zwischendurch ein Bild: die Frist beginnt neu
+    run(15000); cr.emit('hosting', 'map', { state: 'live' }); cr.emit('hosting', 'map', { state: 'waiting', reason: 'no picture' });
+    run(15000); assert.strictEqual(vis(), true, 'Unterlage zu früh weg'); assert.strictEqual(slot(), true, 'Kartenplatz zu früh frei');
+    run(6000); assert.strictEqual(vis(), false, 'Unterlage nach 20 s ohne Bild'); assert.strictEqual(slot(), false, 'Kartenplatz nach 20 s ohne Bild');
+    assert(logs.some((l) => /20 s ohne Bild/.test(l)), 'nicht im Log');
+    cr.emit('hosting', 'map', { state: 'live' }); assert.strictEqual(vis(), true, 'Unterlage mit dem nächsten Bild'); assert.strictEqual(slot(), true);
+    // Check-Control: Karte weg, Unterlage und Kartenplatz auch (die Mitte ist dann frei für BMWs Meldung); der Platz geht
+    // vor der Karte frei (sonst läge Schwarz über ihr, wenn sie zurückkommt)
+    cr.msgs.length = 0;
+    k.pauseMap(); assert.strictEqual(vis(), false, 'Unterlage in der Pause'); assert.strictEqual(slot(), false, 'Kartenplatz in der Pause');
+    const iSet = cr.msgs.findIndex((m) => m.op === 'set' && m.ref === sl.ref && m.o.visible === false), iUn = cr.msgs.findIndex((m) => m.op === 'unhost');
+    assert(iSet >= 0 && iUn > iSet, 'Kartenplatz nicht vor der Karte frei: ' + iSet + ' / ' + iUn);
+    run(40000); assert.strictEqual(vis(), false, 'Unterlage vor dem ersten Bild nach der Pause');
+    cr.emit('hosting', 'map', { state: 'live' }); assert.strictEqual(vis(), true, 'Unterlage nach der Pause nicht zurück'); assert.strictEqual(slot(), true);
+    // BMWs Anzeige: weg; wieder M-Anzeige: da
+    k.show(false); assert.strictEqual(vis(), false, 'Unterlage in BMWs Anzeige'); assert.strictEqual(slot(), false, 'Kartenplatz in BMWs Anzeige');
+    k.show(true); cr.emit('hosting', 'map', { state: 'live' }); assert.strictEqual(vis(), true); assert.strictEqual(slot(), true);
+    // BMWs Kartenplatz im Log (für den QR-Log)
+    cr.emit('target', 'map', 'shown', 'us', '', false);
+    // neu angelegt: der Halter geht weg, bevor die Karte freigegeben wird
+    cr.msgs.length = 0; k._dropAll();
+    const iDrop = cr.msgs.findIndex((m) => m.op === 'drop' && m.ref === sl.ref), iUn2 = cr.msgs.findIndex((m) => m.op === 'unhost');
+    assert(iDrop >= 0 && iUn2 > iDrop, 'Halter nicht vor der Karte weg');
+    // Einstellung "Durchsichtig": keine Unterlage
+    const k2 = kombiWith({ map: 'full', mapBack: 'off' }, { t: 1 }).k; k2.show(true); const c2 = ClientMod.ClusterRender.last;
+    c2.hello(Object.assign({ hostLayers: true }, HELLO));
+    assert.strictEqual(c2.msgs.filter((m) => m.op === 'effect' && m.o.exclusive).length, 0, 'Unterlage trotz "Durchsichtig"');
+    assert.strictEqual(c2.msgs.filter((m) => m.op === 'image' && m.o.target === 'map').length, 0, 'Kartenplatz trotz "Durchsichtig"');
+    // ohne Ziel "map" im Renderer: kein Halter
+    const k5 = kombiWith({ map: 'full' }, { t: 1 }).k; k5.show(true); const c5 = ClientMod.ClusterRender.last;
+    c5.hello({ hostLayers: true, targets: 'panel:1920x720', cuts: true, texts: true });
+    assert.strictEqual(c5.msgs.filter((m) => m.op === 'image' && m.o.target === 'map').length, 0, 'Halter ohne Ziel "map"');
+    // ohne Karte keine; "Karte überall" in BMWs Anzeige: gehostet, Unterlage aber nicht zu sehen
+    const k3 = kombiWith({ map: 'off' }, { t: 1 }).k; k3.show(true); const c3 = ClientMod.ClusterRender.last;
+    c3.hello(Object.assign({ hostLayers: true }, HELLO));
+    assert.strictEqual(c3.msgs.filter((m) => m.op === 'effect' && m.o.exclusive).length, 0, 'Unterlage ohne Karte');
+    const k4 = kombiWith({ map: 'always' }, { t: 1 }).k; k4.prepare(); const c4 = ClientMod.ClusterRender.last;
+    c4.hello(Object.assign({ hostLayers: true, hostMaskAsset: true }, HELLO)); k4.mapAlone(true);
+    const b4 = c4.msgs.filter((m) => m.op === 'effect' && m.o.exclusive)[0];
+    assert(b4 && c4.msgs.filter((m) => m.op === 'host').length === 1, 'Karte überall ohne Unterlage oder ohne Karte');
+    c4.emit('hosting', 'map', { state: 'live' });
+    assert.strictEqual(!!c4.layers.get(b4.ref).o.visible, false, 'Unterlage in BMWs Anzeige');
+    // dort hält die App BMWs Kartenplatz aber auch (die Karte liegt bei uns)
+    const s4 = c4.msgs.filter((m) => m.op === 'image' && m.o.target === 'map')[0];
+    assert(s4 && c4.layers.get(s4.ref).o.visible === true, 'Kartenplatz bei "Karte überall" in BMWs Anzeige frei');
+});
+check('Kartenfenster (seit 1.7.6, unten größer seit 1.7.7): oben und unten gerade, außen Ovale, rund, Ziffern frei; Unterlage deckt, wo die Karte ist', () => {
+    const o = { rpmMax: 6, redline: 5, fit: { scale: 116, x: 0, y: 0 }, emblem: true }, M = Gm.MAP_RECT, k = Art.MASK.scale, W = Gm.WIN;
+    const win = Gm.mapWindow(o);
+    // Ober- und Unterkante an der Stelle x: Schnitte des Fensters mit der Senkrechten
+    const cuts = (x) => { const ys = []; for (let i = 0, j = win.length - 1; i < win.length; j = i++) { const a = win[i], b = win[j]; if ((a[0] > x) !== (b[0] > x)) ys.push(a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0])); } return ys.sort((p, q) => p - q); };
+    const edgeY = (x) => { const ys = cuts(x); return ys.length ? ys[ys.length - 1] : -1; };
+    // wie in der Skizze aus dem Auto (Ovale um x 544 / 1376, y 356, 304 x 208), oben 3 % kleiner (y 154); unten seit 1.7.7
+    // tiefer (y 563) und voller (Superellipse, Exponent nLow)
+    assert.deepStrictEqual([W.cx, W.cy, W.a, W.b, W.bLow, W.nLow], [544, 356, 295, 202, 207, 2.35]);
+    const yT = W.cy - W.b, yB = W.cy + W.bLow;
+    for (let x = W.cx; x <= 1920 - W.cx; x += 16) { const ys = cuts(x); assert(ys.length === 2 && Math.abs(ys[0] - yT) < 0.01 && Math.abs(ys[1] - yB) < 0.01, 'nicht gerade bei x ' + x + ': ' + ys); }
+    win.forEach((p) => {
+        const c = p[0] < 960 ? W.cx : 1920 - W.cx, u = Math.abs(p[0] - c) / W.a;
+        const e = p[1] <= W.cy ? Math.pow(u, 2) + Math.pow((W.cy - p[1]) / W.b, 2) : Math.pow(u, W.nLow) + Math.pow((p[1] - W.cy) / W.bLow, W.nLow);
+        assert(Math.abs(p[0] - 960) <= 960 - W.cx + 1e-6 ? Math.abs(p[1] - yT) < 0.01 || Math.abs(p[1] - yB) < 0.01 : Math.abs(e - 1) < 1e-6, 'nicht auf dem Oval: ' + p);
+    });
+    // unten größer als 1.7.6 (Ellipse 295 x 202): tiefer und näher an "60" und "30"
+    const old = (x) => W.cy + W.b * Math.sqrt(1 - Math.pow((W.cx - x) / W.a, 2));
+    [300, 365, 430].forEach((x) => assert(edgeY(x) > old(x) + 4 && Math.abs(edgeY(x) - edgeY(1920 - x)) < 0.5, 'unten nicht größer bei x ' + x + ': ' + edgeY(x).toFixed(1) + ' statt ' + old(x).toFixed(1)));
+    for (let d = 0; d <= 700; d += 20) assert(Math.abs(edgeY(960 - d) - edgeY(960 + d)) < 0.5, 'nicht gleich links und rechts bei ' + d);
+    // keine Ziffer im Fenster: jede Ziffer aller Skalen (5 bis 8) mit ihrem ganzen Rechteck außerhalb, mindestens 2,5 px
+    // vom Rand; ebenso "km/h", "1/min x1000" und BMWs Verkehrszeichen (unten gleich hinter km/h, x 480-600, gespiegelt)
+    const inWin = (q) => { let c = false; for (let i = 0, j = win.length - 1; i < win.length; j = i++) { const a = win[i], b = win[j]; if ((a[1] > q[1]) !== (b[1] > q[1]) && q[0] < (b[0] - a[0]) * (q[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+    const distWin = (q) => { let m = Infinity; for (let i = 0; i < win.length; i++) { const a = win[i], b = win[(i + 1) % win.length], vx = b[0] - a[0], vy = b[1] - a[1], l2 = vx * vx + vy * vy || 1, tt = Math.max(0, Math.min(1, ((q[0] - a[0]) * vx + (q[1] - a[1]) * vy) / l2)); m = Math.min(m, Math.hypot(q[0] - a[0] - vx * tt, q[1] - a[1] - vy * tt)); } return m; };
+    const free = (name, x0, y0, x1, y1, gap) => {
+        for (let X = x0; X <= x1; X += 1) for (let Y = y0; Y <= y1; Y += 1) {
+            assert(!inWin([X, Y]), name + ' im Kartenfenster bei ' + [Math.round(X), Math.round(Y)]);
+            if (X - x0 < 1 || x1 - X < 1 || Y - y0 < 1 || y1 - Y < 1) assert(distWin([X, Y]) >= gap, name + ' zu nah am Kartenfenster (' + distWin([X, Y]).toFixed(1) + ' px) bei ' + [Math.round(X), Math.round(Y)]);
+        }
+    };
+    ['L', 'R'].forEach((sd) => [5, 6, 7, 8].forEach((mk) => Gm.labels(sd === 'R' ? 'rpm' : 'speed', mk).forEach((l) => {
+        const t = Gm.place(sd, o), LH = sd === 'R' ? Gm.LABELS.rpm.h : Gm.LABELS.speed.h, w = MF.width(l.label, LH, sd === 'R' ? MF.STYLES.rpm : MF.STYLES.scale);
+        free(sd + ' Ziffer ' + l.label + ' (Skala ' + mk + ')', (l.c[0] - w / 2) * t.s + t.tx, (l.c[1] - LH / 2) * t.s + t.ty, (l.c[0] + w / 2) * t.s + t.tx, (l.c[1] + LH / 2) * t.s + t.ty, 2.5);
+    })));
+    const uL = Gm.POS.unitL, uR = Gm.POS.unitR, tL = Gm.place('L', o), tR = Gm.place('R', o);
+    free('km/h', (uL.x - 1.1 * uL.size) * tL.s + tL.tx, (uL.base - 0.75 * uL.size) * tL.s + tL.ty, (uL.x + 1.1 * uL.size) * tL.s + tL.tx, uL.base * tL.s + tL.ty, 3);
+    free('1/min x1000', (uR.right - 2.9 * uR.size) * tR.s + tR.tx, (uR.base[0] - 0.75 * uR.size) * tR.s + tR.ty, uR.right * tR.s + tR.tx, uR.base[1] * tR.s + tR.ty, 3);
+    [[480, 600], [1320, 1440]].forEach((r) => free('Verkehrszeichen', r[0], 572, r[1], 610, 6));
+    // mit der Einpassung verschoben und skaliert, weiter gleich links und rechts
+    const w2 = Gm.mapWindow({ fit: { scale: 122, x: 10, y: -8 } }), top2 = Math.min.apply(null, w2.map((p) => p[1])), left2 = Math.min.apply(null, w2.map((p) => p[0])), right2 = Math.max.apply(null, w2.map((p) => p[0]));
+    assert(Math.abs(left2 + right2 - 1920) < 1e-6 && left2 < W.cx - W.a - 10 && top2 < 148 - 8, 'Einpassung nicht übernommen: ' + [left2, right2, top2]);
+    // Ecken rund: nirgends ein Knick über 15°
+    win.forEach((b, i) => {
+        const a = win[(i + win.length - 1) % win.length], c = win[(i + 1) % win.length];
+        let d = Math.abs(Math.atan2(c[1] - b[1], c[0] - b[0]) - Math.atan2(b[1] - a[1], b[0] - a[0]));
+        if (d > Math.PI) d = 2 * Math.PI - d;
+        assert(d < 15 * Math.PI / 180, 'Knick ' + (d * 180 / Math.PI).toFixed(1) + '° bei ' + b.map(Math.round));
+    });
+    // Unterlage: so groß wie die Maske der Karte, innen deckend, weit außen nichts, nie weniger als die Karte
+    const mm = F.mapMask(o), bk = F.backMask(o), mid = edgeY(960);
+    assert.deepStrictEqual([bk.w, bk.h, bk.scale], [mm.w, mm.h, mm.scale]);
+    const at = (sx, sy) => bk.pixels[Math.floor((sy - M.y) / k) * bk.w + Math.floor((sx - M.x) / k)];
+    assert.strictEqual(at(960, 300), 255); assert.strictEqual(at(960, mid - 6), 255);
+    assert.strictEqual(at(M.x + 3, M.y + M.h - 3), 0); assert.strictEqual(at(960, mid + Art.BACK.soft + 2 * k + 1), 0);
+    let under = 0; for (let i = 0; i < mm.pixels.length; i++) if (bk.pixels[i] < mm.pixels[i]) under++;
+    assert.strictEqual(under, 0, under + ' Pixel: Karte ohne Unterlage');
+    // Seitenfläche unter dem Fenster deckend (dort keine Karte; sonst sähe man BMWs Nadel in Ruhe); 254: schwarz
+    ['L', 'R'].forEach((sd) => {
+        const R = Gm.screenRect(sd, o).scr, v = F.veil(sd, o), av = (sx, sy) => v.pixels[(Math.round(sy) - R.y) * v.w + (Math.round(sx) - R.x)];
+        let n = 0;
+        for (let x = R.x + 1; x < R.x + R.w - 1; x += 5) {
+            const ey = edgeY(x); if (ey < 0) continue;
+            for (let y = Math.ceil(ey + 2 * k + 2); y < Math.min(M.y + M.h, R.y + R.h); y += 3) { n++; assert(av(x, y) >= 254, sd + ': unter dem Fenster durchsichtig (' + x + ', ' + y + ')'); }
+        }
+        assert(n > 500, sd + ': zu wenig geprüft (' + n + ')');
+    });
+});
+check('Zeiger bei 0 senkrecht, Trend der Zeiger (seit 1.7.5): am Ziel so schnell wie zuletzt, vorher nie darüber, Auslauf zurück aufs Ziel', () => {
+    const Mo = require(path.join(APP, 'motion'));
+    const g = new Mo.Glide(0);
+    g.go(0, 10, 100, 40, 0.05);
+    assert(Math.abs(g.vel(99.999) - 0.05) < 1e-3, 'am Ziel nicht mit dem Trend: ' + g.vel(99.999));
+    let last = 0;
+    for (let t = 0; t <= 100; t++) { const p = g.pos(t); assert(p >= last - 1e-9 && p <= 10 + 1e-9, 'vor dem Ende über das Ziel oder zurück bei ' + t + ': ' + p); last = p; }
+    assert.strictEqual(g.until, 100 + 8 * Mo.TAIL * 100);
+    let peak = 0; for (let t = 100; t <= g.until; t++) peak = Math.max(peak, g.pos(t) - 10);
+    assert(peak > 0 && peak <= Mo.TAIL / Math.E * 10 * Mo.TREND_MAX + 1e-9, 'Auslauf: ' + peak);
+    assert(Math.abs(g.pos(g.until) - 10) < 0.01, 'nach dem Auslauf nicht am Ziel: ' + g.pos(g.until));
+    // neues Ziel mitten drin: Stelle und Geschwindigkeit stetig
+    const p = g.pos(50), v = g.vel(50); g.go(50, 12, 100, 40, 0.02);
+    assert(Math.abs(g.pos(50) - p) < 1e-9 && Math.abs(g.vel(50) - v) < 1e-9, 'Sprung oder Knick beim neuen Ziel');
+    // Trend begrenzt; gegen die Bewegung oder ohne Trend: am Ziel ruhig, ohne Auslauf (wie bis 1.7.4)
+    const g2 = new Mo.Glide(0); g2.go(0, 10, 100, 40, 5); assert(Math.abs(g2.vel(99.999) - Mo.TREND_MAX * 0.1) < 1e-3);
+    const g3 = new Mo.Glide(0); g3.go(0, 10, 100, 40, -0.05); assert(Math.abs(g3.vel(99.999)) < 1e-3); assert.strictEqual(g3.until, 100); assert.strictEqual(g3.pos(150), 10);
+    const g4 = new Mo.Glide(0); g4.go(0, 10, 100, 40); assert.strictEqual(g4.until, 100);
+    // bei 0 (seit 1.7.6) steil nach oben, leicht zur Skala hin wie im Auto eingezeichnet: links -66°, rechts gespiegelt
+    // -114°; ab dort gleitet er ohne Sprung zum ersten großen Strich
+    const o = { rpmMax: 6, redline: 5, fit: { scale: 116, x: 0, y: 0 }, emblem: true };
+    const u0 = Sh.uniformsFor({ speed: 0, rpm: 0 }, o);
+    assert(Math.abs(u0.L.u_nd[2] + 66) < 1e-6, 'links bei 0: ' + JSON.stringify(u0.L.u_nd));
+    assert(Math.abs(u0.R.u_nd[2] + 114) < 1e-6, 'rechts bei 0 nicht gespiegelt: ' + JSON.stringify(u0.R.u_nd));
+    ['L', 'R'].forEach((sd) => {
+        let last = Sh.needle(sd, 0, 6).u_nd[2];
+        for (let f = 0.005; f <= 0.08; f += 0.005) { const d = Sh.needle(sd, f, 6).u_nd[2]; assert(Math.abs(d - last) < 3, sd + ': Sprung bei ' + f.toFixed(3)); last = d; }
+    });
+});
 check('Kern: Karte überall nur bei weichem Grund (Fahrmodus/Einstellung), nie bei Check-Control, Auto aus, ohne Daten', () => {
     const realNow = Date.now;
     let now = 6e12;
@@ -1454,15 +1761,73 @@ check('Kern: Karte überall nur bei weichem Grund (Fahrmodus/Einstellung), nie b
         assert(!h2['de.bmw.infotainment.KombiIF'] && !h2[Info.IF.hmi] && !h2[Info.IF.tpms], 'Zusatzanzeigen aus, trotzdem abonniert');
     } finally { Date.now = realNow; }
 });
-check('Schaltblitz: Stufen je Drehzahl und Einstellung', () => {
-    const S = require(path.join(APP, 'shift'));
-    assert.strictEqual(S.level(3900, 5, 'flash', 0), 0);
-    assert.strictEqual(S.level(4000, 5, 'flash', 0), 0);
-    assert(Math.abs(S.level(4375, 5, 'flash', 0) - 0.5) < 1e-9);
-    assert.strictEqual(S.level(4800, 5, 'flash', 0), 1); assert.strictEqual(S.level(4800, 5, 'flash', 125), S.DIM);
-    assert.strictEqual(S.level(5200, 5, 'glow', 125), 1);
-    assert.strictEqual(S.level(5200, 5, 'off', 0), 0);
-    assert.strictEqual(S.blinking(4800, 5, 'flash'), true); assert.strictEqual(S.blinking(4700, 5, 'flash'), false); assert.strictEqual(S.blinking(4800, 5, 'glow'), false);
+check('Schaltanzeige (seit 1.8.0): Felder je Drehzahl und Einstellung, Lage unter dem Emblem, freie Mitte darunter', () => {
+    const S = require(path.join(APP, 'shift')), E = require(path.join(APP, 'emblem'));
+    const off = { lit: 0, red: 0, on: 1 };
+    // Diesel (rot ab 5000): das erste Feld ab 3500, das fünfte ab 4500, Schaltpunkt 4750
+    assert.deepStrictEqual(S.state(3400, 5, 'flash', 0), off);
+    assert.strictEqual(S.state(3500, 5, 'flash', 0).lit, 0);
+    assert.strictEqual(S.state(3625, 5, 'flash', 0).lit, 0.5);
+    assert.strictEqual(S.state(4000, 5, 'flash', 0).lit, 2);
+    assert.strictEqual(S.state(4500, 5, 'flash', 0).lit, 4);
+    assert.deepStrictEqual(S.state(4749, 5, 'flash', 0), { lit: 4.996, red: 0, on: 1 });
+    assert.deepStrictEqual(S.state(4750, 5, 'flash', 0), { lit: S.N, red: 1, on: 1 });
+    assert.strictEqual(S.state(4800, 5, 'flash', 125).on, S.DIM); assert.strictEqual(S.state(4800, 5, 'flash', 250).on, 1);
+    assert.deepStrictEqual(S.state(4800, 5, 'glow', 125), { lit: S.N, red: 1, on: 1 });
+    assert.deepStrictEqual(S.state(5200, 5, 'off', 0), off);
+    assert.deepStrictEqual(S.state(0, 5, 'flash', 0), off); assert.deepStrictEqual(S.state(4800, 0, 'flash', 0), off);
+    // Benziner (rot ab 7000): ab 5500, Schaltpunkt 6750
+    assert.strictEqual(S.state(5500, 7, 'flash', 0).lit, 0); assert.strictEqual(S.state(6750, 7, 'flash', 0).red, 1);
+    // Hysterese: einmal rot, erst HYST darunter wieder aus
+    assert.strictEqual(S.state(4700, 5, 'flash', 0, true).red, 1); assert.strictEqual(S.state(4700, 5, 'flash', 0, false).red, 0);
+    assert.strictEqual(S.state(4649, 5, 'flash', 0, true).red, 0);
+    assert.strictEqual(S.blinking(4800, 5, 'flash'), true); assert.strictEqual(S.blinking(4700, 5, 'flash'), false);
+    assert.strictEqual(S.blinking(4700, 5, 'flash', true), true); assert.strictEqual(S.blinking(4800, 5, 'glow'), false); assert.strictEqual(S.blinking(4800, 5, 'off'), false);
+    // Einblenden je Feld
+    assert.strictEqual(S.litOf(2, 0), 1); assert.strictEqual(S.litOf(2, 1), 1); assert.strictEqual(S.litOf(2, 2), 0);
+    assert(Math.abs(S.litOf(2 + S.FADE / 2, 2) - 0.5) < 1e-9);
+    // Farben: außen orange, zur Mitte rot (Grün nimmt nach innen ab), am Schaltpunkt rot
+    for (let i = 1; i < S.N; i++) assert(S.COLORS[i][1] < S.COLORS[i - 1][1], 'Farbe ' + i);
+    assert(S.COLORS[0][1] > 0.55 && S.RED[1] < 0.25);
+    // Lage für jede Einpassung: mittig, je Seite N gespiegelt (i 0 außen), zwischen Emblem und Kartenfenster, frei von
+    // allen Ziffern, nicht in einer freien Zone; die freie Mitte beginnt darunter (mit und ohne Emblem)
+    const e = E.load();
+    let iy1 = -1;
+    for (let y = 0; y < e.h; y++) for (let x = 0; x < e.w; x++) if (e.pixels[(y * e.w + x) * 4 + 3] > 40) iy1 = Math.max(iy1, y);
+    const fits = [{}];
+    [110, 116, 122].forEach((scale) => [-12, 0, 12].forEach((x) => [-12, 0, 12].forEach((y) => fits.push({ fit: { scale, x, y } }))));
+    fits.forEach((o) => {
+        const b = S.bar(o), l = S.layer(o), segs = S.segments(o), tag = JSON.stringify(o);
+        assert.strictEqual(b.x + b.w / 2, Gm.W / 2, tag + ': nicht mittig');
+        assert.strictEqual(segs.length, 2 * S.N);
+        segs.filter((g) => g.side === 'L').forEach((g) => {
+            const r = segs.filter((h) => h.side === 'R' && h.i === g.i)[0];
+            assert.strictEqual(r.x, Gm.W - g.x - g.w, tag + ': nicht gespiegelt');
+            if (g.i === 0) assert.strictEqual(g.x, b.x, 'Feld 0 nicht außen');
+            assert(g.x + g.w <= Gm.W / 2 - S.BAR.mid / 2, 'Feld über die Mitte');
+        });
+        const eb = E.box(o);
+        assert(l.y >= eb.y + iy1 + 1 + 8, tag + ': zu nah am Emblem (' + l.y + ' / ' + (eb.y + iy1 + 1) + ')');
+        const top = Math.min.apply(null, Gm.mapWindow(o).filter((p) => p[0] > l.x && p[0] < l.x + l.w).map((p) => p[1]));
+        assert(l.y + l.h <= top, tag + ': über dem Kartenfenster (' + (l.y + l.h) + ' / ' + top + ')');
+        ['L', 'R'].forEach((sd) => [5, 6, 7, 8].forEach((mk) => Gm.labels(sd === 'R' ? 'rpm' : 'speed', mk).forEach((lb) => {
+            const t = Gm.place(sd, o), LH = sd === 'R' ? Gm.LABELS.rpm.h : Gm.LABELS.speed.h, w = MF.width(lb.label, LH, sd === 'R' ? MF.STYLES.rpm : MF.STYLES.scale);
+            const r = { x: (lb.c[0] - w / 2) * t.s + t.tx - 20, y: (lb.c[1] - LH / 2) * t.s + t.ty - 20, w: w * t.s + 40, h: LH * t.s + 40 };
+            assert(!overlap(r, l), tag + ': zu nah an der Ziffer ' + lb.label + ' (' + sd + ')');
+        })));
+        [true, false].forEach((em) => {
+            const zs = E.zones(Object.assign({ emblem: em }, o)), m = zs.filter((z) => z.name === 'Mitte')[0];
+            zs.forEach((z) => assert(!overlap(z, l), tag + ': Schaltanzeige in Zone ' + z.name));
+            assert(m.y === l.y + l.h + 4 && m.y + m.h === Gm.H && m.x === 840 && m.w === 240, tag + ': Mitte ' + JSON.stringify(m));
+            assert.deepStrictEqual(zs.filter((z) => z.name !== 'Mitte'), Gm.freeZones().filter((z) => z.name !== 'Mitte'));
+        });
+    });
+    // Vorschau: nur leuchtende Felder, am Schaltpunkt rot
+    const fills = [], P = { fill: (pts, c) => fills.push(c) };
+    S.draw(P, {}, S.state(3000, 5, 'flash', 0)); assert.strictEqual(fills.length, 0, 'unter dem Anfang gezeichnet');
+    S.draw(P, {}, S.state(4000, 5, 'flash', 0)); assert.strictEqual(fills.length, 4, 'Felder: ' + fills.length);
+    fills.length = 0; S.draw(P, {}, S.state(4800, 5, 'glow', 0));
+    assert.strictEqual(fills.length, 2 * S.N); assert(fills.every((c) => c[0] === 255 && c[1] === Math.round(255 * S.RED[1])), 'nicht rot');
 });
 
 /* ---------- Kern: Sicherheitsregeln ---------- */
@@ -1706,7 +2071,7 @@ check('Bildschirm: 1600 x 520 wie Sound Drive, Status und Einstellungen, Chips u
     assert(lit(540, 260, 1572, 480) > 1000, 'Kacheln fehlen');
     // Kacheln: Text des Werts; weiterschalten wie in app.json
     const sh = Ui.TILES.filter((t) => t.key === 'shift')[0];
-    assert.strictEqual(Ui.tileText(sh, 'glow'), 'Leuchtet rot'); assert.strictEqual(Ui.next(sh, 'off'), 'flash');
+    assert.strictEqual(Ui.tileText(sh, 'glow'), 'Ohne Blinken'); assert.strictEqual(sh.title, 'SCHALTANZEIGE'); assert.strictEqual(Ui.next(sh, 'off'), 'flash');
     const cc = Ui.TILES.filter((t) => t.key === 'ccHold')[0]; assert.strictEqual(Ui.next(cc, 0), 10); assert.strictEqual(Ui.tileText(cc, 0), 'Bleibt stehen');
     // lang drücken: Fortschrittsbalken unten im Chip
     const cvP = new Canvas(Ui.W, Ui.H), rP = Ui.draw(cvP, model({ press: { mode: 'eco', k: 1 }, toast: null }));
@@ -1822,6 +2187,31 @@ const later = [
         await new Promise((ok) => setTimeout(ok, 150));
         assert.strictEqual(cv.current, first, 'frisches Bild beim neuen Titel weg');
         assert(logs.some((m) => /Cover JPEG \d+ Bytes in \d+ ms/.test(m)), 'kein Eintrag im Protokoll');
+        cv.stop();
+    }],
+    ['Cover aus der Datei von CarPlay (seit 1.7.5): auch als file://, noch einmal gelesen, wenn sie erst später da ist; BMWs leeres Cover löscht es nicht', async () => {
+        const logs = [];
+        const cv = new Cov.Cover({ log: { info: (m) => logs.push(m), warn: (m) => logs.push('W ' + m) }, emptyMs: 60, staleMs: 80 });
+        // Pfade wie im Auto (mit / vorn); unter Windows ohne Laufwerk (gilt dann für das aktuelle)
+        const posix = (p) => p.replace(/^[A-Za-z]:/, '').split(path.sep).join('/');
+        const f1 = path.join(TMP, 'cp cover 1.jpg'), f2 = path.join(TMP, 'cp_cover_2.png');
+        fs.writeFileSync(f1, coverFile('cover_1.jpg'));
+        cv.file('file://' + encodeURI(posix(f1)));
+        await until(() => cv.current);
+        const first = cv.current;
+        // BMW meldet daneben immer "kein Bild" (coverArt leer): das Bild aus der Datei bleibt
+        cv.feed({ coverArt: [], totalSize: 0 });
+        await new Promise((ok) => setTimeout(ok, 150));
+        assert.strictEqual(cv.current, first, 'leeres Cover von BMW löscht das aus der Datei');
+        // Unsinn: nichts (und kein Absturz)
+        cv.file('relativ/cover.jpg'); cv.file('/tmp/a' + String.fromCharCode(0) + 'b'); cv.file(42);
+        // nächster Titel, seine Datei kommt erst kurz nach den Metadaten: beim zweiten Lesen da, einmal im Log
+        cv.trackChanged();
+        cv.file(posix(f2));
+        await new Promise((ok) => setTimeout(ok, 100));
+        fs.writeFileSync(f2, coverFile('cover_4.png'));
+        await until(() => cv.current && cv.current !== first, Cov.FILE_RETRY_MS[0] + 1500);
+        assert.strictEqual(logs.filter((m) => /Cover-Datei nicht lesbar \(ENOENT\)/.test(m)).length, 1, 'fehlende Datei nicht oder mehrfach im Log: ' + logs.join(' | '));
         cv.stop();
     }],
 ];

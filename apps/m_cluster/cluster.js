@@ -32,6 +32,21 @@
  * mapAlone), bleibt die Karte gehostet und liegt dann in BMWs Anzeige. Der Renderer hält das Hosting nur, solange eine
  * Ebene der App über dem Rechteck gezeichnet wird: dafür eine durchsichtige 4x4-Bildebene (refs.keep, _keepSync).
  * Harte Gründe (keine Daten, Auto aus, Check-Control-Pause) geben die Karte wie bisher frei.
+ * Unterlage (seit 1.7.5, Einstellung mapBack, Standard schwarz): solange die Karte in der M-Anzeige liegt, deckt eine
+ * schwarze Effektebene ganz unten (refs.back, art.backMask) das Kartenfenster ab. Sie ist "exclusive", so legt der
+ * Renderer die Karte gleich darüber (PROTOCOL.md "Stacking": über einem exclusive-Anker statt darunter). Ohne sie schien
+ * BMWs Anzeige durch, wo die Karte ausläuft oder gerade kein Bild hat (im Auto: BMWs graue Kartenfläche mit seiner
+ * Abbiegebox "Ziel erreicht", die Linien der Fahrerassistenz unten in der Mitte). Seit 1.7.6 erst, wenn die Karte
+ * einmal lief (map.seen): ohne Waze on Cluster bleibt BMWs Mitte wie bis 1.7.4.
+ * Kartenplatz (seit 1.7.6, mit mapBack schwarz): liegt die Karte bei uns, ist BMWs Kartenplatz (Ziel "map", Slot 0x100,
+ * unter unserer Fläche) frei. Dort kommt dann BMWs eigene Navigation zurück, und BMWs Abbiegebox für CarPlay verdeckt
+ * der Renderer nur, solange "map" zu sehen ist (README "Guide hold"); vermutlich schickt Waze on Cluster dann auch
+ * keine Bilder (README: keine, solange das Ziel der Karte geparkt ist). Darum hält eine schwarze 4x4-Bildebene auf
+ * "map" (refs.slot, contend) den Platz, solange die Karte bei uns liegt und einmal lief (_slotSync); vor dem Freigeben
+ * der Karte geht sie zuerst weg.
+ * Karte bleibt aus (seit 1.7.7): wartet die Karte nach einem Bild länger als MAP_STALE_MS (Handy getrennt, Waze zu),
+ * gilt sie als nicht mehr gesehen (map.seen falsch, _staleSync): Unterlage und Kartenplatz gehen weg, BMWs Mitte und
+ * seine Navigation sind wieder zu sehen, bis das nächste Bild kommt. Bis 1.7.6 blieb das Fenster dann schwarz.
  * Zusatzanzeigen (seit 1.7.0, widgets.js, Einstellung widgets): Digitaltempo und Infokarte als Textebenen, nur
  * mit der Karte (Standard) oder immer in der M-Anzeige; außerhalb der freien Zonen und der Streifen, in die Waze
  * seine Hinweise legt. Tempo, Temperaturen und Infowerte holt _extra() aus main.js (dazu mapLive: das Digitaltempo nur über der
@@ -41,7 +56,9 @@
  * kurzer Zeit frei, BMWs eigene Anzeige kommt zurück. Während einer Warnung sperrt das Kombi die Fläche ohnehin selbst.
  * fade (Wechsel des Fahrmodus): die Effektebenen blenden über FADE_MS ein oder aus (u_fade), die kleinen Bildebenen
  * (roter Bereich, Emblem) wechseln in der Mitte davon. Ohne fade (Sicherheit: Check-Control, Daten weg) sofort.
- * Schaltblitz (shift.js): u_shift der Drehzahl, im Blinken mit eigenem Takt.
+ * Schaltanzeige (seit 1.8.0, shift.js, Einstellung shift): eigene kleine Effektebene unter dem Emblem (refs.fx.S, Shader
+ * Sh.shiftFragment) mit u_lit / u_red / u_on, im Blinken mit eigenem Takt; blendet mit u_fade wie die Instrumente. Bis
+ * 1.7.7 färbte sich das Drehzahlband rot (u_shift, Schaltblitz).
  * Startanimation (intro.js, show(true, fade, intro)): beim Erscheinen ein eigener Takt (je T.frame ms): neue Bilder des
  * Emblems und (nur 'full') Zeigerbewegungen von der jetzigen Stelle zum Ausschlag; Meldungen des Autos warten so lang.
  * Fährt das Auto los oder kommt verborgen, endet sie sofort.
@@ -72,6 +89,7 @@ const FADE_MS = 400;
 const END_MS = 60;         // so lange nach dem Ende einer Animation setzt die App ihren Endwert noch einmal selbst
 const CHECK_MS = 4000;     // so lange nach dem Zeigen kommt der Stand der Ebenen ins Log
 const LAYER_LOG = 40;      // höchstens so viele Zeilen über Zustände von Ebenen je Verbindung
+const SLOT_LOG = 30;       // höchstens so viele Zeilen über BMWs Kartenplatz je Verbindung
 const BLINK_MS = 1000 / Shift.HZ / 2;
 const KEY_MS = 40;          // höchstens so weit liegen die Schlüssel einer Zeigerbewegung auseinander
 // Zeiger "flüssig": die App rechnet die weiche Bewegung (motion.js) selbst und setzt u_nd alle FRAME_MS direkt (bis 1.4.5
@@ -86,6 +104,7 @@ const FRAME_MS = 16;
 const MAP = Object.assign({ H: 720 }, Gm.MAP_RECT);
 const VEIL_MS = 600;       // so weich wird die Seitenfläche durchsichtig, wenn die Karte da ist (zurück: sofort)
 const MAP_CC_MS = 20000;   // so lange ist die Karte nach einer neuen Check-Control-Meldung weg (die Mitte frei für BMW)
+const MAP_STALE_MS = 20000; // wartet die Karte nach einem Bild so lange, sind Unterlage und BMWs Kartenplatz wieder frei
 const STATS_MS = 60000;     // so oft: Meldungen je Sekunde ins Protokoll
 /** Waze-Karte eingeschaltet ('full': nur in der M-Anzeige, 'always': auch in BMWs Anzeige); Zusatzanzeigen ('map', 'always') */
 const mapOn = (o) => o.map === 'full' || o.map === 'always';
@@ -187,14 +206,16 @@ class Kombi {
         this.built = '';
         this.iv = { L: new Motion.Interval(100), R: new Motion.Interval(100) };   // Abstand der Meldungen je Zeiger
         this.raw = { L: null, R: null };
+        this.prevF = { L: null, R: null };   // letzter gemeldeter Wert je Zeiger { f, t } (für den Trend, motion.js)
         this.stats = { at: 0, L: [], R: [] };
         this.timer = o.timer || { set: (fn, ms) => setTimeout(fn, ms), clear: (t) => clearTimeout(t), every: (fn, ms) => setInterval(fn, ms), stop: (t) => clearInterval(t) };
         this.fadeT = []; this.fxOn = false;
-        this.shift = { v: 0, rpm: 0, blink: null };
+        this.shift = { rpm: 0, blink: null, sent: null, red: false };
         this.intro = null; this.introNext = null; this.lastSt = { speed: 0, rpm: 0 };
         this.frameT = null; this.sent = { L: null, R: null };
         this.cache = o.cacheDir ? new FieldCache(o.cacheDir, this.log) : null;
-        this.map = { hosted: false, pausedUntil: 0, timer: null, state: '', reason: '' };
+        this.map = { hosted: false, pausedUntil: 0, timer: null, state: '', reason: '', seen: false, stale: null };
+        this.slotLog = ''; this.slotLines = 0;
         // Karte auch in BMWs Anzeige (Einstellung map "always", main.js: nur bei weichem Grund, nie bei Check-Control,
         // Auto aus oder ohne Daten); Zusatzanzeigen (widgets.js) mit ihrem Takt
         this.alone = false;
@@ -231,7 +252,7 @@ class Kombi {
         cr.on('ready', () => this._safe('ready', () => {
             if (this.cr !== cr) return;
             this.ready = true;
-            this.layerLog = 0; this.layerState = {};
+            this.layerLog = 0; this.layerState = {}; this.slotLines = 0; this.slotLog = '';
             this.log.info('kombi: mit dem Cluster-Renderer verbunden (' + cr.backend + ', ' + cr.targets + ')');
             if (!/(^|,)\s*panel:1920x720/.test(String(cr.targets || ''))) {
                 this.err = { error: 'nopanel', text: 'Der Cluster-Renderer bietet hier keine Kombi-Fläche (panel 1920x720): ' + (cr.targets || '?') };
@@ -243,7 +264,14 @@ class Kombi {
             if (!this.refs) this._build();
         }));
         cr.on('disconnected', () => { if (this.cr === cr) { this.ready = false; this.log.warn('kombi: Verbindung zum Cluster-Renderer weg, verbinde neu'); } });
-        cr.on('target', (name, state, holder, reason) => this._safe('target', () => {
+        cr.on('target', (name, state, holder, reason, guideOff) => this._safe('target', () => {
+            if (name === 'map') {
+                // BMWs Kartenplatz: für den QR-Log (wer ihn hat, während die Karte bei uns liegt)
+                const k = (state || '') + '|' + (holder || '') + '|' + (reason || '') + '|' + !!guideOff;
+                if (k !== this.slotLog && this.slotLines < SLOT_LOG) { this.slotLines++; this.log.info('kombi: Kartenplatz ' + (state || '?') + (holder ? ' (' + holder + ')' : '') + (reason ? ': ' + reason : '') + (guideOff ? ', Abbiegebox frei' : '')); }
+                this.slotLog = k;
+                return;
+            }
             if (name !== TARGET) return;
             const was = this.target.state;
             this.target = { state: state || '', holder: holder || '', reason: reason || '' };
@@ -255,7 +283,11 @@ class Kombi {
             const st = ev.state || '', why = ev.reason || '';
             if (st !== this.map.state || why !== this.map.reason) this.log.info('kombi: Waze-Karte ' + (st === 'live' ? 'im Kombi' : 'wartet') + (why ? ': ' + why : ''));
             this.map.state = st; this.map.reason = why;
+            if (st === 'live' && this.map.hosted) this.map.seen = true;
+            this._staleSync();
             this._mapVeil();
+            this._slotSync();
+            this._backSync();
             this._wSync();
         }));
         cr.on('refused', (op, ref, reason) => this._safe('refused', () => {
@@ -320,6 +352,12 @@ class Kombi {
         // Maske der Karte (über ihrem Rechteck, halbe Auflösung, weich gestreckt): nur der Renderer liest sie (host mask)
         if (mapOn(o)) refs.mapMask = asset(this._field('mapmask', 'C', o), 'bilinear') || 0;
         if (refs.mapMask) this.names[refs.mapMask] = 'Maske der Karte';
+        // schwarze Unterlage unter der Karte (ganz unten, exclusive: die Karte kommt gleich darüber)
+        if (mapOn(o) && o.mapBack !== 'off') {
+            const ab = asset(this._field('backmask', 'C', o), 'bilinear');
+            const bk = ab ? cr.effect({ target: TARGET, klass: 'content', z: -10, x: MAP.x, y: MAP.y, w: MAP.w, h: MAP.h, fs: Sh.backFragment(), visible: false, contend: true, exclusive: true }) : 0;
+            if (bk) { cr.bind(bk, 'u_mask', ab); refs.back = bk; this.names[bk] = 'Unterlage der Karte'; this.names[ab] = 'Maske der Unterlage'; }
+        }
         const u = Sh.uniformsFor({ speed: 0, rpm: 0 }, o);
         ['L', 'R'].forEach((s) => {
             const fx = refs.fx[s];
@@ -334,7 +372,7 @@ class Kombi {
         this.tw.fade = new Tween([1]);
         this.tw.map = new Tween([0]);
         this.fxOn = vis;
-        this.shift.v = 0;
+        this.shift.sent = null; this.shift.red = false;
         this.anim = {};
         // roter Bereich der Drehzahl als kleine Bildebene
         const zf = F.rpmZone(o), zb = zf.box;
@@ -347,11 +385,28 @@ class Kombi {
             const er = cr.image({ target: TARGET, klass: 'content', z: 3, x: eb.x, y: eb.y, w: eb.w, h: eb.h, iw: em.w, ih: em.h, fps: 1, visible: vis, contend: true });
             if (er && cr.pixels(er, null, em.pixels)) { refs.img.emblem = er; this.names[er] = 'Emblem'; }
         } else if (o.emblem) this.log.warn('kombi: emblem.png fehlt oder ist nicht lesbar');
+        // Schaltanzeige gleich unter dem Emblem (eigene kleine Effektebene ohne Texturen; dunkel, bis die Drehzahl steigt)
+        if (o.shift !== 'off') {
+            const sl = Shift.layer(o);
+            const sx = cr.effect({ target: TARGET, klass: 'content', z: 3, x: sl.x, y: sl.y, w: sl.w, h: sl.h, fs: Sh.shiftFragment(o), visible: vis, contend: true });
+            if (sx) {
+                refs.fx.S = sx; this.names[sx] = 'Schaltanzeige';
+                [['u_lit', 0], ['u_red', 0], ['u_on', 1], ['u_fade', 1]].forEach((u) => cr.uniform(sx, u[0], [u[1]]));
+                this.shift.sent = { lit: 0, red: 0, on: 1 };
+            } else this.log.warn('kombi: Schaltanzeige nicht angelegt');
+        }
         // Halter der Karte in BMWs Anzeige: der Renderer zeigt eine gehostete Karte nur, solange eine Ebene der App über
         // ihrem Rechteck gezeichnet wird; ohne M-Anzeige ist das diese winzige, ganz durchsichtige Bildebene (4 x 4)
         if (o.map === 'always') {
             const kr = cr.image({ target: TARGET, klass: 'content', z: 0, x: MAP.x + 40, y: MAP.y + MAP.h - 8, w: 4, h: 4, iw: 4, ih: 4, fps: 1, visible: false, contend: true });
             if (kr && cr.pixels(kr, null, Buffer.alloc(64))) { refs.keep = kr; this.names[kr] = 'Halter der Karte'; }
+        }
+        // BMWs Kartenplatz halten, solange die Karte bei uns liegt (schwarz, über allem auf "map")
+        const ms = /(?:^|,)\s*map:(\d+)x(\d+)/.exec(String(cr.targets || ''));
+        if (mapOn(o) && o.mapBack !== 'off' && ms) {
+            const sr = cr.image({ target: 'map', klass: 'overlay', z: 50, x: 0, y: 0, w: +ms[1], h: +ms[2], iw: 4, ih: 4, fps: 1, visible: false, contend: true });
+            const px = Buffer.alloc(64); for (let i = 3; i < 64; i += 4) px[i] = 255;
+            if (sr && cr.pixels(sr, null, px)) { refs.slot = sr; this.names[sr] = 'Kartenplatz von BMW'; }
         }
         // Zusatzanzeigen (Textebenen; nur mit einem Renderer, der Text kann)
         this.wg = null;
@@ -365,7 +420,8 @@ class Kombi {
         this.visible = vis;
         this.built = this._key(o);
         this.sent = { L: null, R: null };
-        this.map.hosted = false;
+        this.map.hosted = false; this.map.seen = false;
+        this._staleSync();
         this._zones();
         this._mapSync();
         this._keepSync();
@@ -376,14 +432,15 @@ class Kombi {
 
     /** vorberechnetes Bild (fields.js), aus dem Zwischenspeicher im Datenordner, sonst gerechnet und dort abgelegt */
     _field(kind, side, o) {
-        const make = () => (kind === 'mask' ? F.mask(side, o) : kind === 'veil' ? F.veil(side, o) : kind === 'mapmask' ? F.mapMask(o) : F.band(side, o));
+        const make = () => (kind === 'mask' ? F.mask(side, o) : kind === 'veil' ? F.veil(side, o) : kind === 'mapmask' ? F.mapMask(o) : kind === 'backmask' ? F.backMask(o) : F.band(side, o));
         return this.cache ? this.cache.get(kind, side, o, make) : make();
     }
 
     /** was ein neues Anlegen braucht: Skala, Einpassung, Emblem */
-    _key(o) { return JSON.stringify([o.rpmMax, o.redline, o.fit || null, !!o.emblem, mapOn(o) ? o.map : 'off', widgetsOn(o)]); }
+    _key(o) { return JSON.stringify([o.rpmMax, o.redline, o.fit || null, !!o.emblem, mapOn(o) ? o.map : 'off', widgetsOn(o), o.mapBack === 'off' ? 'off' : 'black', o.shift !== 'off']); }
 
-    /** Cut-outs über den freien Zonen (Kontrollleuchten links und rechts, die Mitte; mit Emblem erst darunter) */
+    /** Cut-outs über den freien Zonen (Kontrollleuchten links und rechts, die Mitte; mit Emblem und Schaltanzeige erst
+     * darunter) */
     _zones() {
         if (!this.cr) return;
         // liegt die Waze-Karte in der Mitte, schnitte der Cut-out der Mitte ein Loch hinein: dann ist er weg (neue
@@ -403,21 +460,61 @@ class Kombi {
     _mapSync() {
         if (!this.cr) return;
         const want = this._mapWanted();
-        if (want === this.map.hosted) return;
+        if (want === this.map.hosted) { this._backSync(); return; }
         if (want) {
             const ok = this.cr.host(TARGET, this._mapRect());
             if (ok === false) return;
             this.map.hosted = true;
             this.log.info('kombi: Waze-Karte im Vollbild angefordert');
         } else {
+            // zuerst BMWs Kartenplatz frei, dann geht die Karte dorthin zurück
+            this.map.hosted = false; this.map.state = ''; this.map.seen = false;
+            this._slotSync();
             this.cr.unhost('map');
-            this.map.hosted = false; this.map.state = '';
             this.log.info('kombi: Waze-Karte zurück in BMWs Kartenbereich');
         }
         this._zones();
+        this._staleSync();
         this._mapVeil();
         this._keepSync();
+        this._slotSync();
+        this._backSync();
         this._wSync();
+    }
+    /** Wartet die Karte nach einem Bild länger als MAP_STALE_MS, gilt sie als nicht gesehen: Unterlage und BMWs
+     * Kartenplatz frei, bis wieder eines kommt (hosting live setzt map.seen neu) */
+    _staleSync() {
+        const m = this.map, wait = m.hosted && m.seen && m.state !== 'live';
+        if (!wait) { if (m.stale) { this.timer.clear(m.stale); m.stale = null; } return; }
+        if (m.stale) return;
+        m.stale = this.timer.set(() => this._safe('karte', () => {
+            const n = this.map;
+            n.stale = null;
+            if (!n.hosted || !n.seen || n.state === 'live') return;
+            n.seen = false;
+            this.log.info('kombi: Waze-Karte seit ' + Math.round(MAP_STALE_MS / 1000) + ' s ohne Bild: BMWs Mitte und Kartenplatz frei bis zum nächsten Bild');
+            this._slotSync();
+            this._backSync();
+        }), MAP_STALE_MS);
+    }
+    /** BMWs Kartenplatz: gehalten, solange die Karte bei uns liegt und einmal lief (auch "überall" in BMWs Anzeige) */
+    _slotSync() {
+        const r = this.refs;
+        if (!r || !r.slot || !this.cr) return;
+        const on = this.map.hosted && this.map.seen;
+        if (on === !!r.slotOn) return;
+        r.slotOn = on;
+        this.cr.set(r.slot, { visible: on });
+    }
+    /** Unterlage: zu sehen, solange die Karte in der M-Anzeige liegt und einmal lief (nicht in BMWs Anzeige, nicht in der
+     * Pause) */
+    _backSync() {
+        const r = this.refs;
+        if (!r || !r.back || !this.cr) return;
+        const on = this.map.hosted && this.map.seen && this.visible;
+        if (on === !!r.backOn) return;
+        r.backOn = on;
+        this.cr.set(r.back, { visible: on });
     }
     /** Seitenfläche durchsichtig (u_map 1), nur solange die Karte wirklich dahinter liegt (Renderer meldet "live");
      * sonst sofort wieder deckend, sonst sähe man darunter BMWs Fläche und Nadel */
@@ -485,8 +582,11 @@ class Kombi {
 
     _dropAll() {
         this._frameStop();
+        const r0 = this.refs;
+        if (r0 && r0.slot && this.cr) { try { this.cr.drop(r0.slot); } catch (e) { /* weg */ } r0.slot = 0; }
         if (this.map.hosted && this.cr) { try { this.cr.unhost('map'); } catch (e) { /* weg */ } }
-        this.map.hosted = false;
+        this.map.hosted = false; this.map.seen = false;
+        this._staleSync();
         this._introStop(false);
         this._stopFade();
         this._stopEnds();
@@ -495,7 +595,7 @@ class Kombi {
         if (this.wg) { try { this.wg.drop(); } catch (e) { /* weg */ } this.wg = null; }
         const r = this.refs;
         if (!r) return;
-        const all = [].concat(Object.keys(r.img).map((k) => r.img[k]), Object.keys(r.fx).map((k) => r.fx[k]), r.assets, r.keep ? [r.keep] : []);
+        const all = [].concat(Object.keys(r.img).map((k) => r.img[k]), Object.keys(r.fx).map((k) => r.fx[k]), r.assets, r.keep ? [r.keep] : [], r.back ? [r.back] : []);
         all.forEach((ref) => { try { if (ref) this.cr.drop(ref); } catch (e) { /* weg */ } });
         this.refs = null;
     }
@@ -505,7 +605,7 @@ class Kombi {
     _setImg(on) { const r = this.refs; Object.keys(r.img).forEach((k) => this.cr.set(r.img[k], { visible: on })); }
     /** u_fade beider Seiten: sofort (dur 0) oder animiert */
     _fade(to, dur) {
-        if (!dur) { if (this.endT.fade) { this.timer.clear(this.endT.fade); this.endT.fade = null; } this.tw.fade.go(this.clock(), [to], 0); ['L', 'R'].forEach((s) => { if (this.refs.fx[s]) this.cr.uniform(this.refs.fx[s], 'u_fade', [to]); }); return; }
+        if (!dur) { if (this.endT.fade) { this.timer.clear(this.endT.fade); this.endT.fade = null; } this.tw.fade.go(this.clock(), [to], 0); Object.keys(this.refs.fx).forEach((s) => this.cr.uniform(this.refs.fx[s], 'u_fade', [to])); return; }
         this._animate('fade', [to], dur);
     }
     _later(ms, fn) {
@@ -580,7 +680,7 @@ class Kombi {
             if (fR !== null) {
                 this._move('L', fS, Intro.T.frame * Motion.SPAN);
                 this._move('R', fR, Intro.T.frame * Motion.SPAN);
-                this._shiftSet(Shift.level(fR * o.rpmMax * 1000, o.redline, o.shift === 'off' ? 'off' : 'glow', 0));
+                this._shiftShow(Shift.state(fR * o.rpmMax * 1000, o.redline, o.shift === 'off' ? 'off' : 'glow', 0));
             }
         }
         if (t >= Intro.T.total) {
@@ -598,17 +698,22 @@ class Kombi {
     /** Für die Vorschau: läuft eine Startanimation? { kind, t } oder null */
     introState() { return this.intro ? { kind: this.intro.kind, t: this.clock() - this.intro.t0 } : null; }
 
-    /** Schaltblitz: u_shift der Drehzahl setzen (nur bei Änderung) */
-    _shiftSet(v) {
-        const fx = this.refs && this.refs.fx.R;
-        if (!fx || Math.abs(v - this.shift.v) < 0.02) return;
-        this.shift.v = v;
-        this.cr.uniform(fx, 'u_shift', [Math.round(v * 1000) / 1000]);
+    /** Schaltanzeige: u_lit, u_red, u_on setzen (je nur bei Änderung; u_lit in Schritten von 0,02, ganz aus und ganz an
+     * immer genau) */
+    _shiftShow(st) {
+        const fx = this.refs && this.refs.fx.S, s = this.shift.sent;
+        if (!fx || !s) return;
+        const lit = Math.round(st.lit * 100) / 100, edge = (v) => v === 0 || v === Shift.N;
+        if (Math.abs(lit - s.lit) >= 0.02 || (lit !== s.lit && (edge(lit) || edge(s.lit)))) { s.lit = lit; this.cr.uniform(fx, 'u_lit', [lit]); }
+        if (st.red !== s.red) { s.red = st.red; this.cr.uniform(fx, 'u_red', [st.red]); }
+        if (st.on !== s.on) { s.on = st.on; this.cr.uniform(fx, 'u_on', [st.on]); }
     }
     _shiftNow() {
-        const o = this.opts();
-        this._shiftSet(Shift.level(this.shift.rpm, o.redline, o.shift || 'flash', this.clock()));
-        this._blink(this.visible && Shift.blinking(this.shift.rpm, o.redline, o.shift || 'flash'));
+        const o = this.opts(), mode = o.shift || 'flash';
+        const st = Shift.state(this.shift.rpm, o.redline, mode, this.clock(), this.shift.red);
+        this.shift.red = !!st.red;
+        this._shiftShow(st);
+        this._blink(this.visible && Shift.blinking(this.shift.rpm, o.redline, mode, this.shift.red));
     }
     /** eigener Takt nur, solange es blinkt */
     _blink(on) {
@@ -616,12 +721,14 @@ class Kombi {
         else if (!on && this.shift.blink) { this.timer.stop(this.shift.blink); this.shift.blink = null; }
     }
 
-    /** Animieren: key 'still' (u_still beider Seiten) oder 'fade' (u_fade beider Seiten), linear */
+    /** Animieren: key 'still' (u_still beider Seiten) oder 'fade' (u_fade aller Effektebenen, mit Schaltanzeige), linear */
     _animate(key, to, dur) {
         const tw = this.tw[key];
         if (!tw) return;
         const now = this.clock(), from = tw.go(now, to, dur), r3 = (x) => Math.round(x * 1000) / 1000;
-        ['L', 'R'].forEach((s) => {
+        // u_fade auch für die Schaltanzeige (S), u_still und u_map nur für die Instrumente
+        const keys = key === 'fade' ? Object.keys(this.refs.fx) : ['L', 'R'];
+        keys.forEach((s) => {
             const fx = this.refs.fx[s], id = key + s;
             if (!fx) return;
             if (this.opts().smooth === 'direct') { this.cr.uniform(fx, 'u_' + key, to); return; }
@@ -636,7 +743,7 @@ class Kombi {
         this.endT[key] = this.timer.set(() => this._safe('ende', () => {
             this.endT[key] = null;
             if (this.refs !== refs || !this.cr) return;
-            ['L', 'R'].forEach((s) => { if (refs.fx[s]) this.cr.uniform(refs.fx[s], 'u_' + key, to); });
+            keys.forEach((s) => { if (refs.fx[s]) this.cr.uniform(refs.fx[s], 'u_' + key, to); });
         }), Math.round(dur) + END_MS);
     }
 
@@ -651,13 +758,13 @@ class Kombi {
 
     /** Zeiger side ('L' / 'R') weich zum Skalenanteil f, in dur ms (motion.js); die Stellen dazwischen rechnet der Takt
      * (_frame) und setzt u_nd selbst: Animationen im Renderer, je Meldung ersetzt, ruckelten im Auto (bis 1.4.x) */
-    _move(side, f, dur) {
+    _move(side, f, dur, trend) {
         const fx = this.refs && this.refs.fx[side], g = this.gl[side];
         if (!fx || !g) return;
         const o = this.opts(), now = this.clock(), r2 = (x) => Math.round(x * 100) / 100;
         f = Math.max(0, Math.min(1, f));
         if (o.smooth === 'direct') { g.jump(now, f); this.sent[side] = f; this.cr.uniform(fx, 'u_nd', this._nd(side, f, o).map(r2)); return; }
-        g.go(now, f, dur, KEY_MS);
+        g.go(now, f, dur, KEY_MS, trend || 0);
         this._frameGo();
     }
     /** Takt starten, solange sich ein Zeiger bewegt (läuft er schon, setzt das nächste Bild die neue Bewegung fort: ein Bild
@@ -672,7 +779,7 @@ class Kombi {
         ['L', 'R'].forEach((s) => {
             const fx = this.refs.fx[s], g = this.gl[s];
             if (!fx || !g) return;
-            if (now < g.t0 + g.D) moving = true;
+            if (now < g.until) moving = true;
             const p = g.pos(now);
             if (this.sent[s] !== null && Math.abs(p - this.sent[s]) < 0.00005) return;
             this.sent[s] = p;
@@ -720,16 +827,23 @@ class Kombi {
             // je Zeiger: neuer Wert -> weiche Bewegung dorthin, etwas länger als der Abstand der Meldungen (motion.js)
             const f = { L: sp / Gm.SPEED_MAX, R: (st.rpm || 0) / 1000 / o.rpmMax }, raw = { L: st.speed || 0, R: st.rpm || 0 };
             ['L', 'R'].forEach((k) => {
-                if (kind !== 'slow' && raw[k] !== this.raw[k]) { this.iv[k].add(now); if (this.stats[k].length < 5000) this.stats[k].push(now); }
+                // Trend: wie schnell sich der Wert zwischen den letzten beiden Meldungen änderte (Lücken zählen nicht)
+                let trend = 0;
+                if (kind !== 'slow' && raw[k] !== this.raw[k]) {
+                    this.iv[k].add(now); if (this.stats[k].length < 5000) this.stats[k].push(now);
+                    const p = this.prevF[k], fc = Math.max(0, Math.min(1, f[k]));
+                    if (p && now - p.t >= 15 && now - p.t <= 1500) trend = (fc - p.f) / (now - p.t);
+                    this.prevF[k] = { f: fc, t: now };
+                }
                 this.raw[k] = raw[k];
                 if (Math.abs(Math.max(0, Math.min(1, f[k])) - this.gl[k].target) < 0.0002) return;
-                this._move(k, f[k], kind === 'slow' ? 250 : Motion.duration(this.iv[k].value()));
+                this._move(k, f[k], kind === 'slow' ? 250 : Motion.duration(this.iv[k].value()), trend);
             });
             this._stats(now);
             // Glühen nur im Stand: sanft ein- und ausblenden
             const still = Glow.standstill(st.speed || 0);
             if (Math.abs(still - this.tw.still.to[0]) > 0.02) this._animate('still', [still], 350);
-            // Schaltblitz
+            // Schaltanzeige
             this.shift.rpm = st.rpm || 0;
             this._shiftNow();
         });

@@ -7,7 +7,7 @@
  *
  *   load()            -> { w, h, pixels } (RGBA) oder null, wenn die Datei fehlt oder nicht lesbar ist (einmal gelesen)
  *   box(o)            -> Bildschirmrechteck { x, y, w, h } (folgt der Einpassung o.fit)
- *   zones(o)          -> freie Zonen, die Mitte mit Emblem erst darunter
+ *   zones(o)          -> freie Zonen, die Mitte mit Emblem (und Schaltanzeige, shift.js) erst darunter
  *   draw(S, o)        zeichnet es in eine Zeichenfläche mit rect() (Art.scaled ohne Einpassung: Bildschirmkoordinaten)
  *
  * Node 8: nur fs/path/zlib.
@@ -16,6 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const Gm = require('./geometry');
 const Png = require('./png');
+const Shift = require('./shift');
 
 const FILE = path.join(__dirname, 'emblem.png');
 // Lage wie das Modell-Logo der M-Modelle: waagrecht genau in der Mitte, senkrecht auf der Höhe der oberen
@@ -60,12 +61,15 @@ function box(o) {
 
 /**
  * Freie Zonen mit Emblem: die Mitte beginnt erst unter dem Emblem (sonst schnitte ihr Cut-out es weg). Darüber, oben
- * in der Mitte, zeichnet die App nur das Emblem. Ohne Emblem (o.emblem falsch oder Datei fehlt) die festen Zonen.
+ * in der Mitte, zeichnet die App nur das Emblem. Seit 1.8.0 ebenso unter der Schaltanzeige (shift.js, Einstellung
+ * shift nicht 'off'; sie steht gleich unter dem Emblem, auch ohne Emblem). Ohne beides die festen Zonen.
  */
 function zones(o) {
-    const z = Gm.freeZones(), e = o && o.emblem ? load() : null;
-    if (!e) return z;
-    const b = box(o), top = b.y + b.h + ZONE_GAP;
+    const z = Gm.freeZones(), e = o && o.emblem ? load() : null, bar = !o || o.shift !== 'off';
+    if (!e && !bar) return z;
+    let top = 0;
+    if (e) { const b = box(o); top = b.y + b.h + ZONE_GAP; }
+    if (bar) { const l = Shift.layer(o); top = Math.max(top, l.y + l.h + ZONE_GAP); }
     return z.map((q) => (q.name === 'Mitte' ? Object.assign(q, { y: top, h: Gm.H - top }) : q));
 }
 
