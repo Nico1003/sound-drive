@@ -52,9 +52,10 @@ const { Kombi } = require('./cluster');
 const Modes = require('./modes');
 const Ui = require('./ui');
 const { Info } = require('./info');
+const { Acc } = require('./acc');
 const AccScan = require('./accscan');
 
-const VERSION = '1.8.5';
+const VERSION = '1.8.6';
 const FES = 'de.bmw.infotainment.drivingexcitement.FES';
 const CCM = 'de.bmw.infotainment.checkcontrol.CheckControlMaster';
 const STALE_MS = 2500;
@@ -201,6 +202,9 @@ function makeCore(host) {
 
     /* Musik, Fahrt, Außentemperatur, Reifendruck für die Zusatzanzeigen: abonniert erst, wenn sie an sind */
     const info = new Info({ log, signals: host.signals });
+    // Abstandstempomat (seit 1.8.6 erst Abo und Protokoll, acc.js): immer, auch ohne Zusatzanzeigen
+    const acc = new Acc({ log, signals: host.signals });
+    acc.start();
     if (opts().widgets !== 'off') info.start();
     /** Werte der Zusatzanzeigen (cluster.js holt sie im eigenen Takt) */
     function extra() {
@@ -321,10 +325,10 @@ function makeCore(host) {
     setInterval(() => { try { decide(); if (state.show) kombi.update(snapshot(), 'slow'); } catch (e) { log.warn('Takt: ' + (e && e.stack || e)); } }, 250);
     decide();
     log.info('M Kombi ' + VERSION + ' läuft');
-    // Suche nach den Signalen des Abstandstempomaten im Katalog des Head Units (seit 1.8.4, nur Protokoll): einmal
-    // 20 s nach dem Start (bis 1.8.4 zweimal, die Zeilen standen doppelt im QR-Log)
+    // Katalog des Head Units (seit 1.8.4, nur Protokoll): einmal 20 s nach dem Start; seit 1.8.6 die Einzelheiten der
+    // gefundenen Schnittstellen des Tempomaten (accscan.detail), nicht mehr die breite Suche
     { const t = setTimeout(() => AccScan.run(log), 20000); if (t && t.unref) t.unref(); }
-    return { car, kombi, state, opts, snapshot, extra, info, test, decide, engine, engineInfo, scaleSub, drive, toggle, learn, chooseMode, playIntro, cycle, wanted: () => Modes.wanted(settings) };
+    return { car, kombi, state, opts, snapshot, extra, info, acc, test, decide, engine, engineInfo, scaleSub, drive, toggle, learn, chooseMode, playIntro, cycle, wanted: () => Modes.wanted(settings) };
 }
 
 /* ---------------- Bildschirm im Head Unit: Status und Einstellungen (ui.js) ---------------- */

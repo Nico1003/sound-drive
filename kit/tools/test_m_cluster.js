@@ -1429,12 +1429,72 @@ check('Suche nach dem Abstandstempomaten (seit 1.8.4, schärfer seit 1.8.5): Nam
     const lines = [], lg = { info: (m) => lines.push(m), warn: (m) => lines.push('W ' + m) };
     A.run(lg, { file: '/x.json', readFile: (f, enc, cb) => { const e = new Error('nope'); e.code = 'EACCES'; cb(e); } });
     assert(lines.length === 1 && /nicht lesbar \(\/x\.json\): EACCES/.test(lines[0]), lines.join(' | '));
-    lines.length = 0; A.run(lg, { readFile: (f, enc, cb) => cb(null, JSON.stringify(cat)) });
+    lines.length = 0; A.run(lg, { mode: 'scan', readFile: (f, enc, cb) => cb(null, JSON.stringify(cat)) });
     assert(lines.length === L.length && lines.every((l) => l.indexOf('acc-suche: ') === 0), lines.join(' | '));
     lines.length = 0; A.run(lg, { readFile: () => { throw new Error('kaputt'); } });
     assert(lines.length === 1 && /^W acc-suche/.test(lines[0]), 'wirft');
 });
-check('Karte in BMWs Anzeige (seit 1.8.3, Form seit 1.8.5): Randlinie wie Cockpit+ innen am Ring, keine gerade Kante, unten bis 606 mit Tasche für Meldungen', () => {
+check('Einzelheiten zum Abstandstempomaten (seit 1.8.6): Rohtext von FASuS und GapVehicleAhead, Instanzen, verwiesene Datentypen in zwei Stufen', () => {
+    const A = require(path.join(APP, 'accscan'));
+    const T = 'de.bmw.infotainment.fasustypes.FASuSTypes.';
+    const cat = { version: 3,
+        instanceIDs: { 'de.bmw.infotainment.fasus.FASuS': ['1'] },
+        datatypes: {},
+        interfaces: {
+            'de.bmw.infotainment.fasus.FASuS': { fields: [{ name: 'displayDriverAssistenceSystemLongitudinalGuidance', dataRef: T + 'DisplayDriverAssistenceSystemLongitudinalGuidanceWrapper' }] },
+            'de.bmw.dass.GapVehicleAhead': { GapVehicleAhead: { GapVehicleDrivingAhead: { dataRef: 'GapVehicleDrivingAheadWrapper' } } },
+            'de.bmw.body.Other': { x: { dataRef: T + 'Unused' } } } };
+    cat.datatypes[T + 'DisplayDriverAssistenceSystemLongitudinalGuidanceWrapper'] = { members: [{ name: 'displayXCC', dataRef: 'FASuSTypes.DisplayXCC' }, { name: 'valueRequestSpeed', dataRef: 'uint16' }, { name: 'activeFunctionDriverAssistenceSystemLDM', dataRef: 'ActiveFunctionDriverAssistenceSystemLDM' }] };
+    cat.datatypes[T + 'DisplayXCC'] = { values: ['ACC_AKTIV', 'ACC_AUS'] };
+    cat.datatypes[T + 'ActiveFunctionDriverAssistenceSystemLDM'] = { values: ['XCC_AKTIV', 'SLD_AKTIV'] };
+    cat.datatypes[T + 'Unused'] = { values: ['NIE'] };
+    cat.datatypes['de.bmw.dasstypes.DASSTypes.GapVehicleDrivingAheadWrapper'] = { members: [{ name: 'gapVehicleDrivingAhead' }] };
+    const L = A.detail(JSON.stringify(cat)), all = L.join(' | ');
+    assert(/^Einzelheiten: 3 Schnittstellen, 5 Datentypen$/.test(L[0]), L[0]);
+    assert(L.some((l) => /^Roh de\.bmw\.infotainment\.fasus\.FASuS: \{"fields"/.test(l)), all);
+    assert(L.some((l) => /^Instanzen de\.bmw\.infotainment\.fasus\.FASuS: \["1"\]$/.test(l)), all);
+    assert(L.some((l) => /^Typ .*LongitudinalGuidanceWrapper: \{"members"/.test(l)), 'Hülle: ' + all);
+    assert(L.some((l) => /^Typ .*FASuSTypes\.DisplayXCC: \{"values":\["ACC_AKTIV","ACC_AUS"\]\}$/.test(l)), 'Teil mit Pfad: ' + all);
+    assert(L.some((l) => /^Typ .*ActiveFunctionDriverAssistenceSystemLDM: .*XCC_AKTIV/.test(l)), 'Teil mit Kurznamen: ' + all);
+    assert(L.some((l) => /^Typ de\.bmw\.dasstypes\.DASSTypes\.GapVehicleDrivingAheadWrapper/.test(l)), 'GapVehicleAhead: ' + all);
+    assert(!/Unused|NIE/.test(all), 'nicht verwiesener Typ gelistet: ' + all);
+    // lange Rohtexte gekürzt, fehlende Schnittstelle genannt, höchstens 110 Zeilen
+    cat.interfaces['de.bmw.infotainment.fasus.FASuS'].big = 'x'.repeat(5000);
+    const B = A.detail(JSON.stringify(cat));
+    assert(B.some((l) => /Zeichen mehr/.test(l)) && B.every((l) => l.length <= 260), 'nicht gekürzt');
+    delete cat.interfaces['de.bmw.dass.GapVehicleAhead'];
+    assert(A.detail(JSON.stringify(cat)).some((l) => l === 'de.bmw.dass.GapVehicleAhead: nicht im Katalog'));
+    assert(/kein JSON/.test(A.detail('kaputt')[0]));
+    // run schreibt seit 1.8.6 die Einzelheiten
+    const lines = [], lg = { info: (m) => lines.push(m), warn: (m) => lines.push('W ' + m) };
+    A.run(lg, { readFile: (f, enc, cb) => cb(null, JSON.stringify(cat)) });
+    assert(/^acc-suche: Einzelheiten/.test(lines[0]), lines[0]);
+});
+check('Abstandstempomat (seit 1.8.6): FASuS immer abonniert, jede Änderung ohne Zähler ins Protokoll, höchstens 60', () => {
+    const { Acc, IF, FIELD, compact } = require(path.join(APP, 'acc'));
+    assert.strictEqual(IF, 'de.bmw.infotainment.fasus.FASuS');
+    const app = JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8'));
+    assert(app.signals[IF] && app.signals[IF]._optional && app.signals[IF][FIELD] === 'rs', 'nicht in app.json (optional)');
+    const logs = [], log = { info: (m) => logs.push(m), warn: (m) => logs.push('W ' + m) };
+    let handlers = null, inst = null;
+    const acc = new Acc({ log, signals: { watch: (i, n, h) => { inst = n; handlers = h; return Promise.resolve({ available: true }); } } });
+    acc.start(); acc.start();
+    assert(handlers && typeof handlers[FIELD] === 'function' && inst === '1', 'nicht abonniert');
+    const v = (n, alive) => ({ cRCDisplayDriverAssistenceSystemLongitudinalGuidance: alive * 7, aliveDisplayDriverAssistenceSystemLongitudinalGuidance: alive, displayXCC: 'X', valueRequestSpeed: n });
+    handlers[FIELD](v(120, 1)); handlers[FIELD](v(120, 2)); handlers[FIELD](v(130, 3));
+    const a = logs.filter((l) => /^acc: \{/.test(l));
+    assert.strictEqual(a.length, 2, 'nur der Zähler geändert, trotzdem protokolliert: ' + a.join(' | '));
+    assert.strictEqual(a[0], 'acc: {"displayXCC":"X","valueRequestSpeed":120}');
+    assert.strictEqual(acc.rev, 2); assert.strictEqual(acc.v.valueRequestSpeed, 130);
+    for (let i = 0; i < 100; i++) handlers[FIELD](v(i, i));
+    assert.strictEqual(logs.filter((l) => /^acc: \{/.test(l)).length, 60, 'mehr als 60 Zeilen');
+    assert(logs.some((l) => /nicht mehr im Protokoll/.test(l)));
+    assert.strictEqual(compact({ a: { counterX: 1, b: 2 } }), '{"a":{"b":2}}');
+    // ohne signals: nichts, kein Fehler
+    new Acc({ log }).start();
+    assert(!logs.some((l) => /^W /.test(l)), logs.filter((l) => /^W /.test(l)).join(' | '));
+});
+check('Karte in BMWs Anzeige (seit 1.8.3, Form seit 1.8.5/1.8.6): Randlinie wie Cockpit+ innen am Ring, keine gerade Kante, unten bis 606 ohne Aussparung', () => {
     const Art = require(path.join(APP, 'art')), o = { fit: { scale: 116, x: 0, y: 0 } }, m = Art.bmwMask(o), M = Gm.MAP_RECT;
     const at = (x, y) => { const i = Math.floor((x - M.x) / m.scale), j = Math.floor((y - M.y) / m.scale); return i < 0 || j < 0 || i >= m.w || j >= m.h ? 0 : m.pixels[j * m.w + i] / 255; };
     assert.strictEqual(m.w * m.h, Art.mapMask(o).w * Art.mapMask(o).h, 'anderes Raster als das Kartenfenster');
@@ -1460,9 +1520,9 @@ check('Karte in BMWs Anzeige (seit 1.8.3, Form seit 1.8.5): Randlinie wie Cockpi
     assert(at(1266, 97) < 0.05, 'über dem Symbol des Tempomaten');
     // unten weiter als bis 1.8.4 (dort Schluss bei 566)
     assert(at(400, 575) > 0.5 && at(1520, 575) > 0.5, 'unten nicht weiter als bisher');
-    // Tasche für Meldungen und Symbole unten in der Mitte: durchsichtig, darüber wieder Karte
-    for (let x = 744; x <= 1176; x += 8) for (let y = 560; y < 616; y += 8) assert.strictEqual(at(x, y), 0, 'Karte in der Tasche bei ' + [x, y]);
-    assert(at(960, 500) > 0.95, 'über der Tasche keine Karte');
+    // keine Aussparung unten in der Mitte mehr (1.8.5 hatte eine, seit 1.8.6 wie Cockpit+): dort wie daneben
+    [[960, 560], [800, 570], [1120, 570]].forEach((p) => assert(at(p[0], p[1]) > 0.8, 'Aussparung bei ' + p + ': ' + at(p[0], p[1]).toFixed(2)));
+    assert(Math.abs(at(960, 590) - at(500, 590)) < 0.15, 'unten in der Mitte anders als daneben');
 });
 (SHADER_READY ? check : pending)('Neu anlegen (seit 1.8.3): nichts bleibt im Renderer liegen, auch nicht die Maske der Unterlage (sonst voll, Schrift abgelehnt)', () => {
     const clk = { t: 1e6 }, o = { map: 'full', widgets: 'map', wSpeed: 'on', wRight: 'media' };

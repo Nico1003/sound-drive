@@ -231,7 +231,7 @@ oder „Overlay-Mix: verbunden“ stehen. Wenn nicht, **Audio-Diagnose** öffnen
 |---|---|
 | Sound Drive (App) | 1.2.2 |
 | Sound Drive Audio (Tool) | 1.2.2 |
-| M Kombi (App) | 1.8.5 |
+| M Kombi (App) | 1.8.6 |
 | Cluster-Renderer (M Kombi) | 0.9.1003 |
 | Maps on cluster (M Kombi) | 0.15.1002 |
 | Fahrstil-Coach (App) | 1.0.3 |
@@ -241,7 +241,9 @@ zurückhaltend, Vollgas oben, Schub leiser). Ausgebaut sind wieder Begrenzer mit
 Resonanz-Suche, Motorordnungen, Rauigkeit und Schalteffekt; der Lautstärkeknopf gleicht wieder wie bis 1.1.3 im Player
 aus. Am PC gemessen ist Power Four bei Vollgas so laut wie 1.1.3, bei Teillast 2–3 dB leiser. Im Auto noch nicht geprüft.
 
-**M Kombi 1.8.5:** die Karte in BMWs Anzeige hat jetzt die Form von Cockpit+: innen an den Ringen entlang ohne
+**M Kombi 1.8.6:** die Suche hat die Schnittstelle des Tempomaten im Kombi gefunden (FASuS mit Wunschtempo,
+Abstandsstufe und Fahrzeug davor); die App abonniert sie und schreibt jede Änderung ins QR-Log, daraus entsteht die
+Anzeige. Die Aussparung unten in der Karte ist wieder weg, wie bei Cockpit+. 1.8.5: die Karte in BMWs Anzeige hat jetzt die Form von Cockpit+: innen an den Ringen entlang ohne
 gerade Kante links und rechts, weich auslaufend, unten bis kurz vor die Leiste, und unten in der Mitte durchsichtig, so
 dass Check-Control-Meldungen und Symbole der Assistenten zu sehen sind. Die Suche nach dem Abstandstempomaten ist
 schärfer (1.8.4 fand im Auto vor allem ACCESS und ACCEPTED) und listet die Namensräume und die Schnittstellen der

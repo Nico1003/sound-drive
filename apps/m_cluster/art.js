@@ -306,20 +306,18 @@ function mapMask(opts) { return mapMasks(opts).map; }
 /** Unterlage unter der Karte (seit 1.7.5), ebenso */
 function backMask(opts) { return mapMasks(opts).back; }
 
-/* ---------- Karte in BMWs Anzeige (seit 1.8.3, Form seit 1.8.5, Einstellung "überall") ----------
+/* ---------- Karte in BMWs Anzeige (seit 1.8.3, Form seit 1.8.5/1.8.6, Einstellung "überall") ----------
  * Ist die M-Anzeige verborgen (anderer Fahrmodus), liegt die Karte in BMWs eigener Anzeige. Seit 1.8.5 mit der Form, die
  * Cockpit+ dort benutzt (sein Renderer, mask_mode 1; nur die Zahlen übernommen, die Rechnung ist eigen): eine Randlinie,
  * die innen an BMWs Ringen entlang läuft (halbe Breite je Höhe als Polynom um y 360, etwa 60 px innen am Ring, so
  * dass sie das Kartenrechteck nie berührt: keine gerade Kante mehr links und rechts), oben leicht gebogen ab y 86,
  * unten bis y 606 (außen 598). Bis an diese Linie deckend, davor ein weicher Saum: seitlich BMW.feather px, oben und
  * unten 0,85-fach, die Ecken weich verbunden (glattes Maximum). Der Saum lässt BMWs Ziffern innen am Ring lesbar.
- * Neu unten in der Mitte eine durchsichtige Tasche (BMW.pocket): dort zeigt BMW Check-Control-Meldungen und darüber
- * Symbole der Assistenten; unter y pocket.top zwischen x 960 ± pocket.hw keine Karte, nach außen in pocket.f px
- * weich wieder Karte. Feste Bildschirmkoordinaten: BMWs Anzeige bewegt sich nicht mit unserer Feinjustage. Gleiches
+ * Wie bei Cockpit+ ohne Aussparung für Meldungen: BMWs Kasten der Check-Control-Meldungen liegt unter y 606 (die
+ * Tasche unten in der Mitte von 1.8.5 ist seit 1.8.6 wieder weg, im Auto gewünscht). Feste Bildschirmkoordinaten: BMWs Anzeige bewegt sich nicht mit unserer Feinjustage. Gleiches
  * Raster wie mapMask (über Gm.MAP_RECT, MASK.scale-fach verkleinert): der Renderer bekommt es in dasselbe Asset,
  * wenn die Ansicht wechselt. */
-const BMW = { mid: 960, feather: 52, top: 86, topRise: 26, bottom: 606, bottomFall: 8, span: 560, soft: 0.45,
-    pocket: { hw: 240, top: 552, r: 28, f: 40 } };
+const BMW = { mid: 960, feather: 52, top: 86, topRise: 26, bottom: 606, bottomFall: 8, span: 560, soft: 0.45 };
 /** halbe Breite der Randlinie und Faktor waagrechter -> senkrechter Abstand je Bildschirmhöhe (Zahlen von Cockpit+) */
 function bmwEdge(y) {
     if (y <= 360) {
@@ -338,11 +336,7 @@ function bmwAt(sx, sy) {
     const side = (ax - e[0]) * e[1] / f, top = (BMW.top + BMW.topRise * tt * tt - sy) / fv, bot = (sy - (BMW.bottom - BMW.bottomFall * tb * tb)) / fv;
     const d = softMax(softMax(side, top, BMW.soft), bot, BMW.soft);
     const c = 1 - smooth(-1, 0, d);
-    if (c <= 0.002) return 0;
-    // Tasche unten in der Mitte: Abstand zu einem nach unten offenen Rechteck mit runden Ecken
-    const P = BMW.pocket, qx = ax - (P.hw - P.r), qy = P.top + P.r - sy;
-    const dp = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - P.r;
-    return c * smooth(0, P.f, dp);
+    return c <= 0.002 ? 0 : c;
 }
 const BM = { v: null };
 function bmwMask() {

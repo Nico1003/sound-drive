@@ -19,9 +19,10 @@
  * Eine Schnittstelle ist ein Schlüssel oder ein "name" der Form de.bmw.… / com.…; darunter zählen Schlüssel und
  * "name"-Werte als Bestandteile (ohne Wörter des Formats wie fields, outputs, dataRef; ohne den eigenen Kurznamen).
  *
- *   scan(text)          -> [Zeilen] (ohne "acc-suche: ")
- *   run(log, opts)      liest die Datei (opts.file, Standard CATALOG, MK_SOMEIP_CATALOG; opts.readFile für Tests) und schreibt die
- *                       Zeilen ins Protokoll; wirft nie
+ *   scan(text)          -> [Zeilen] (ohne "acc-suche: "), die breite Suche (1.8.5)
+ *   detail(text)        -> [Zeilen], Rohtext der gefundenen Schnittstellen und ihrer Datentypen (seit 1.8.6)
+ *   run(log, opts)      liest die Datei (opts.file, Standard CATALOG, MK_SOMEIP_CATALOG; opts.readFile für Tests) und schreibt
+ *                       detail() ins Protokoll (opts.mode 'scan': die breite Suche); wirft nie
  *
  * Node 8: kein ?., ??, Objekt-Spread.
  */
@@ -140,16 +141,86 @@ function scan(text) {
     return lines;
 }
 
+/* ---------- Einzelheiten (seit 1.8.6) ----------
+ * Die Suche von 1.8.5 fand im Auto die Schnittstelle des Tempomaten im Kombi (de.bmw.infotainment.fasus.FASuS) und den
+ * Abstand zum Vordermann (de.bmw.dass.GapVehicleAhead). Für die Anzeige fehlen noch die Werte der Aufzählungen (etwa
+ * displayXCC, displayGapChoice) und das Format: detail() schreibt den Rohtext dieser Schnittstellen, ihren Eintrag in
+ * instanceIDs und die Datentypen, auf die sie verweisen (zwei Stufen: Hülle, dann deren Teile), je gekürzt. */
+const DETAIL = ['de.bmw.infotainment.fasus.FASuS', 'de.bmw.dass.GapVehicleAhead'];
+const RAW_LINES = 6, TYPE_LINES = 3, MAX_TYPES = 30, DETAIL_LINES = 110;
+function rawLines(head, node, n, out) {
+    let raw = '';
+    try { raw = JSON.stringify(node); } catch (e) { raw = String(e); }
+    raw = raw || 'null';
+    // je Zeile höchstens LINE Zeichen samt Kopf
+    let at = 0;
+    for (let i = 0; i < n && at < raw.length; i++) {
+        const h = i ? '  … ' : head, w = Math.max(40, LINE - h.length);
+        out.push(h + raw.slice(at, at + w));
+        at += w;
+    }
+    if (at < raw.length) out.push('  … (' + (raw.length - at) + ' Zeichen mehr)');
+}
+function detail(text) {
+    let db;
+    try { db = JSON.parse(text); } catch (e) { return ['Katalog kein JSON: ' + (e && e.message)]; }
+    if (!db || typeof db !== 'object') return ['Katalog leer'];
+    const ifs = collect(db.interfaces || db), types = collect(db.datatypes || {}), tnames = Object.keys(types);
+    const byShort = {};
+    tnames.forEach((n) => { const k = short(n); (byShort[k] || (byShort[k] = [])).push(n); });
+    // Verweise auf Datentypen im Rohtext: voller Name, Name mit Teil des Pfads, oder eindeutiger Kurzname (groß)
+    const refs = (raw) => {
+        const out = [], re = /"([A-Za-z_][\w.]*)"/g;
+        let m;
+        while ((m = re.exec(raw))) {
+            const s = m[1];
+            let hit = types[s] ? s : null;
+            if (!hit && s.indexOf('.') > 0) hit = tnames.filter((n) => n.slice(-s.length - 1) === '.' + s)[0] || null;
+            if (!hit && /^[A-Z]/.test(s) && byShort[s] && byShort[s].length === 1) hit = byShort[s][0];
+            if (hit && out.indexOf(hit) < 0) out.push(hit);
+        }
+        return out;
+    };
+    const lines = ['Einzelheiten: ' + Object.keys(ifs).length + ' Schnittstellen, ' + tnames.length + ' Datentypen'];
+    const seen = {};
+    DETAIL.forEach((name) => {
+        const f = ifs[name];
+        if (!f) { lines.push(name + ': nicht im Katalog'); return; }
+        rawLines('Roh ' + name + ': ', f.node, RAW_LINES, lines);
+        const ids = db.instanceIDs;
+        if (ids && typeof ids === 'object') {
+            let inst = Array.isArray(ids) ? ids.filter((x) => JSON.stringify(x).indexOf(name) >= 0) : ids[name];
+            if (inst === undefined) { const k = Object.keys(ids).filter((x) => x.indexOf(short(name)) >= 0); inst = k.length ? k.map((x) => [x, ids[x]]) : 'kein Eintrag'; }
+            rawLines('Instanzen ' + name + ': ', inst, 1, lines);
+        }
+        // Datentypen: erst die, auf die die Schnittstelle verweist, dann deren Teile
+        let level = refs(JSON.stringify(f.node));
+        for (let d = 0; d < 2 && level.length; d++) {
+            const next = [];
+            level.forEach((t) => {
+                if (seen[t] || Object.keys(seen).length >= MAX_TYPES) return;
+                seen[t] = true;
+                const raw = JSON.stringify(types[t].node);
+                rawLines('Typ ' + t + ': ', types[t].node, TYPE_LINES, lines);
+                refs(raw).forEach((r) => { if (!seen[r] && next.indexOf(r) < 0) next.push(r); });
+            });
+            level = next;
+        }
+    });
+    if (lines.length > DETAIL_LINES) { const n = lines.length - DETAIL_LINES + 1; lines.length = DETAIL_LINES - 1; lines.push('… ' + n + ' Zeilen mehr'); }
+    return lines;
+}
+
 function run(log, opts) {
     const file = (opts && opts.file) || CATALOG, read = (opts && opts.readFile) || fs.readFile;
     try {
         read(file, 'utf8', (e, text) => {
             try {
                 if (e) { log.info('acc-suche: Katalog nicht lesbar (' + file + '): ' + (e.code || e.message)); return; }
-                scan(text).forEach((l) => log.info('acc-suche: ' + l));
+                ((opts && opts.mode === 'scan') ? scan(text) : detail(text)).forEach((l) => log.info('acc-suche: ' + l));
             } catch (x) { log.warn('acc-suche: ' + (x && x.stack || x)); }
         });
     } catch (e) { log.warn('acc-suche: ' + (e && e.stack || e)); }
 }
 
-module.exports = { scan, run, hit, CATALOG };
+module.exports = { scan, detail, run, hit, CATALOG, DETAIL };

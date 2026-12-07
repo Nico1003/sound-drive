@@ -486,13 +486,13 @@ nach 20 s ist BMWs Mitte frei wie oben. Im QR-Log steht „kombi: Maps on cluste
 bleibt alles wie bis 1.8.1. Im Auto bestätigt (QR-Log 7.12.2026): die App liest die Datei, „showing“ und „idle“
 wechseln mit dem Handy.
 
-**Karte in BMWs Anzeige (seit 1.8.3, „überall“, Form seit 1.8.5):** Ist die M-Anzeige verborgen (anderer Fahrmodus),
+**Karte in BMWs Anzeige (seit 1.8.3, „überall“, Form seit 1.8.5, ohne Aussparung seit 1.8.6):** Ist die M-Anzeige verborgen (anderer Fahrmodus),
 liegt die Karte groß in BMWs Anzeige, mit der Form, die Cockpit+ dort benutzt (die Zahlen aus dem Renderer von
 Cockpit+, `mask_mode` 1, die Rechnung ist eigen): eine Randlinie innen an BMWs Ringen (etwa 60 px innen am Ring),
 oben leicht gebogen ab y 86, unten bis y 606 (außen 598). Bis an diese Linie deckend, davor ein weicher Saum von 52 px
-(oben und unten 44 px, Ecken weich verbunden), so dass BMWs Ziffern lesbar bleiben. Unten in der Mitte (x 720–1200
-ab y 552, 40 px weicher Übergang) ist eine **durchsichtige Tasche**: dort zeigt BMW Check-Control-Meldungen und
-darüber die Symbole der Assistenten. Feste Bildschirmkoordinaten (`art.bmwMask`, `bmwAt`, `BMW`), unabhängig von der
+(oben und unten 44 px, Ecken weich verbunden), so dass BMWs Ziffern lesbar bleiben. Wie bei Cockpit+ ohne eigene
+Aussparung für Meldungen: BMWs Kasten der Check-Control-Meldungen liegt unter y 606 (1.8.5 hatte unten in der Mitte
+eine durchsichtige Tasche; im Auto gefiel sie nicht, seit 1.8.6 wieder weg). Feste Bildschirmkoordinaten (`art.bmwMask`, `bmwAt`, `BMW`), unabhängig von der
 Feinjustage. In der M-Anzeige bleibt das Kartenfenster wie bisher. Beim Wechsel der Ansicht bekommt die Maske der
 Karte neue Pixel (dasselbe Asset, kein neues Hosten). 1.8.3/1.8.4 reichte die Karte bis an BMWs Ring selbst, links und
 rechts schnitt das Kartenrechteck (ab x 144) sie aber gerade ab, und unten endete sie bei y 566; bis 1.8.2 lag sie
@@ -725,19 +725,27 @@ Nur für die Zusatzanzeigen (alle optional, nur mit „Zusatzanzeigen“ an): Ö
 `Light.IndicatorSteeringColumn`/`IndicatorSteeringColumnComplete` (`operationColumnStalks`, Bit 0x40). Fehlt dem
 Auto ein Feld, nimmt die Installation es heraus; dann fehlt nur das, wofür es da war.
 
-**Abstandstempomat (Suche seit 1.8.4, schärfer seit 1.8.5, Anzeige geplant):** Für eine Anzeige wie bei BMW (im
+**Abstandstempomat (Suche seit 1.8.4, Abo seit 1.8.6, Anzeige geplant):** Für eine Anzeige wie bei BMW (im
 Digitaltempo das Auto davor mit den Abstandsstrichen und das Wunschtempo, in der M-Anzeige eine grüne Marke am Tacho)
-fehlen die Namen der Schnittstellen: öffentlich steht nichts, Cockpit+ liest nur den Abstand zum Vordermann
-(`de.bmw.dass.GapVehicleAhead`). Sie stehen im Katalog des Head Units (`/etc/oap/someip/someip-interfaces.json`).
-`apps/m_cluster/accscan.js` liest ihn 20 s nach dem Start und schreibt Zeilen „acc-suche: …“ ins Protokoll.
-Aus dem Auto (QR-Log 7.12.2026, 1.8.4): die App darf den Katalog lesen; er hat 4,7 MB und die obersten Schlüssel
-`datatypes`, `instanceIDs`, `interfaces`, `version`. Die 40 Zeilen von 1.8.4 waren aber voller Fehltreffer (ACCESS,
-ACCEPTED, Acceleration/Longitudinal, FollowMeHome). Seit 1.8.5 (höchstens 120 Zeilen): Größe und Anzahl
-Schnittstellen/Datentypen, alle Namensräume der Schnittstellen mit Anzahl, jede Schnittstelle eines Namensraums der
-Assistenz (`dass`, `adas`, `fas`, …assist…) mit ihren Feldern, andere Schnittstellen mit passendem Namen oder Feld
-(nur strenge Wörter wie Cruise, SetSpeed, Headway, VehicleAhead; ACC/DCC/FGR/LDM nur als eigenes Wort), passende
-Datentypen mit ihren Werten und ein Stück Rohtext der ersten Schnittstelle der Assistenz (Format). Abonniert wird
-nichts.
+fehlten die Namen der Schnittstellen; sie stehen nur im Katalog des Head Units (`/etc/oap/someip/someip-interfaces.json`,
+4,7 MB, Schlüssel `datatypes`, `instanceIDs`, `interfaces`, `version`; 683 Schnittstellen, 7325 Datentypen).
+`apps/m_cluster/accscan.js` liest ihn 20 s nach dem Start. Die Suche von 1.8.5 fand im Auto (QR-Log 7.12.2026):
+
+- `de.bmw.infotainment.fasus.FASuS`, Feld `displayDriverAssistenceSystemLongitudinalGuidance` (Typ
+  `FASuSTypes.DisplayDriverAssistenceSystemLongitudinalGuidanceWrapper`) mit `displayXCC`,
+  `activeFunctionDriverAssistenceSystemLDM` (`KEINE_LAENGSDYNAMIKFUNKTION_AKTIV`, `XCC_AKTIV`, `SLD_AKTIV`,
+  `HDC_AKTIV`, …), `displayRequestSpeed`/`valueRequestSpeed` (Wunschtempo), `displayGapChoice`/`displayGapChoiceMode`
+  (Abstandsstufe), `displayGapInformation` (Fahrzeug davor), `displaySLD`, `displayHDC`, `statusISA2` und Prüfsumme/Zähler;
+  das ist die Anzeige des Tempomaten im Kombi.
+- `de.bmw.dass.GapVehicleAhead` (Abstand und Daten des Vordermanns, wie Cockpit+), dazu Typen des Display-Data-Servers
+  (`LDMAccBars` `DISTANCE_1`…`DISTANCE_4_RUEKO`, `LDMSetSpeed`, `LDMSetSpeedColour` `ACTIVE_GREEN`/`INACTIVE_GREY`,
+  `LDMIconId` `ACC_WITH_TARGET_OBJECT`/`ACC_WITHOUT_TARGET_OBJECT`, `LDMIconState`), vermutlich für das HUD.
+
+Seit 1.8.6 abonniert die App FASuS immer (`apps/m_cluster/acc.js`, in app.json optional) und schreibt jede Änderung
+des Werts ohne Prüfsumme und Zähler als „acc: {…}“ ins Protokoll (höchstens 60 je Start), nach 30 s auch, ob die
+Schnittstelle da ist. Statt der breiten Suche schreibt `accscan.detail` den Rohtext von FASuS und GapVehicleAhead,
+ihren Eintrag in `instanceIDs` und die Datentypen, auf die sie verweisen (mit den Werten der Aufzählungen). Mit
+diesen Werten aus einer Fahrt mit Tempomat entsteht die Anzeige.
 
 ## Im Auto noch ungetestet
 
@@ -746,10 +754,10 @@ Befehle an den Cluster-Renderer (gegen eine Attrappe seines Clients), die Sicher
 WebGL im Browser, seit 1.7.0 alles zusammen im Auto-Simulator (`kit/tools/m_cluster_car.js`, echte App gegen eine
 Nachbildung des Renderers). **Nicht** geprüft, weil es nur im Auto geht:
 
-- **1.8.5, Suche nach dem Abstandstempomaten:** ob die schärfere Suche die Schnittstellen des Tempomaten findet (am PC
-  nur mit einem nachgebauten Katalog im Format aus dem Auto geprüft; lesen darf die App ihn, 1.8.4 im Auto).
-- **1.8.5, Karte in BMWs Anzeige:** wie Saum und Tasche unten im Auto wirken (Ziffern, Digitaltempo links unten unter
-  dem Saum, Meldungen und Symbole der Assistenten in der Tasche); die Tasche ist aus einem Foto geschätzt.
+- **1.8.6, Abstandstempomat:** ob das Abo von FASuS (Instanz 1) im Auto Werte liefert und welche; ob die Einzelheiten
+  aus dem Katalog die Werte der Aufzählungen zeigen (am PC nur mit einem nachgebauten Katalog geprüft).
+- **1.8.6, Karte in BMWs Anzeige:** Form im Auto mit 1.8.5 gesehen und gut befunden; ohne die Tasche unten noch nicht
+  (ob BMWs Meldungen und die Symbole der Assistenten darüber ganz frei bleiben).
 - **1.8.3, Karte in BMWs Anzeige:** ob der Renderer neue Pixel der Maske beim Wechsel der Ansicht gleich übernimmt
   (im Simulator ja).
 - **1.8.3, Ruhenadel:** ob der kleine Keil neben der 0 (`geometry.needleM`, Lage aus dem Nachtfoto mit ~5 px Rand)
@@ -889,7 +897,8 @@ Meldung vollständig zu sehen ist, während die M-Anzeige stehen bleibt.
 | `apps/m_cluster/ui.js` | Bildschirm des Head Units (1600 × 520): Status, Chips der Fahrmodi (mit Balken beim lang Drücken), Kacheln der Einstellungen |
 | `apps/m_cluster/motion.js` | Zeigerbewegung: weiche Kurve je Meldung mit mitgenommener Geschwindigkeit, Abstand der Meldungen |
 | `apps/m_cluster/main.js` | Signale, Fahrmodi, Motorart → Drehzahlskala (`scaleOf`, `kit/runtime/engine.js`), Sicherheitsregeln (auch Karte überall nur bei weichem Grund), Bildschirm |
-| `apps/m_cluster/accscan.js` | Suche nach den Signalen des Abstandstempomaten im Katalog des Head Units (1.8.4, schärfer 1.8.5, nur Protokoll „acc-suche“) |
+| `apps/m_cluster/accscan.js` | Suche nach den Signalen des Abstandstempomaten im Katalog des Head Units (1.8.4, schärfer 1.8.5, Einzelheiten 1.8.6, nur Protokoll „acc-suche“) |
+| `apps/m_cluster/acc.js` | Abstandstempomat: Abo von FASuS, jede Änderung ins Protokoll „acc“ (seit 1.8.6) |
 | `apps/m_cluster/info.js` | Werte der Zusatzanzeigen: Reichweite, Verbrauch, Schnitt, Außentemperatur, Reifendruck, Musik (HmiMediaState, CarPlay, mit Spielzeit und Cover), BC-Taste (Blinkerhebel); Parser ohne Seiteneffekte |
 | `apps/m_cluster/jpeg.js` | eigener JPEG-Leser (Baseline, Progressive, Unterabtastung, Restart-Marken) als Generator; bei großen Bildern nur Gleichanteile (1/8) |
 | `apps/m_cluster/cover.js` | Albumcover: Stücke zusammensetzen, in Zeitscheiben lesen, Vorschaubild 80 px mit runden Ecken, Vorrat |
