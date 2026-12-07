@@ -6,7 +6,13 @@
  *
  * Fährt jedes Profil wie der Simulator: Leerlauf, Anfahren mit Hochschalten (Lastknick beim Schalten),
  * Gaswegnehmen bei hoher Drehzahl, Schub, erneutes Gasgeben, Konstantfahrt. In 5-ms-Fenstern wird die
- * Spitze (im Hochpass > 700 Hz, wo Klicks hervortreten) mit dem lauteren Median der 150 ms davor bzw. danach verglichen; Fenster über SPIKE (Faktor) gelten als Pop.
+ * Spitze (im Hochpass > 700 Hz, wo Klicks hervortreten) mit dem lauteren Median der 150 ms davor bzw. danach verglichen; Fenster über SPIKE (Faktor) gelten als Pop,
+ * wenn sie zudem PULSE-mal über den regelmäßigen Zündspitzen der Umgebung liegen (90-%-Quantil der ±150 ms). Ohne diese zweite
+ * Bedingung galten im Leerlauf die gewollten Zündimpulse selbst als Pops: Bei 800 U/min ist nur jedes 6. bis 8. Fenster eines
+ * mit Zündung, der Median misst die Ruhe dazwischen, und das "Bellen" (bark) jeder Zündung liegt beim Fünfzylinder und beim
+ * Reihensechser bei 3,0–3,5 x Median (schon in Sound Drive 1.1.3; die 2 s Leerlauf hier blieben dort nur zufällig darunter).
+ * Solche Fenster liegen höchstens 1,2-mal über den Zündspitzen daneben; künstlich eingefügte Klicks erkennt die Suche ab dem
+ * 5-Fachen des örtlichen Pegels so wie ohne die Bedingung (nur knapp über SPIKE und kleiner als die Zündungen daneben nicht).
  * Gibt je Profil die Anzahl und die Zeitpunkte (mit Fahrphase) aus. Exit-Code 1, wenn welche gefunden wurden.
  */
 const path = require('path');
@@ -17,7 +23,7 @@ const Profiles = require(path.join(ROOT, 'tools/iconix-audiod/profiles.js'));
 const args = process.argv.slice(2).filter((a) => a !== '--quiet');
 const quiet = process.argv.indexOf('--quiet') >= 0;
 const ids = args.length ? args : Profiles.ids;
-const SR = 24000, SPIKE = 3.2;
+const SR = 24000, SPIKE = 3.2, PULSE = 1.5;
 
 // Fahrt mit Schaltvorgängen (Lastknick 0.25 für 0,22 s wie im Simulator) und Lastwechseln
 function scenario(t) {
@@ -55,9 +61,11 @@ for (const id of ids) {
   const R = 30; // ±150 ms
   for (let i = R; i < pk.length - R; i++) {
     // Bezug: der lautere der beiden Mediane davor/danach – ein Anstieg (Gas geben) ist kein Pop
-    const mb = pk.slice(i - R, i).sort((a, b) => a - b)[R >> 1], ma = pk.slice(i + 1, i + R + 1).sort((a, b) => a - b)[R >> 1];
-    const med = Math.max(mb, ma);
-    if (pk[i] > 0.004 && pk[i] > SPIKE * med) hits.push([(i * 0.005).toFixed(2), phase[Math.floor(i * W / blk)], (pk[i] / med).toFixed(1)]);
+    const before = pk.slice(i - R, i).sort((a, b) => a - b), after = pk.slice(i + 1, i + R + 1).sort((a, b) => a - b);
+    const med = Math.max(before[R >> 1], after[R >> 1]);
+    // ... und die regelmäßigen Zündspitzen ringsum: Ein Pop ragt auch über sie hinaus (eine normale Zündung nicht)
+    const around = before.concat(after).sort((a, b) => a - b), pulses = around[Math.floor(around.length * 0.9)];
+    if (pk[i] > 0.004 && pk[i] > SPIKE * med && pk[i] > PULSE * pulses) hits.push([(i * 0.005).toFixed(2), phase[Math.floor(i * W / blk)], (pk[i] / med).toFixed(1)]);
   }
   total += hits.length;
   console.log(id.padEnd(7) + ' ' + hits.length + ' Pops' + (quiet || !hits.length ? '' : ': ' + hits.slice(0, 12).map((h) => h[0] + ' s ' + h[1] + ' x' + h[2]).join(', ')));
