@@ -1,8 +1,8 @@
-<h1 align="center">Sound Drive &amp; M Kombi</h1>
+<h1 align="center">Sound Drive · M Kombi · Maps im Vollbild</h1>
 
 <p align="center">
-  <b>Zwei Apps für BMW mit iDrive 7 (MGU): echter Motorsound aus den eigenen Lautsprechern und ein Kombi im Stil der
-  M-Modelle.</b><br>
+  <b>Für BMW mit iDrive 7 (MGU): echter Motorsound aus den eigenen Lautsprechern, ein Kombi im Stil der M-Modelle und
+  die Navigation vom Handy scharf im Vollbild hinter den Instrumenten.</b><br>
   Entwickelt und im Alltag gefahren in einem BMW 220d (G42). Installierbar über den MGU Store.
 </p>
 
@@ -14,15 +14,20 @@
 
 <table>
   <tr>
-    <td width="50%" align="center">
+    <td width="33%" align="center">
       <a href="#sound-drive"><img src="docs/screens/sound_drive.png" alt="Sound Drive: Tempo, Status des Tonwegs, Profilwahl und Lautstärke"></a><br>
       <b><a href="#sound-drive">Sound Drive</a></b><br>
       <sub>Motorsound live aus Drehzahl, Last und Tempo – acht Motoren, über die Fahrzeuglautsprecher</sub>
     </td>
-    <td width="50%" align="center">
+    <td width="33%" align="center">
       <a href="#m-kombi"><img src="docs/screens/m_cluster_shift.png" alt="M Kombi: Tacho und Drehzahl im M-Stil mit Schaltanzeige"></a><br>
       <b><a href="#m-kombi">M Kombi</a></b><br>
-      <sub>Tacho und Drehzahlmesser im M-Design direkt im Kombi, mit Schaltanzeige und Waze-Karte</sub>
+      <sub>Tacho und Drehzahlmesser im M-Design direkt im Kombi, mit Schaltanzeige</sub>
+    </td>
+    <td width="33%" align="center">
+      <a href="#maps-im-vollbild"><img src="docs/screens/m_cluster_map.png" alt="Maps im Vollbild: Karte vom Handy im Fenster hinter Tacho und Drehzahlmesser"></a><br>
+      <b><a href="#maps-im-vollbild">Maps im Vollbild</a></b><br>
+      <sub>Waze, Google Maps oder Apple Maps vom Handy in 1632 × 720 hinter den Instrumenten</sub>
     </td>
   </tr>
 </table>
@@ -31,7 +36,8 @@
 > Änderungen am eigenen Head Unit erfolgen auf eigenes Risiko. Lautstärke vernünftig wählen, damit
 > Warn- und Umgebungsgeräusche hörbar bleiben.
 
-**Inhalt:** [Sound Drive](#sound-drive) · [M Kombi](#m-kombi) · [Installation](#installation) ·
+**Inhalt:** [Sound Drive](#sound-drive) · [M Kombi](#m-kombi) · [Maps im Vollbild](#maps-im-vollbild) ·
+[Installation](#installation) ·
 [Versionen](#versionen) · [Fahrstil-Coach](#außerdem-fahrstil-coach) · [Für Entwickler](#für-entwickler) ·
 [Danksagung](#danksagung)
 
@@ -146,8 +152,7 @@ Tank, Öl, Reichweite, Uhrzeit und Check-Control zeigt BMW selbst.
 - **Kommt im richtigen Fahrmodus:** standardmäßig in Sport Individual (einstellbar: alle Sport-Modi, eigene Auswahl,
   immer; jeder Modus lässt sich anlernen), mit weichem Überblenden und Startanimation
 - **Flüssige Zeiger:** Die App rechnet sie zwischen den Meldungen des Autos weich weiter
-- **Waze-Karte im Kombi** (mit Waze on Cluster): hinter den Instrumenten in einem Fenster, oben und unten gerade, an den
-  Seiten rund und ringsum weich – nur in der M-Anzeige, überall oder aus
+- **Karte vom Handy im Kombi:** siehe [Maps im Vollbild](#maps-im-vollbild)
 - **Zusatzanzeigen wie bei Cockpit+:** Digitaltempo an BMWs Stelle und eine Infokarte mit Musik und Albumcover,
   Reichweite und Verbrauch, Öl und Wasser oder Reifendruck; die BC-Taste am Blinkerhebel blättert
 - **Sicher:** BMWs Kontrollleuchten und die Mitte mit Check-Control bleiben immer frei; bei einer Warnung tritt die App
@@ -172,6 +177,37 @@ und was offen ist: [docs/m_cluster.md](docs/m_cluster.md).
 
 ---
 
+## Maps im Vollbild
+
+<p align="center">
+  <img src="docs/screens/m_cluster_map.png" alt="Maps im Vollbild: Karte im Fenster zwischen und in den Instrumenten" width="100%">
+</p>
+
+Die Karte vom **Handy** – CarPlay mit Waze, Google Maps oder Apple Maps, oder Android Auto mit Google Maps – liegt groß
+und scharf hinter Tacho und Drehzahlmesser der M Kombi. Dafür baut dieses Repository eigene Fassungen der beiden
+Store-Werkzeuge von Robert Nisipeanu: **Maps on cluster (M Kombi)** und **Cluster-Renderer (M Kombi)**.
+
+- **Vollbild in 1632 × 720:** Das Handy zeichnet die Karte gleich in der Größe, in der sie im Kombi steht, 1:1 scharf.
+  Mit den normalen Werkzeugen sind es 1088 × 480, hochgezogen und weicher.
+- **Genau im Kartenfenster:** Die App schickt dem Renderer eine Maske mit; die Karte liegt nur innen in beiden
+  Instrumenten und in der Mitte dazwischen – oben und unten gerade, an den Seiten rund, ringsum weich auslaufend. Ziffern,
+  Skalen und BMWs Verkehrszeichen bleiben frei.
+- **Hinweise am richtigen Platz:** Das Handy legt Abbiegehinweis, Ankunft und Tempo in den sicheren Bereich in der Mitte
+  zwischen den Instrumenten.
+- **Sauber darunter:** eine schwarze Unterlage, damit BMWs eigene Anzeige und Navigation nicht durchscheinen; liefert
+  das Handy 20 s kein Bild, kommt BMWs Mitte zurück.
+- **Wann:** nur in der M-Anzeige (Standard), überall (auch in BMWs Anzeige) oder aus. Bei einer neuen
+  Check-Control-Meldung ist die Karte 20 s weg und die Mitte frei.
+- **Mit Zusatzanzeigen** wie bei Cockpit+: Digitaltempo und Infokarte mit Musik und Albumcover über der Karte.
+
+<sub>Bild aus der PC-Vorschau mit einer nachgestellten Karte (`m_cluster_preview.js --webgl --map`); im Auto kommt
+das echte Bild vom Handy.</sub>
+
+Braucht die M Kombi, beide Werkzeuge aus dieser Quelle und die App **Maps on cluster** aus dem offiziellen Store, nur
+iDrive 7. Details: [docs/m_cluster.md](docs/m_cluster.md#waze-karte-im-vollbild-seit-150).
+
+---
+
 ## Installation
 
 Voraussetzung ist ein iDrive 7 (MGU) mit Root-Zugang und installiertem
@@ -180,9 +216,9 @@ Voraussetzung ist ein iDrive 7 (MGU) mit Root-Zugang und installiertem
 1. Im MGU Store dieses Repository als Quelle hinzufügen: `Nico1003/sound-drive`
 2. **Sound Drive:** installieren, das Tool **Sound Drive Audio** kommt als Abhängigkeit automatisch mit. App öffnen,
    **Testsound** drücken – fertig.
-3. **M Kombi:** installieren, dazu aus dieser Quelle das Werkzeug **Cluster-Renderer (M Kombi)**. Für die Waze-Karte
-   außerdem **Maps on cluster (M Kombi)** aus dieser Quelle und die App **Maps on cluster** aus dem offiziellen Store
-   (dort **Patch**, Head Unit neu starten). Wer Cockpit+ hatte: erst dessen App und Werkzeuge deinstallieren, Schritt für
+3. **M Kombi:** installieren, dazu aus dieser Quelle das Werkzeug **Cluster-Renderer (M Kombi)**.
+4. **Maps im Vollbild:** zusätzlich das Werkzeug **Maps on cluster (M Kombi)** aus dieser Quelle und die App **Maps on
+   cluster** aus dem offiziellen Store (dort **Patch**, Head Unit neu starten). Wer Cockpit+ hatte: erst dessen App und Werkzeuge deinstallieren, Schritt für
    Schritt in [docs/m_cluster.md](docs/m_cluster.md#eigene-werkzeuge-seit-160).
 
 Updates kommen über den Store. Klappt bei Sound Drive etwas nicht: In der Statuszeile sollte „In der CarPlay-Musik“
