@@ -1385,6 +1385,42 @@ check('Shader der App (seit 1.7.4): keine Namen, die der Renderer selbst belegt 
     const line = cr.msgs.filter((m) => m.op === 'uniform' && m.name === 'u_line' && m.ref === k.wg.fx.plateK.ref).pop().v;
     assert.strictEqual(line[3], 0, 'weicher Schatten mit Rand');
 });
+(SHADER_READY ? check : pending)('Kartenbild (seit 1.8.2): ohne Bild vom Handy keine Zusatzanzeigen, Seitenfläche grau, BMWs Mitte frei, obwohl der Renderer "live" meldet', () => {
+    // im Auto ohne Handy: hosting blieb "live" (unsere Einbindung steht), Digitaltempo und Infokarte kamen trotzdem. Ob
+    // ein Bild kommt, steht in der Statusdatei von Maps on cluster ("showing"); hier gestellt
+    let feed = 'idle', reads = 0;
+    const clk = { t: 2e7 }, x = { speed: 77, info: { media: { title: 'Song', artist: 'Band', playing: true, elapsed: 1000, total: 200000 } } };
+    const { k, run, logs } = kombiWith({ map: 'full', widgets: 'map', wSpeed: 'on', wRight: 'media' }, clk, { extra: () => x, readFeed: (cb) => { reads++; cb(feed); } });
+    k.show(true);
+    const cr = ClientMod.ClusterRender.last; cr.hello(Object.assign({ hostLayers: true }, HELLO));
+    const back = cr.msgs.filter((m) => m.op === 'effect' && m.o.exclusive)[0], slot = cr.msgs.filter((m) => m.op === 'image' && m.o.target === 'map')[0];
+    const vis = (m) => !!cr.layers.get(m.ref).o.visible, umap = () => { const u = cr.msgs.filter((m) => m.op === 'animate' && m.o.name === 'u_map').pop(); return u ? u.o.keys[1][1] : 0; };
+    assert(reads >= 1, 'Statusdatei beim Hosten nicht gleich gelesen');
+    cr.emit('target', 'panel', 'shown'); cr.emit('hosting', 'map', { state: 'live' }); run(1500);
+    assert.strictEqual(k.widgetState().on, false, 'Zusatzanzeigen ohne Bild vom Handy');
+    assert.strictEqual(umap(), 0, 'Seitenfläche im Kartenmodus ohne Bild');
+    assert.strictEqual(vis(back), false, 'Unterlage ohne Bild (BMWs Mitte verdeckt)'); assert.strictEqual(vis(slot), false, 'Kartenplatz ohne Bild gehalten');
+    assert(/kein Bild vom Handy/.test(k.status().text), k.status().text);
+    // Handy verbunden: mit dem nächsten Lesen alles da
+    feed = 'showing'; run(1000);
+    assert.strictEqual(k.widgetState().on, true, 'Zusatzanzeigen mit Bild nicht da'); assert.strictEqual(k.widgetState().texts.speed, '77');
+    assert.strictEqual(umap(), 1); assert.strictEqual(vis(back), true); assert.strictEqual(vis(slot), true);
+    assert(/Waze-Karte im Kombi/.test(k.status().text), k.status().text);
+    // kurz ohne Bild (Umschalten in Waze): bleibt; länger als PIC_LOSS_MS: Anzeigen weg, Seitenfläche grau
+    feed = 'starting'; run(2000); assert.strictEqual(k.widgetState().on, true, 'Anzeigen bei kurzer Lücke weg');
+    feed = 'showing'; run(1000); feed = 'idle'; run(Cl.PIC_LOSS_MS + 1000);
+    assert.strictEqual(k.widgetState().on, false, 'Anzeigen bleiben ohne Bild'); assert.strictEqual(umap(), 0);
+    // Unterlage und Kartenplatz wie bei "hosting waiting" erst nach 20 s frei
+    assert.strictEqual(vis(back), true, 'Unterlage zu früh weg');
+    run(20000); assert.strictEqual(vis(back), false, 'Unterlage nach 20 s ohne Bild'); assert.strictEqual(vis(slot), false);
+    assert(logs.some((l) => /Kartenbild weg/.test(l)) && logs.some((l) => /Kartenbild da/.test(l)), 'nicht im Log');
+    // ohne Statusdatei (älteres Maps on cluster): wie bisher, "live" genügt
+    feed = null; run(1000);
+    assert.strictEqual(k.widgetState().on, true, 'ohne Statusdatei keine Anzeigen'); assert.strictEqual(vis(back), true);
+    // Karte freigegeben: kein Lesen mehr
+    k.show(false); const r0 = reads; run(5000); assert.strictEqual(reads, r0, 'liest weiter ohne Karte');
+    k.close();
+});
 check('Diagnose (seit 1.7.4): Zustände der Ebenen und erste Meldungen der Felder im Log, Endwert nach einer Animation', () => {
     // Endwert: nach dem weichen Zeigen setzt die App u_fade 1 noch einmal selbst (läuft die Animation im Renderer nicht,
     // blieben die Instrumente sonst unsichtbar, während die Bilder schon da sind: so im Auto mit 1.7.3 gesehen)

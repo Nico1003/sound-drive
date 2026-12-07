@@ -138,12 +138,20 @@ function targetState() {
     lastTarget = key;
     setTimeout(() => { c.emit('target', 'panel', st, sim.blocked ? 'Kombi' : '', sim.blocked ? 'Warnung im Kombi' : ''); c.emit('target', 'map', ms, mh, ''); }, 0);
 }
-/** Waze on Cluster: läuft die Karte (Handy liefert ein Bild) oder wartet sie */
+/** Waze on Cluster: wie im Auto meldet der Renderer "live", sobald unsere Einbindung steht, auch ohne Handy; ob ein Bild
+ * kommt, steht in der Statusdatei von Maps on cluster (MK_WOC_STATUS: "showing" mit Handy, sonst "idle"; ohne Waze on
+ * Cluster keine Datei) */
+function feedFile() {
+    try {
+        if (sim.tools === 'none') { if (fs.existsSync(process.env.MK_WOC_STATUS)) fs.unlinkSync(process.env.MK_WOC_STATUS); return; }
+        fs.writeFileSync(process.env.MK_WOC_STATUS, JSON.stringify({ ev: 'status', state: sim.phone ? 'showing' : 'idle', reason: sim.phone ? '' : 'waiting for the phone' }) + '\n');
+    } catch (e) { /* egal */ }
+}
 function hostingState() {
+    feedFile();
     const c = sim.client;
     if (!c || !sim.scene.host) return;
-    const ev = sim.tools === 'none' ? { state: 'waiting', reason: 'Waze on Cluster nicht installiert' }
-        : !sim.phone ? { state: 'waiting', reason: 'kein Bild vom Handy' } : { state: 'live', reason: '' };
+    const ev = sim.tools === 'none' ? { state: 'waiting', reason: 'Waze on Cluster nicht installiert' } : { state: 'live', reason: '' };
     sim.scene.hosting = ev;
     op({ op: 'hosting', ev });
     c.emit('hosting', 'map', ev);
@@ -152,6 +160,8 @@ global.__MK_SIM_MODULE = { ClusterRender: SimClient, DEFAULT_PATH: path.join(TMP
 fs.writeFileSync(path.join(TMP, 'sim_client.js'), 'module.exports = global.__MK_SIM_MODULE;\n');
 process.env.MK_CR_CLIENT = path.join(TMP, 'sim_client.js');
 process.env.MK_CR_SOCK = path.join(TMP, 'render.sock');
+process.env.MK_WOC_STATUS = path.join(TMP, 'woc_status.json');
+feedFile();
 
 // ./kit/... der App liegt im Repo unter kit/runtime; ./kit/mgu (das Head Unit) nicht starten
 fs.writeFileSync(path.join(TMP, 'mgu_stub.js'), 'module.exports = { run() {} };\n');
@@ -412,6 +422,7 @@ function action(a) {
         case 'phone': sim.phone = !!v; hostingState(); break;
         case 'tools': {
             sim.tools = v;
+            feedFile();
             // wie nach dem Installieren und einem Neustart des Head Units: der Renderer meldet sich neu, die App legt alles neu an
             const c = sim.client, kb = core.kombi;
             if (c) { c._hello(); if (kb.refs) { kb._dropAll(); kb._build(); } }

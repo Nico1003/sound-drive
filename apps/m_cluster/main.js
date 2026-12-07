@@ -53,7 +53,7 @@ const Modes = require('./modes');
 const Ui = require('./ui');
 const { Info } = require('./info');
 
-const VERSION = '1.8.1';
+const VERSION = '1.8.2';
 const FES = 'de.bmw.infotainment.drivingexcitement.FES';
 const CCM = 'de.bmw.infotainment.checkcontrol.CheckControlMaster';
 const STALE_MS = 2500;

@@ -47,6 +47,12 @@
  * Karte bleibt aus (seit 1.7.7): wartet die Karte nach einem Bild länger als MAP_STALE_MS (Handy getrennt, Waze zu),
  * gilt sie als nicht mehr gesehen (map.seen falsch, _staleSync): Unterlage und Kartenplatz gehen weg, BMWs Mitte und
  * seine Navigation sind wieder zu sehen, bis das nächste Bild kommt. Bis 1.7.6 blieb das Fenster dann schwarz.
+ * Kartenbild (seit 1.8.2): "hosting live" heißt nur, dass unsere Einbindung steht, nicht, dass vom Handy ein Bild kommt
+ * (ohne Handy blieb es live, die Zusatzanzeigen kamen trotzdem). Ob Maps on cluster wirklich ein Bild zeigt, steht in
+ * seiner Statusdatei (WOC_STATUS, "state": "showing"); die App liest sie je Sekunde, solange sie die Karte hostet
+ * (_feedTick, map.pic: true / false / null = Datei fehlt, dann wie bisher). Ohne Bild (erst nach PIC_LOSS_MS, gegen
+ * Flackern) gilt die Karte als nicht live (_live): keine Zusatzanzeigen "mit Karte", Seitenfläche grau, und Unterlage
+ * und Kartenplatz kommen erst mit dem ersten Bild (vorher nach MAP_STALE_MS wieder frei).
  * Zusatzanzeigen (seit 1.7.0, widgets.js, Einstellung widgets): Digitaltempo und Infokarte als Textebenen, nur
  * mit der Karte (Standard) oder immer in der M-Anzeige; außerhalb der freien Zonen und der Streifen, in die Waze
  * seine Hinweise legt. Tempo, Temperaturen und Infowerte holt _extra() aus main.js (dazu mapLive: das Digitaltempo nur über der
@@ -104,6 +110,9 @@ const FRAME_MS = 16;
 const MAP = Object.assign({ H: 720 }, Gm.MAP_RECT);
 const VEIL_MS = 600;       // so weich wird die Seitenfläche durchsichtig, wenn die Karte da ist (zurück: sofort)
 const MAP_CC_MS = 20000;   // so lange ist die Karte nach einer neuen Check-Control-Meldung weg (die Mitte frei für BMW)
+// Statusdatei von Maps on cluster (waze-on-cluster, jede Sekunde neu, für alle lesbar); Für Tests: MK_WOC_STATUS
+const WOC_STATUS = process.env.MK_WOC_STATUS || '/run/waze-on-cluster/status.json';
+const PIC_POLL_MS = 1000, PIC_LOSS_MS = 3000;   // so oft gelesen; so lange ohne Bild, bis es als weg gilt
 const MAP_STALE_MS = 20000; // wartet die Karte nach einem Bild so lange, sind Unterlage und BMWs Kartenplatz wieder frei
 const STATS_MS = 60000;     // so oft: Meldungen je Sekunde ins Protokoll
 /** Waze-Karte eingeschaltet ('full': nur in der M-Anzeige, 'always': auch in BMWs Anzeige); Zusatzanzeigen ('map', 'always') */
@@ -214,7 +223,13 @@ class Kombi {
         this.intro = null; this.introNext = null; this.lastSt = { speed: 0, rpm: 0 };
         this.frameT = null; this.sent = { L: null, R: null };
         this.cache = o.cacheDir ? new FieldCache(o.cacheDir, this.log) : null;
-        this.map = { hosted: false, pausedUntil: 0, timer: null, state: '', reason: '', seen: false, stale: null };
+        this.map = { hosted: false, pausedUntil: 0, timer: null, state: '', reason: '', seen: false, stale: null, pic: null, picOff: 0, feed: '', feedT: null };
+        // Statusdatei von Maps on cluster lesen: cb(state) mit "showing", "idle" ...; null, wenn sie fehlt oder unlesbar ist
+        this.readFeed = o.readFeed || ((cb) => fs.readFile(WOC_STATUS, 'utf8', (e, s) => {
+            let st = null;
+            if (!e) { try { const j = JSON.parse(s); st = typeof j.state === 'string' ? j.state : null; } catch (x) { st = null; } }
+            cb(st);
+        }));
         this.slotLog = ''; this.slotLines = 0;
         // Karte auch in BMWs Anzeige (Einstellung map "always", main.js: nur bei weichem Grund, nie bei Check-Control,
         // Auto aus oder ohne Daten); Zusatzanzeigen (widgets.js) mit ihrem Takt
@@ -283,8 +298,7 @@ class Kombi {
             const st = ev.state || '', why = ev.reason || '';
             if (st !== this.map.state || why !== this.map.reason) this.log.info('kombi: Waze-Karte ' + (st === 'live' ? 'im Kombi' : 'wartet') + (why ? ': ' + why : ''));
             this.map.state = st; this.map.reason = why;
-            if (st === 'live' && this.map.hosted) this.map.seen = true;
-            this._staleSync();
+            this._mapState();
             this._mapVeil();
             this._slotSync();
             this._backSync();
@@ -466,9 +480,11 @@ class Kombi {
             if (ok === false) return;
             this.map.hosted = true;
             this.log.info('kombi: Waze-Karte im Vollbild angefordert');
+            this._feedTimer(true);
         } else {
             // zuerst BMWs Kartenplatz frei, dann geht die Karte dorthin zurück
             this.map.hosted = false; this.map.state = ''; this.map.seen = false;
+            this._feedTimer(false);
             this._slotSync();
             this.cr.unhost('map');
             this.log.info('kombi: Waze-Karte zurück in BMWs Kartenbereich');
@@ -481,16 +497,51 @@ class Kombi {
         this._backSync();
         this._wSync();
     }
+    /** Liegt die Karte wirklich mit Bild bei uns? Renderer "live" und Maps on cluster zeigt ein Bild (oder meldet nichts) */
+    _live() { return !!(this.map.hosted && this.map.state === 'live' && this.map.pic !== false); }
+    /** Zustand der Karte geändert (Renderer oder Statusdatei): gesehen merken, alles daran Hängende nachziehen */
+    _mapState() {
+        if (this._live()) this.map.seen = true;
+        this._staleSync();
+        this._mapVeil();
+        this._slotSync();
+        this._backSync();
+        this._wSync();
+    }
+    /** Statusdatei von Maps on cluster lesen, solange die Karte bei uns liegt (gleich einmal, dann je PIC_POLL_MS) */
+    _feedTimer(on) {
+        const m = this.map;
+        if (on && !m.feedT) { m.feedT = this.timer.every(() => this._feedTick(), PIC_POLL_MS); this._feedTick(); }
+        else if (!on && m.feedT) { this.timer.stop(m.feedT); m.feedT = null; m.pic = null; m.picOff = 0; m.feed = ''; }
+    }
+    _feedTick() {
+        const refs = this.refs;
+        this.readFeed((st) => this._safe('kartenbild', () => {
+            const m = this.map;
+            if (!m.hosted || !m.feedT || this.refs !== refs) return;
+            if (st !== m.feed) { this.log.info('kombi: Maps on cluster: ' + (st === null ? 'keine Statusdatei (wie bisher: Karte gilt mit dem Renderer als da)' : st)); m.feed = st; }
+            let pic = st === null ? null : st === 'showing';
+            // weg erst nach PIC_LOSS_MS ohne Bild (kurze Wechsel, etwa beim Umschalten in Waze, ändern nichts); da sofort
+            if (pic === false && m.pic !== false) {
+                if (!m.picOff) m.picOff = this.clock();
+                if (m.pic === true && this.clock() - m.picOff < PIC_LOSS_MS) pic = true;
+            } else m.picOff = 0;
+            if (pic === m.pic) return;
+            m.pic = pic;
+            this.log.info('kombi: Kartenbild ' + (pic === true ? 'da' : pic === false ? 'weg (kein Bild vom Handy)' : 'unbekannt'));
+            this._mapState();
+        }));
+    }
     /** Wartet die Karte nach einem Bild länger als MAP_STALE_MS, gilt sie als nicht gesehen: Unterlage und BMWs
      * Kartenplatz frei, bis wieder eines kommt (hosting live setzt map.seen neu) */
     _staleSync() {
-        const m = this.map, wait = m.hosted && m.seen && m.state !== 'live';
+        const m = this.map, wait = m.hosted && m.seen && !this._live();
         if (!wait) { if (m.stale) { this.timer.clear(m.stale); m.stale = null; } return; }
         if (m.stale) return;
         m.stale = this.timer.set(() => this._safe('karte', () => {
             const n = this.map;
             n.stale = null;
-            if (!n.hosted || !n.seen || n.state === 'live') return;
+            if (!n.hosted || !n.seen || this._live()) return;
             n.seen = false;
             this.log.info('kombi: Waze-Karte seit ' + Math.round(MAP_STALE_MS / 1000) + ' s ohne Bild: BMWs Mitte und Kartenplatz frei bis zum nächsten Bild');
             this._slotSync();
@@ -520,7 +571,7 @@ class Kombi {
      * sonst sofort wieder deckend, sonst sähe man darunter BMWs Fläche und Nadel */
     _mapVeil() {
         if (!this.refs || !this.cr || !this.tw.map) return;
-        const want = this.map.hosted && this.map.state === 'live' && this.refs.veil ? 1 : 0;
+        const want = this._live() && this.refs.veil ? 1 : 0;
         if (want === this.tw.map.to[0]) return;
         // zurück: dieselbe Animation ersetzt (eine laufende zum Durchsichtigen endet damit), in 1 ms auf 0
         this._animate('map', [want], want ? VEIL_MS : 1);
@@ -561,6 +612,7 @@ class Kombi {
         if (this.clock() < this.map.pausedUntil) return 'Waze-Karte: Pause (Check-Control)';
         if (!this.map.hosted) return '';
         const ms = this._mapSource();
+        if (this.map.state === 'live' && this.map.pic === false) return 'Waze-Karte wartet (kein Bild vom Handy)';
         return this.map.state === 'live' ? 'Waze-Karte im Kombi (' + ms.w + 'x' + ms.h + (this._masked() ? '' : ', ohne Zuschnitt: Werkzeuge der M Kombi fehlen') + ')' : 'Waze-Karte wartet' + (this.map.reason ? ' (' + this.map.reason + ')' : '');
     }
 
@@ -586,6 +638,7 @@ class Kombi {
         if (r0 && r0.slot && this.cr) { try { this.cr.drop(r0.slot); } catch (e) { /* weg */ } r0.slot = 0; }
         if (this.map.hosted && this.cr) { try { this.cr.unhost('map'); } catch (e) { /* weg */ } }
         this.map.hosted = false; this.map.seen = false;
+        this._feedTimer(false);
         this._staleSync();
         this._introStop(false);
         this._stopFade();
@@ -880,7 +933,7 @@ class Kombi {
      * M-Anzeige ohne Karte; in BMWs Anzeige nur mit Karte */
     _wSync() {
         if (!this.wg) return;
-        const o = this.opts(), live = this.map.hosted && this.map.state === 'live';
+        const o = this.opts(), live = this._live();
         const on = this.ready && (o.widgets === 'always' ? (this.visible || live) : o.widgets === 'map' ? live : false);
         if (on === this.wg.on) {
             // Karte kam oder ging, die Anzeigen bleiben: Digitaltempo und Platten gleich nachziehen
@@ -897,7 +950,7 @@ class Kombi {
         let x = {};
         try { x = this.extra() || {}; } catch (e) { x = {}; }
         if (typeof x.speed === 'number') x.speed = Wg.shownSpeed(x.speed, this.opts().speedShow);
-        x.mapLive = !!(this.map.hosted && this.map.state === 'live');
+        x.mapLive = this._live();
         return x;
     }
     _wTimer(on) {
@@ -935,9 +988,10 @@ class Kombi {
         this._introStop(false);
         this._stopFade();
         this._blink(false);
+        this._feedTimer(false);
         if (this.cr) { try { this._dropAll(); } catch (e) { /* weg */ } try { this.cr.close(); } catch (e) { /* zu */ } }
         this.cr = null; this.refs = null; this.ready = false;
     }
 }
 
-module.exports = { Kombi, Tween, FieldCache, loadClient, trusted, TARGET, FRAME_MS, MAP, FADE_MS, END_MS, CHECK_MS };
+module.exports = { Kombi, Tween, FieldCache, loadClient, trusted, TARGET, FRAME_MS, MAP, FADE_MS, END_MS, CHECK_MS, PIC_POLL_MS, PIC_LOSS_MS, WOC_STATUS };

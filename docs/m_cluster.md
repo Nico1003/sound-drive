@@ -474,6 +474,15 @@ eines schwarzen Fensters (so blieb es bis 1.7.6). Mit dem nächsten Bild ist bei
 „kombi: Waze-Karte seit 20 s ohne Bild: BMWs Mitte und Kartenplatz frei bis zum nächsten Bild“. Kurze Lücken
 (etwa beim Umschalten in Waze) ändern nichts.
 
+**Kartenbild (seit 1.8.2):** Der Cluster-Renderer meldet „live“, sobald unsere Einbindung steht, auch ganz ohne Handy.
+Bis 1.8.1 galt die Karte damit als da: Tempo, Infokarte und das Kartenfenster kamen, obwohl kein Bild vom Handy
+kam. Jetzt liest die App jede Sekunde die Statusdatei von Maps on cluster (`/run/waze-on-cluster/status.json`, für
+alle lesbar) und zeigt Karte und Zusatzanzeigen nur, wenn dort `"state": "showing"` steht. Fällt das Bild weg,
+gehen sie nach 3 s aus (kurze Lücken beim Umschalten bleiben unsichtbar), die Seitenflächen werden wieder grau, und
+nach 20 s ist BMWs Mitte frei wie oben. Im QR-Log steht „kombi: Maps on cluster: idle“ und „kombi: Kartenbild weg
+(kein Bild vom Handy)“, der Status „Waze-Karte wartet (kein Bild vom Handy)“. Fehlt die Datei (ältere Werkzeuge),
+bleibt alles wie bis 1.8.1.
+
 **Was die App nicht ändern kann:** Ob eine Route, Abbiegehinweise und Ziel auf der Karte stehen, entscheidet das
 Handy (Waze, Google Maps, Apple Maps) und Maps on cluster, das das Bild ins Kombi holt; die App legt nur das fertige
 Bild ins Fenster. Kommt vom Handy ein leeres oder stehendes Bild, gibt Maps on cluster den Platz nach 10 s an BMW
@@ -702,6 +711,9 @@ Befehle an den Cluster-Renderer (gegen eine Attrappe seines Clients), die Sicher
 WebGL im Browser, seit 1.7.0 alles zusammen im Auto-Simulator (`kit/tools/m_cluster_car.js`, echte App gegen eine
 Nachbildung des Renderers). **Nicht** geprüft, weil es nur im Auto geht:
 
+- **1.8.2, Kartenbild:** ob die App (Nutzer von OAP) `/run/waze-on-cluster/status.json` im Auto lesen darf (laut
+  Maps on cluster für alle lesbar; sonst steht „Maps on cluster: keine Statusdatei“ im QR-Log und es bleibt wie bis
+  1.8.1) und ob „showing“ mit echtem Handy zuverlässig kommt und beim Trennen wechselt (im Simulator geprüft).
 - **1.8.1, Albumcover:** Stücke des Covers dürfen jetzt in anderer Reihenfolge kommen (erst wenn jedes Byte da ist,
   wird gelesen), und PNG-Cover werden wie JPEG in kurzen Zeitscheiben gelesen (vorher am Stück, die Zeiger konnten
   kurz hängen). Ob BMW die Stücke im Auto überhaupt durcheinander schickt, ist offen.
