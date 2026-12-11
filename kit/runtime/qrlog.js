@@ -35,7 +35,10 @@ function dictionary() {
     if (dict === null) { try { dict = fs.readFileSync(path.join(__dirname, 'qrlog-dict-' + DICT + '.txt')); } catch (e) { dict = false; } }
     return dict || null;
 }
-const MAX_PAGES = 8, LINE_MAX = 300, SDK_MAX = 160, TAIL_BYTES = 128 * 1024;
+// TAIL_BYTES: how much of the file's end is read. 128 kB was too little: BMW's SDK writes long dumps over many lines
+// with some errors (left out here) that filled the end, and the codes kept only a few lines (m_cluster 1.9.0: 17 lines,
+// one page). Still at most MAX_PAGES pages.
+const MAX_PAGES = 8, LINE_MAX = 300, SDK_MAX = 160, TAIL_BYTES = 512 * 1024;
 
 /** The log made short for the codes: the last TAIL_BYTES, times as hh:mm:ss, stack and noise lines left out. */
 function logText(file) {

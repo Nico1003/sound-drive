@@ -379,9 +379,12 @@ const HELLO = { targets: 'map:1088x480,panel:1920x720,hud:800x480', cuts: true, 
         assets.slice(i * 2, i * 2 + 2).forEach((a) => { assert.strictEqual(a.o.w, R.w); assert.strictEqual(a.o.h, R.h); });
     });
     assert.strictEqual(by('bind').length, 4);
-    // Digitaltempo, km/h und Gang zeigt BMW: keine Schriften, keine Textebenen
-    assert.strictEqual(by('font').length, 0);
-    assert.strictEqual(by('text').length, 0);
+    // Digitaltempo, km/h und Gang zeigt BMW: keine Zusatzanzeigen; seit 1.9.1 nur die Schrift der Skalenziffern und eine
+    // verborgene Textebene für das Wunschtempo am Tacho (über dem Tacho, in keiner Zone)
+    assert.strictEqual(by('font').length, 1, 'Schriften: ' + by('font').length);
+    assert.strictEqual(by('text').length, 1, 'Textebenen: ' + by('text').length);
+    const tx = by('text')[0].o;
+    assert(tx.visible === false && tx.text === '' && tx.z >= 1 && tx.font === by('font')[0].ref, 'Wunschtempo: ' + JSON.stringify(tx));
     // Cut-outs genau über den Zonen (die Mitte über die ganze Höhe)
     const cuts = by('cutout').filter((c) => c.r);
     assert.strictEqual(cuts.length, 3, 'Cut-outs: ' + cuts.length);
@@ -1091,11 +1094,19 @@ check('Zusatzanzeigen (widgets.js): Schrift aus dem Kit, gekürzte Texte, Infoka
         assert(Math.abs(L.unit.y + 23 * Wg.PX.unit / 28 - base) <= 1, 'km/h nicht auf der Grundlinie');
         assert(L.sub2.y >= L.sub.y + L.sub.h && L.foot.y >= L.sub2.y + L.sub2.h && L.bar.y >= L.foot.y + L.foot.h, 'Zeilen der Karte überlappen');
     });
-    // Standard: Tempo dort, wo BMW (und Cockpit+) es zeigt (334-630 x 318-426, Ziffern rechtsbündig, km/h rechts daneben),
-    // die Karte spiegelgleich gegenüber
-    const L0 = Wg.layout({ fit: { scale: 116, x: 0, y: 0 } });
-    assert(L0.unit.x + L0.unit.w <= 632 && L0.unit.x >= 540 && L0.speed.x + L0.speed.w >= 530 && L0.speed.x <= 400, 'Tempo nicht an BMWs Stelle: ' + JSON.stringify([L0.speed, L0.unit]));
-    assert(Math.abs(L0.plateK.x - (1920 - (L0.plateS.x + L0.plateS.w))) <= 20, 'Karte nicht gegenüber dem Tempo');
+    // Standard: bis 1.9.0 stand das Tempo dort, wo BMW (und Cockpit+) es zeigt (334-630 x 318-426); seit 1.9.1 kleiner und
+    // tiefer: Ziffern und km/h zusammen mittig auf der Mitte des Tachos, darüber mittig der Tempomat, beides zusammen
+    // etwa mittig im Kartenfenster (wie die Infokarte gegenüber); die Karte spiegelgleich gegenüber
+    const L0 = Wg.layout({ fit: { scale: 116, x: 0, y: 0 } }), cL0 = Gm.fwd(Gm.C, 'L', { fit: { scale: 116, x: 0, y: 0 } });
+    assert(Wg.PX.speed <= 92 && Wg.PX.speed >= 80 && Wg.PX.unit <= 24, 'Tempo nicht kleiner: ' + Wg.PX.speed + '/' + Wg.PX.unit);
+    const blk = [L0.speed.x + L0.speed.w - Wg.digitsW(3), L0.unit.x + L0.unit.w - 4];
+    assert(Math.abs((blk[0] + blk[1]) / 2 - cL0[0]) <= 3, 'Tempo nicht mittig im Tacho: ' + blk + ' / ' + cL0[0]);
+    assert(Math.abs(L0.accIcon.x + L0.accIcon.w / 2 - cL0[0]) <= 1, 'Tempomat nicht mittig über dem Tempo');
+    const st0 = [L0.accIcon.y, L0.plateS.y + L0.plateS.h], wy = Gm.mapWindow({ fit: { scale: 116, x: 0, y: 0 } }).map((q) => q[1]);
+    assert(Math.abs((st0[0] + st0[1]) / 2 - (Math.min.apply(null, wy) + Math.max.apply(null, wy)) / 2) <= 12, 'Tempomat und Tempo nicht mittig im Fenster: ' + st0);
+    assert(L0.plateS.y > 340, 'Tempo nicht tiefer: ' + L0.plateS.y);
+    // spiegelgleich: die Mitten von Tempo und Karte (seit 1.9.1 ist die Platte des Tempos schmaler als die Karte)
+    assert(Math.abs(L0.plateK.x + L0.plateK.w / 2 - (1920 - (L0.plateS.x + L0.plateS.w / 2))) <= 20, 'Karte nicht gegenüber dem Tempo');
     // Platte des Tempos je Zahl der Ziffern: rechts fest, links 24 px vor der ersten Ziffer; 3 Ziffern = größte Platte
     assert.deepStrictEqual(Wg.plateFor(L0, 3), { x: L0.plateS.x, y: L0.plateS.y, w: L0.plateS.w, h: L0.plateS.h });
     const p1 = Wg.plateFor(L0, 1), p2 = Wg.plateFor(L0, 2);
@@ -1233,9 +1244,11 @@ check('Kombi: Zusatzanzeigen nur mit Karte (Standard), Tempo höchstens alle 100
     const cr = ClientMod.ClusterRender.last;
     cr.hello(Object.assign({ hostLayers: true }, HELLO));
     const by = (op) => cr.msgs.filter((m) => m.op === op);
-    assert.strictEqual(by('font').length, 3, 'Schriften: ' + by('font').length);
+    // drei Schriften der Zusatzanzeigen, dazu (seit 1.9.1) die der Skalenziffern für das Wunschtempo am Tacho
+    assert.strictEqual(by('font').length, 4, 'Schriften: ' + by('font').length);
     by('font').forEach((m) => { assert.strictEqual(m.o.target, 'panel'); assert(Buffer.isBuffer(m.o.pixels) && m.o.pixels.length === m.o.w * m.o.h); assert(m.o.line > 0 && m.o.glyphs); });
-    // 7 Zeilen und Tempo, seit 1.8.7 dazu Wunschtempo und "LIM" des Tempomaten, seit 1.9.0 Skala, 0 und Einheiten der Leistung
+    // 7 Zeilen und Tempo, seit 1.8.7 dazu "LIM" des Tempomaten, seit 1.9.0 Skala, 0 und Einheiten der Leistung, das
+    // Wunschtempo seit 1.9.1 am Tacho statt neben dem Auto
     assert.strictEqual(by('text').length, 19, 'Textebenen: ' + by('text').length);
     assert(by('text').every((m) => m.o.visible === false), 'Text sichtbar, bevor die Karte da ist');
     const textRef = (name) => { const s = k.wg.el[name]; return s && s.ref; };
@@ -1307,7 +1320,9 @@ check('Kombi: Zusatzanzeigen nur mit Karte (Standard), Tempo höchstens alle 100
     assert.strictEqual(k2.widgetState().texts.speed, '87', 'Tempo kommt mit der Karte nicht'); assert(fillK() < 0.8);
     const k3 = kombiWith({ map: 'full', widgets: 'off' }, { t: 1 }).k; k3.show(true);
     const cr3 = ClientMod.ClusterRender.last; cr3.hello(HELLO);
-    assert.strictEqual(cr3.msgs.filter((m) => m.op === 'text' || m.op === 'font').length, 0, '"aus" legt Text an');
+    // aus: keine Zusatzanzeigen, nur (seit 1.9.1) das Wunschtempo am Tacho
+    assert.strictEqual(cr3.msgs.filter((m) => m.op === 'text' || m.op === 'font').length, 2, '"aus" legt Text an');
+    assert(k3.wg === null && k3.accNumState(), 'aus: Zusatzanzeigen da oder Wunschtempo fehlt');
     // Renderer ohne Text: keine Zusatzanzeigen, kein Fehler
     const k4 = kombiWith({ map: 'full', widgets: 'map' }, { t: 1 }).k; k4.show(true);
     ClientMod.ClusterRender.last.hello(Object.assign({}, HELLO, { texts: false }));
@@ -1661,9 +1676,23 @@ check('Suche nach Solldruck der Reifen (seit 1.9.0): ganze Schnittstelle TPMS mi
     assert(L.some((l) => /^Typ .*TyreState: .*PANNE/.test(l)), 'Zustände (zweite Stufe): ' + all);
     assert(L.some((l) => /^Felder de\.bmw\.infotainment\.vehicle\.TPMS: .*statusTyrePressureTarget/.test(l)), 'Felder: ' + all);
     assert(L.some((l) => /^de\.bmw\.infotainment\.vehicle\.VehicleStatus: statusRdcWarning$/.test(l)), 'Treffer in anderer Schnittstelle: ' + all);
-    assert(L.some((l) => /^Typ de\.bmw\.other\.Types\.TireInflationMode/.test(l)), 'passender Datentyp: ' + all);
+    assert(L.some((l) => /^Typ TireInflationMode: RESET$/.test(l)), 'passender Datentyp: ' + all);
+    // seit 1.9.1 zuerst, wer die Reifen-Typen trägt: Schnittstelle.Feld: Typ (Instanz)
+    assert.strictEqual(L[1], 'de.bmw.infotainment.vehicle.TPMS.statusTyrePressure: StatusTyrePressure (Instanz ["1"])');
+    assert.strictEqual(L[2], 'de.bmw.infotainment.vehicle.TPMS.statusTyrePressureTarget: StatusTyrePressureTarget (Instanz ["1"])');
+    assert(L.indexOf('Typ StatusTyrePressureTarget: targetValuePressureTyreFLH:uint8, state:TyreState') > 0 &&
+        L.indexOf('Typ StatusTyrePressureTarget: targetValuePressureTyreFLH:uint8, state:TyreState') < L.findIndex((l) => /^Roh /.test(l)), 'Typen nicht vor dem Rohtext: ' + all);
     assert(!/Player|statusDoors|Unrelated/.test(all), 'Fehltreffer: ' + all);
-    assert(L.length <= 50 && L.every((l) => l.length <= 260), 'zu lang fürs QR-Log: ' + L.length);
+    assert(L.length <= 40 && L.every((l) => l.length <= 260), 'zu lang fürs QR-Log: ' + L.length);
+    // der Solldruck aus dem Auto (QR-Log 1.9.0): der Träger von TyreParkSupervisionWrapper steht vorn
+    const W = 'de.bmw.infotainment.vehicletypes.VehicleTypes.TyreParkSupervisionWrapper';
+    const c2 = JSON.parse(JSON.stringify(cat));
+    c2.interfaces['de.bmw.infotainment.vehicle.ParkData'] = { fields: [{ name: 'supervision', dataRef: W }, { name: 'doors', dataRef: 'UInt8' }] };
+    c2.instanceIDs['de.bmw.infotainment.vehicle.ParkData'] = ['7'];
+    c2.datatypes[W] = { members: [{ dataRef: 'UInt8', defaultValue: 255, name: 'relRecommendedColdInflationPressureFrontAxle' }, { dataRef: 'UInt8', defaultValue: 255, name: 'relRecommendedColdInflationPressureRearAxle' }] };
+    const L2 = A.tyres(JSON.stringify(c2));
+    assert.strictEqual(L2[1], 'de.bmw.infotainment.vehicle.ParkData.supervision: TyreParkSupervisionWrapper (Instanz ["7"])', L2.join(' | '));
+    assert(L2.indexOf('Typ TyreParkSupervisionWrapper: relRecommendedColdInflationPressureFrontAxle:UInt8, relRecommendedColdInflationPressureRearAxle:UInt8') > 0, L2.join(' | '));
     delete cat.interfaces['de.bmw.infotainment.vehicle.TPMS'];
     assert(A.tyres(JSON.stringify(cat)).some((l) => l === 'de.bmw.infotainment.vehicle.TPMS: nicht im Katalog'));
     assert(/kein JSON/.test(A.tyres('kaputt')[0]));
@@ -1706,9 +1735,10 @@ check('Abstandstempomat (seit 1.8.7): Werte aus dem Auto gedeutet (QR-Log 1.8.6)
     const car = (o) => Object.assign({ cRCDisplayDriverAssistenceSystemLongitudinalGuidance: 17, aliveDisplayDriverAssistenceSystemLongitudinalGuidance: 3,
         displayXCC: 56, activeFunctionDriverAssistenceSystemLDM: 'XCC_AKTIV', displaySLD: 0, statusISA2: 'ISA_NICHT_AKTIV', displayGapChoiceMode: 'SIGNAL_UNBEFUELLT',
         displayHDC: 'KEINE_HDC_MINUS_ANZEIGE', displayGapInformation: 'KEINE_ANZEIGE_DER_AI', displayGapChoice: 6, displayRequestSpeed: 10, valueRequestSpeed: 120 }, o || {});
-    assert.deepStrictEqual(A.decode(car()), { mode: 'acc', active: true, speed: 120, bars: 3, target: false });
-    // Abstandstaste: 6, 5, 4, 7 -> 3, 2, 1, 4 Striche
-    assert.deepStrictEqual([6, 5, 4, 7].map((g) => A.decode(car({ displayGapChoice: g })).bars), [3, 2, 1, 4]);
+    assert.deepStrictEqual(A.decode(car()), { mode: 'acc', active: true, speed: 120, bars: 2, target: false });
+    // Abstandstaste: 6, 5, 4, 7 -> seit 1.9.1 2, 3, 4, 1 Striche (8 - Wert; 1.8.7 bis 1.9.0 Wert - 3, im Auto falsch)
+    assert.deepStrictEqual([6, 5, 4, 7].map((g) => A.decode(car({ displayGapChoice: g })).bars), [2, 3, 4, 1]);
+    assert.deepStrictEqual([0, 3, 8, null, 'x', 5.5].map(A.barsOf), [0, 0, 0, 0, 0, 0]);
     // 48 mit displayRequestSpeed 6: unterbrochen (grau); 2104 beim Setzen und 60 in Fahrt: regelt
     assert.strictEqual(A.decode(car({ displayXCC: 48, displayRequestSpeed: 6 })).active, false);
     assert.strictEqual(A.decode(car({ displayXCC: 2104, displayRequestSpeed: 11 })).active, true);
@@ -1724,6 +1754,10 @@ check('Abstandstempomat (seit 1.8.7): Werte aus dem Auto gedeutet (QR-Log 1.8.6)
     // Wunschtempo nur, wenn es eins sein kann; sonst keine Zahl (und keine Marke)
     [0, 3, 255, 1000, -5, '', null, undefined, 'abc'].forEach((v) => assert.strictEqual(A.decode(car({ valueRequestSpeed: v })).speed, null, 'Wunschtempo aus ' + v));
     assert.strictEqual(A.decode(car({ valueRequestSpeed: '130' })).speed, 130);
+    // seit 1.9.1 auch als Struktur: ein Teil, der nach Tempo heißt, oder die einzige Zahl (ohne Zähler)
+    assert.strictEqual(A.decode(car({ valueRequestSpeed: { value: 110, unit: 'KMH' } })).speed, 110);
+    assert.strictEqual(A.decode(car({ valueRequestSpeed: { alive: 3, x: 90 } })).speed, 90);
+    assert.strictEqual(A.decode(car({ valueRequestSpeed: { a: 90, b: 100 } })).speed, null);
     // Fahrzeug davor: jeder Wert außer KEINE…/SIGNAL_UNBEFUELLT/RESERVIERT… (im Auto noch nicht gesehen)
     assert.strictEqual(A.decode(car({ displayGapInformation: 'ANZEIGE_DER_AI' })).target, true);
     ['KEINE_ANZEIGE_DER_AI', 'SIGNAL_UNBEFUELLT', 'RESERVIERT_FEHLER', ''].forEach((g) => assert.strictEqual(A.decode(car({ displayGapInformation: g })).target, false, g));
@@ -1737,24 +1771,24 @@ check('Abstandstempomat (seit 1.8.7): Werte aus dem Auto gedeutet (QR-Log 1.8.6)
     h[A.FIELD](car());
     const line = logs.filter((l) => /^acc: \{/.test(l))[0];
     assert(/^acc: \{"v":120,"req":10,"xcc":56,"ldm":"XCC_AKTIV","gap":6,/.test(line), line);
-    assert(/ = ACC aktiv 120, 3 Striche$/.test(line), line);
+    assert(/ = ACC aktiv 120, 2 Striche$/.test(line), line);
     assert(line.length <= A.LINE && ('18:24:50 ' + line).length <= 300, 'zu lang: ' + line.length);
     assert(!/cRC|alive/.test(line), 'Zähler im Protokoll');
     assert.deepStrictEqual(acc.state(), A.decode(car()));
     h[A.FIELD](car({ aliveDisplayDriverAssistenceSystemLongitudinalGuidance: 4 }));
     assert.strictEqual(seen.length, 1, 'nur der Zähler geändert, trotzdem gemeldet');
     h[A.FIELD](car({ displayXCC: 48, displayRequestSpeed: 6 }));
-    assert(/ = ACC unterbrochen 120, 3 Striche$/.test(logs[logs.length - 1]), logs[logs.length - 1]);
+    assert(/ = ACC unterbrochen 120, 2 Striche$/.test(logs[logs.length - 1]), logs[logs.length - 1]);
     h[A.FIELD](car({ displayXCC: 0, activeFunctionDriverAssistenceSystemLDM: 'SLD_AKTIV', displaySLD: 8, displayGapChoice: 0, valueRequestSpeed: 80 }));
     assert(/ = Begrenzer 80$/.test(logs[logs.length - 1]), logs[logs.length - 1]);
     assert.strictEqual(seen.length, 3); assert.strictEqual(seen[2].mode, 'lim');
     // ein langer, unbekannter Wert wird gekürzt, die Deutung bleibt dran
     h[A.FIELD](car({ extra: 'x'.repeat(600) }));
     const last = logs[logs.length - 1];
-    assert(last.length <= A.LINE && / = ACC aktiv 120, 3 Striche$/.test(last) && /…/.test(last), last);
+    assert(last.length <= A.LINE && / = ACC aktiv 120, 2 Striche$/.test(last) && /…/.test(last), last);
     assert(!logs.some((l) => /^W /.test(l)), logs.join(' | '));
 });
-check('Abstandstempomat unter dem Digitaltempo (seit 1.8.7): Auto mit Strichen und Wunschtempo, grün/grau, LIM, Platte wächst', () => {
+check('Abstandstempomat wie BMW (seit 1.9.1): silbernes Auto, Teppich mit Streifen, Linie über dem Tempo, grau, LIM (das Wunschtempo am Tacho)', () => {
     const clk = { t: 9e6 };
     const ACC = { mode: 'acc', active: true, speed: 120, bars: 3, target: false };
     const x = { speed: 117, info: {}, acc: ACC };
@@ -1763,59 +1797,95 @@ check('Abstandstempomat unter dem Digitaltempo (seit 1.8.7): Auto mit Strichen u
     k.show(true);
     const cr = ClientMod.ClusterRender.last;
     cr.hello(Object.assign({ hostLayers: true }, HELLO));
-    const fxA = k.wg.fx.accIcon;
-    assert(fxA && k.wg.el.accSpeed && k.wg.el.accLim, 'Ebenen des Tempomaten fehlen');
-    const uni = (nm) => cr.msgs.filter((m) => m.op === 'uniform' && m.ref === fxA.ref && m.name === nm).pop().v;
+    const fxA = k.wg.fx.accIcon, fxL = k.wg.fx.accLine;
+    assert(fxA && fxL && k.wg.el.accLim && !k.wg.el.accSpeed, 'Ebenen des Tempomaten');
+    const uni = (nm, f) => cr.msgs.filter((m) => m.op === 'uniform' && m.ref === (f || fxA).ref && m.name === nm).pop().v;
     // ohne Karte: nichts (BMW zeigt sein eigenes Tempo)
     assert.strictEqual(k.widgetState().on, false);
     cr.emit('hosting', 'map', { state: 'live' });
     let st = k.widgetState();
-    assert(st.acc && st.acc.icon, 'kein Tempomat: ' + JSON.stringify(st));
-    assert.strictEqual(st.texts.accSpeed, '120'); assert.strictEqual(st.texts.accLim, undefined);
-    assert.strictEqual(uni('u_bars')[0], 3); assert.deepStrictEqual(uni('u_bc'), Wg.ACC_COL.on); assert.strictEqual(uni('u_cf')[0], 0);
-    assert.deepStrictEqual(k.wg.el.accSpeed.color, Wg.ACC_COL.on, 'Wunschtempo nicht grün');
-    // Platte: so viel höher, bleibt über Wazes unterem Streifen und im Kartenfenster; Zeile unter den Ziffern
-    const L = Wg.layout(k.opts()), P = k.wg.fx.plateS.r;
-    assert.strictEqual(P.h, L.plateS.h + Wg.ACC_H, 'Platte nicht gewachsen: ' + P.h);
-    assert(P.y + P.h <= Wg.WAZE_KEEP[1].y, 'Platte in Wazes unterem Streifen: ' + (P.y + P.h));
-    assert(P.x <= L.accIcon.x - 8 && L.accSpeed.x + L.accSpeed.w === L.speed.x + L.speed.w, 'Zeile nicht unter den Ziffern');
-    [L.accIcon, L.accSpeed, L.accLim].forEach((r) => { assert(r.y >= L.speed.y + L.speed.h - 10 && r.y + r.h <= P.y + P.h, 'Zeile außerhalb der Platte'); Gm.freeZones().forEach((z) => assert(!overlap(r, z), 'in Zone ' + z.name)); });
-    // Fahrzeug davor: Auto gefüllt und grün
+    assert(st.acc && st.acc.icon && k.wg.vis.accLine, 'kein Tempomat: ' + JSON.stringify(st));
+    assert.strictEqual(st.texts.accLim, undefined);
+    assert.strictEqual(uni('u_bars')[0], 3); assert.deepStrictEqual(uni('u_bc'), Wg.ACC_COL.bar); assert.deepStrictEqual(uni('u_pc'), Wg.ACC_COL.pad);
+    assert.deepStrictEqual(uni('u_cc'), Wg.ACC_COL.car); assert.strictEqual(uni('u_cf')[0], 1); assert.strictEqual(uni('u_bg')[0], 0.7);
+    assert.deepStrictEqual(uni('u_lc', fxL), Wg.ACC_COL.line);
+    // Lage: Auto über den Ziffern, die Linie auf der Oberkante der Platte; die Platte wächst nicht mehr; nichts in Wazes Streifen, in freien Zonen oder außerhalb des Kartenfensters (alle Einpassungen)
+    const P = k.wg.fx.plateS.r, L0 = Wg.layout(k.opts());
+    assert.strictEqual(P.h, L0.plateS.h, 'Platte gewachsen: ' + P.h);
+    const inPoly = (pt, poly) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a[1] > pt[1]) !== (b[1] > pt[1]) && pt[0] < (b[0] - a[0]) * (pt[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+    [{ scale: 116, x: 0, y: 0 }, { scale: 110, x: 12, y: -12 }, { scale: 122, x: -12, y: 12 }].forEach((fit) => {
+        const L = Wg.layout({ fit }), win = Gm.mapWindow({ fit }), I = L.accIcon, S = L.plateS;
+        assert(I.y + I.h <= S.y && I.y + I.h >= S.y - 8, 'Auto nicht direkt über der Platte ' + JSON.stringify(fit));
+        assert(I.x + I.w > L.speed.x + 40 && I.x < L.speed.x + L.speed.w - 60, 'Auto nicht über den Ziffern ' + JSON.stringify(fit));
+        assert(L.accLine.y <= S.y && L.accLine.y + L.accLine.h >= S.y && L.accLine.x >= S.x && L.accLine.x + L.accLine.w <= S.x + S.w, 'Linie');
+        assert(Math.abs(I.x + I.w / 2 - (S.x + S.w / 2)) <= 6, 'Auto nicht mittig über der Platte ' + JSON.stringify(fit));
+        assert(L.accSpeed === undefined, 'Wunschtempo noch neben dem Teppich');
+        [I, L.accLine, L.accLim].forEach((r) => {
+            Wg.WAZE_KEEP.forEach((z) => assert(!overlap(r, z), 'in Wazes Streifen ' + JSON.stringify(r) + ' ' + JSON.stringify(fit)));
+            Gm.freeZones().forEach((z) => assert(!overlap(r, z), 'in Zone ' + z.name));
+            if (r === I) return;
+            [[r.x, r.y], [r.x + r.w, r.y], [r.x, r.y + r.h], [r.x + r.w, r.y + r.h]].forEach((pt) => assert(inPoly(pt, win), 'außerhalb des Kartenfensters ' + JSON.stringify(r) + ' ' + JSON.stringify(fit)));
+        });
+        // das Bild: Dach, Spiegel, Räder und der breiteste Teppich (Maß ACC_DRAW, das Auto 1,2-fach um 60/26) im Fenster,
+        // mit 4 px Rand; die Ecken des Rechtecks sind durchsichtig
+        // (seit dem Nachbessern von 1.9.1 rückt das Auto bei weniger Streifen mit dem Teppich nach unten: alle Stufen)
+        const kx = I.w / Wg.ACC_DRAW.w, ky = I.h / Wg.ACC_DRAW.h, barTop = (i) => 53 + i * (10.5 + 0.5 * i);
+        const pts = [[1, 103], [119, 103]];
+        [0, 1, 2, 3].forEach((k0) => {
+            const dy = barTop(k0) - barTop(0), car = (x, y) => [60 + (x - 60) * 1.2, 26 + dy + (y - 27) * 1.2];
+            [car(43, 9), car(77, 9), car(21.8, 14.9), car(98.2, 14.9), car(31, 46), car(89, 46)].forEach((q) => { assert(q[1] < Wg.ACC_DRAW.h - 1, 'Auto unten aus dem Bild'); pts.push(q); });
+            assert(car(60, 46.5)[1] <= barTop(k0) - 1, 'Auto steht nicht über dem Teppich bei ' + (4 - k0) + ' Streifen');
+        });
+        pts.forEach((q) => {
+            const pt = [I.x + q[0] * kx, I.y + q[1] * ky];
+            [[-4, -4], [4, -4], [-4, 4], [4, 4]].forEach((d) => assert(inPoly([pt[0] + d[0], pt[1] + d[1]], win), 'Bild außerhalb des Kartenfensters ' + pt.map(Math.round) + ' ' + JSON.stringify(fit)));
+        });
+    });
+    // Fahrzeug davor: das Auto bleibt silbern (BMW zeigt es so; der Wert kam im Auto noch nie)
     x.acc = Object.assign({}, ACC, { target: true }); k.widgetsNow();
-    assert.strictEqual(uni('u_cf')[0], 1); assert.deepStrictEqual(uni('u_cc'), Wg.ACC_COL.on);
-    // unterbrochen: grau
+    assert.deepStrictEqual(uni('u_cc'), Wg.ACC_COL.car);
+    // Abstand umschalten: jede Stufe gleich als Streifen
+    [1, 4, 2].forEach((b) => { x.acc = Object.assign({}, ACC, { bars: b }); k.widgetsNow(); assert.strictEqual(uni('u_bars')[0], b, 'Stufe ' + b); });
+    // unterbrochen: alles grau
     x.acc = Object.assign({}, ACC, { active: false, bars: 1 }); k.widgetsNow();
-    assert.deepStrictEqual(uni('u_bc'), Wg.ACC_COL.off); assert.strictEqual(uni('u_bars')[0], 1);
-    assert.deepStrictEqual(k.wg.el.accSpeed.color, Wg.ACC_COL.off, 'Wunschtempo nicht grau');
-    // Begrenzer: LIM statt Auto, Tempo weiß
+    assert.deepStrictEqual(uni('u_bc'), Wg.ACC_COL.barOff); assert.deepStrictEqual(uni('u_pc'), Wg.ACC_COL.padOff); assert.deepStrictEqual(uni('u_cc'), Wg.ACC_COL.carOff);
+    assert.strictEqual(uni('u_bars')[0], 1); assert.deepStrictEqual(uni('u_lc', fxL), Wg.ACC_COL.lineOff);
+    // Begrenzer: LIM statt Auto (weiß, unterbrochen grau), Linie bleibt
     x.acc = { mode: 'lim', active: true, speed: 80, bars: 0, target: false }; k.widgetsNow();
     st = k.widgetState();
-    assert.strictEqual(st.texts.accLim, 'LIM'); assert.strictEqual(st.texts.accSpeed, '80'); assert(!st.acc.icon, 'Auto beim Begrenzer');
-    // Wunschtempo unbekannt: nur das Symbol
+    assert.strictEqual(st.texts.accLim, 'LIM'); assert(!st.acc.icon && k.wg.vis.accLine, 'Auto beim Begrenzer');
+    assert.deepStrictEqual(k.wg.el.accLim.color, Wg.ACC_COL.lim, 'LIM nicht weiß');
+    x.acc = { mode: 'lim', active: false, speed: 80, bars: 0, target: false }; k.widgetsNow();
+    assert.deepStrictEqual(k.wg.el.accLim.color, Wg.ACC_COL.off, 'LIM nicht grau');
+    // Wunschtempo unbekannt: das Bild bleibt
     x.acc = Object.assign({}, ACC, { speed: null }); k.widgetsNow();
     st = k.widgetState();
-    assert(st.acc.icon && st.texts.accSpeed === undefined, JSON.stringify(st.texts));
-    // aus: weg, die Platte wieder so hoch wie das Tempo
+    assert(st.acc.icon, JSON.stringify(st));
+    // aus: weg, Platte unverändert
     x.acc = null; k.widgetsNow();
     st = k.widgetState();
-    assert(!st.acc && st.texts.accSpeed === undefined && !k.wg.vis.accIcon, 'Tempomat nicht weg');
-    assert.strictEqual(k.wg.fx.plateS.r.h, L.plateS.h, 'Platte nicht zurück');
+    assert(!st.acc && !k.wg.vis.accIcon && !k.wg.vis.accLine && !k.wg.vis.accLim, 'Tempomat nicht weg');
+    assert.strictEqual(k.wg.fx.plateS.r.h, L0.plateS.h, 'Platte verändert');
     // Einstellung aus
     x.acc = ACC; k.opts = () => Object.assign({ rpmMax: 8, redline: 7, bg: false, emblem: true, fit: { scale: 116, x: 0, y: 0 } }, wo, { acc: 'off' }); k.widgetsNow();
     assert(!k.widgetState().acc, 'trotz Einstellung aus');
-    // nach dem Aus- und Einblenden der Anzeigen hat die Platte die richtige Höhe
+    // nach dem Aus- und Einblenden der Anzeigen gleich wieder die richtige Stufe; Platten aus: kein dunkler Grund
     k.opts = () => Object.assign({ rpmMax: 8, redline: 7, bg: false, emblem: true, fit: { scale: 116, x: 0, y: 0 } }, wo); k.widgetsNow();
-    assert.strictEqual(k.wg.fx.plateS.r.h, L.plateS.h + Wg.ACC_H);
-    k.wg.show(false, k.opts()); x.acc = null; k.wg.show(true, k.opts(), k._extra());
-    assert.strictEqual(k.wg.fx.plateS.r.h, L.plateS.h, 'Platte nach dem Einblenden noch mit Zeile');
-    // Shader des Symbols: GLSL ES 1.00 ohne Reste, keine Namen des Renderers
-    const fs2 = Wg.FS_ACC;
-    assert(!/undefined|NaN|Infinity|\$\{|#version/.test(fs2), 'JS-Rest');
-    let d = 0; for (const ch of fs2) { if (ch === '{' || ch === '(') d++; if (ch === '}' || ch === ')') d--; assert(d >= 0, 'Klammer'); }
-    assert.strictEqual(d, 0, 'Klammern');
-    ['u_bars', 'u_bc', 'u_cc', 'u_cf', 'gl_FragColor', 'v_uv'].forEach((u) => assert(fs2.indexOf(u) >= 0, 'ohne ' + u));
+    k.wg.show(false, k.opts()); x.acc = Object.assign({}, ACC, { bars: 4 }); k.wg.show(true, k.opts(), k._extra());
+    assert.strictEqual(uni('u_bars')[0], 4, 'Stufe nach dem Einblenden');
+    k.wg.style(Object.assign(k.opts(), { wPlate: 'none' })); assert.strictEqual(uni('u_bg')[0], 0);
+    // Teppich von unten nach oben: unten fest, bei n Streifen die unteren n Plätze, das Auto rückt mit dem oberen Ende
+    assert(/fi >= k0/.test(Wg.FS_ACC) && /bot = barTop\(3\.0\) \+ barH\(3\.0\)/.test(Wg.FS_ACC) && /26\.0 \+ dy/.test(Wg.FS_ACC), 'Teppich nicht von unten');
+    // Shader: GLSL ES 1.00 ohne Reste, keine Namen des Renderers
     const word = (src, w) => new RegExp('(^|[^A-Za-z0-9_])' + w + '(?![A-Za-z0-9_])').test(src);
-    Wg.RESERVED.forEach((w) => assert(!word(fs2, w), 'benutzt ' + w));
+    [[Wg.FS_ACC, ['u_bars', 'u_bc', 'u_pc', 'u_cc', 'u_cf', 'u_bg']], [Wg.FS_ACCLINE, ['u_lwh', 'u_lc']]].forEach((t) => {
+        const fs2 = t[0];
+        assert(!/undefined|NaN|Infinity|\$\{|#version|pow\(/.test(fs2), 'JS-Rest oder pow');
+        let d = 0; for (const ch of fs2) { if (ch === '{' || ch === '(') d++; if (ch === '}' || ch === ')') d--; assert(d >= 0, 'Klammer'); }
+        assert.strictEqual(d, 0, 'Klammern');
+        t[1].concat(['gl_FragColor', 'v_uv']).forEach((u) => assert(fs2.indexOf(u) >= 0, 'ohne ' + u));
+        Wg.RESERVED.forEach((w) => assert(!word(fs2, w), 'benutzt ' + w));
+    });
 });
 check('Marke des Tempomaten am Tacho (seit 1.8.7): am Wunschtempo auf dem Ring, grün/grau/weiß, nur bei Änderung, Einstellung', () => {
     // Shader: nur der Tacho hat u_acc
@@ -1837,6 +1907,9 @@ check('Marke des Tempomaten am Tacho (seit 1.8.7): am Wunschtempo auf dem Ring, 
     assert(Math.abs(mc[0] - bc[0]) < 0.02 && Math.abs(mc[1] - bc[1]) < 0.02, 'Marke nicht beim genauen Tempo');
     assert.strictEqual(Sh.accMark({ mode: 'acc', active: false, speed: 120 }, {})[3], 1, 'unterbrochen nicht grau');
     assert.strictEqual(Sh.accMark({ mode: 'lim', active: true, speed: 80 }, {})[3], 3, 'Begrenzer nicht weiß');
+    // seit 1.9.1 ein Strich (vorher ein Dreieck): schmal und lang, rund abgeschlossen
+    assert(Sh.ACC_MARK.half <= 3 && Sh.ACC_MARK.tip + Sh.ACC_MARK.out >= 20, 'kein Strich: ' + JSON.stringify(Sh.ACC_MARK));
+    assert(/clamp\(ak, -4\.0, 20\.0\)/.test(Sh.fragment('L', {})), 'Strich nicht im Shader');
     // Marke in der Ebene des Tachos und im Band (nicht in der durchsichtigen Mitte): Fuß und Spitze in der Deckfläche
     const R = Gm.screenRect('L', {}).nat;
     [30, 50, 80, 120, 160, 210].forEach((v) => {
@@ -1866,7 +1939,107 @@ check('Marke des Tempomaten am Tacho (seit 1.8.7): am Wunschtempo auf dem Ring, 
     // die Einstellung steht in app.json
     const app = JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8'));
     const it = app.settings.filter((x) => x.key === 'acc')[0];
+    k.opts = o0;
     assert(it && it.default === 'on' && it.options.map((o) => o[0]).join() === 'on,off', 'Einstellung acc');
+});
+check('Wunschtempo am Tacho wie BMW (seit 1.9.1): Zahl in der Schrift der Skalenziffern neben dem Strich, verdeckte Ziffern weg', () => {
+    const MF = require(path.join(APP, 'mfont')), Art = require(path.join(APP, 'art'));
+    const LH = Gm.LABELS.speed.h, st = MF.STYLES.scale, lab = Gm.labels('speed');
+    assert.deepStrictEqual(Sh.accLabel(null, {}).hide, [[0, 0, 0, 0], [0, 0, 0, 0]]);
+    assert.strictEqual(Sh.accLabel({ mode: 'acc', active: true, speed: null }, {}).kind, 0);
+    // je Tempo: die Zahl auf dem Ring der Ziffern beim Winkel der Marke, so weit von C wie die Nachbarziffern; was sie
+    // berühren würde, ist ausgeblendet, sonst bleibt jede Ziffer frei
+    [30, 45, 60, 80, 100, 108, 120, 130, 140, 160, 180, 200, 250].forEach((v) => {
+        ['oem', 'car'].forEach((sh) => {
+            const a = { mode: 'acc', active: true, speed: v }, o = { speedShow: sh }, l = Sh.accLabel(a, o), m = Sh.accMark(a, o);
+            assert.strictEqual(l.text, String(v)); assert.strictEqual(l.kind, 2);
+            const pc = Gm.polar(l.c[0], l.c[1]), pm = Gm.polar(m[0], m[1]);
+            assert(Math.abs(pc[0] - pm[0]) < 0.2, v + ': nicht beim Winkel der Marke ' + pc[0] + '/' + pm[0]);
+            const rs = lab.map((x) => Gm.polar(x.c[0], x.c[1])[1]);
+            assert(pc[1] >= Math.min.apply(null, rs) - 1 && pc[1] <= Math.max.apply(null, rs) + 1 && pc[1] < pm[1] - 20, v + ': nicht auf dem Ring der Ziffern');
+            assert(Math.abs(l.box[0] - MF.width(String(v), LH, st) / 2) < 0.01 && l.box[1] === LH / 2, 'Maß');
+            const hid = l.hide.filter((h) => h[2] > 0);
+            lab.forEach((x) => {
+                const w = MF.width(x.label, LH, st) / 2, near = Math.abs(x.c[0] - l.c[0]) < l.box[0] + w + Sh.ACC_NUM.gap && Math.abs(x.c[1] - l.c[1]) < l.box[1] + LH / 2 + Sh.ACC_NUM.gap;
+                const h = hid.filter((q) => q[0] === Math.round(x.c[0] * 100) / 100 && q[1] === Math.round(x.c[1] * 100) / 100)[0];
+                assert.strictEqual(!!h, near, v + ' ' + sh + ': Ziffer ' + x.label + (near ? ' nicht ausgeblendet' : ' unnötig ausgeblendet'));
+                if (h) assert(h[2] >= w + 2 && h[3] >= LH / 2 + 2 && h[2] <= w + 5 && h[3] <= LH / 2 + 5, 'Kasten ' + h);
+            });
+            // je ausgeblendete Ziffer auch ihre Linie von der Kerbe (die Kerbe selbst bleibt): Ende im Kasten, Anfang knapp
+            // hinter der Spitze der Kerbe
+            l.hide.forEach((h, i) => {
+                const ln = l.lines[i];
+                if (h[2] === 0) { assert.deepStrictEqual(ln, [0, 0, 0, 0]); return; }
+                const x = lab.filter((q) => Math.round(q.c[0] * 100) / 100 === h[0])[0], sg = Art.speedLine(x.label);
+                if (!sg) { assert.deepStrictEqual(ln, [0, 0, 0, 0]); return; }
+                assert(Math.abs(ln[2] - h[0]) <= h[2] + 0.5 && Math.abs(ln[3] - h[1]) <= h[3] + 0.5, v + ': Linie endet nicht im Kasten ' + ln);
+                const d = Math.hypot(ln[0] - sg[0][0], ln[1] - sg[0][1]);
+                assert(d > 1 && d < 2, v + ': Linie beginnt nicht hinter der Kerbe ' + d);
+            });
+        });
+    });
+    // die Linien wie art.js sie zeichnet: 0 und der Endwert ohne, sonst von der Kerbe bis vor die Ziffer
+    assert.strictEqual(Art.speedLine('0'), null); assert.strictEqual(Art.speedLine('330'), null);
+    lab.filter((x) => x.label !== '0' && x.label !== '330').forEach((x) => { const sg = Art.speedLine(x.label); if (sg) assert(Math.hypot(sg[1][0] - x.c[0], sg[1][1] - x.c[1]) < Math.hypot(sg[0][0] - x.c[0], sg[0][1] - x.c[1]), x.label); });
+    // 120 (wie BMWs Tacho): genau an der Ziffer 120, die verschwindet; 108 passt zwischen 90 und 120, nichts verschwindet
+    const l120 = Sh.accLabel({ mode: 'acc', active: true, speed: 120 }, { speedShow: 'oem' });
+    assert.deepStrictEqual(l120.hide[0].slice(0, 2), lab.filter((x) => x.label === '120')[0].c.map((q) => Math.round(q * 100) / 100), '120: ' + JSON.stringify(l120));
+    assert(Sh.accLabel({ mode: 'acc', active: true, speed: 108 }, {}).hide.every((h) => h[2] === 0), '108 verdeckt etwas');
+    assert.strictEqual(Sh.accLabel({ mode: 'acc', active: false, speed: 120 }, {}).kind, 1);
+    assert.strictEqual(Sh.accLabel({ mode: 'lim', active: true, speed: 80 }, {}).kind, 3);
+    // Shader: Kästen nur links, ohne Reste und Namen des Renderers; Fläche daneben (auch ihre Deckkraft im Kartenmodus)
+    const fl = Sh.fragment('L', {}), fr = Sh.fragment('R', {});
+    assert(/uniform vec4 u_hd0;/.test(fl) && /uniform vec4 u_hd1;/.test(fl) && /uniform vec4 u_hl0;/.test(fl) && /uniform vec4 u_hl1;/.test(fl) && !/u_h[dl]/.test(fr), 'u_hd/u_hl');
+    assert(/texture2D\(u_veil, huv\)/.test(fl) && /art = mix\(art, min\(sa, sb\), hv\)/.test(fl), 'Fläche daneben');
+    assert(!/undefined|NaN|Infinity|pow\(/.test(fl), 'JS-Rest');
+    Wg.RESERVED.forEach((w) => assert(!new RegExp('(^|[^A-Za-z0-9_])' + w + '(?![A-Za-z0-9_])').test(fl), 'benutzt ' + w));
+    assert.deepStrictEqual(Sh.uniformsFor({ speed: 0, rpm: 0, acc: { mode: 'acc', active: true, speed: 120 } }, { speedShow: 'oem' }).L.u_hd0, l120.hide[0]);
+    // Kombi: Textebene in der Schrift der Skalenziffern (so hoch wie sie), grün/grau/weiß wie die Marke, Mitte auf der
+    // Zahl, nur bei Änderung; sichtbar mit der M-Anzeige
+    let ac = null;
+    const clk = { t: 6e6 }, { k } = kombiWith({}, clk, { acc: () => ac });
+    k.show(true);
+    const cr = ClientMod.ClusterRender.last;
+    cr.hello(HELLO);
+    const fxL = k.refs.fx.L, by = (op) => cr.msgs.filter((m) => m.op === op);
+    const font = by('font')[0].o, s116 = Gm.place('L', k.opts()).s, A = MF.atlas(Math.round(LH * s116), st);
+    assert.strictEqual(font.line, A.line); assert.strictEqual(font.glyphs, A.glyphs);
+    const tr = k.refs.txt.acc, sets = () => cr.msgs.filter((m) => m.ref === tr && m.op !== 'text');
+    const uni = (nm) => cr.msgs.filter((m) => m.op === 'uniform' && m.ref === fxL && m.name === nm).pop().v;
+    assert.strictEqual(k.accNumState().on, false);
+    ac = { mode: 'acc', active: true, speed: 120, bars: 2, target: false }; k.accNow();
+    let ns = k.accNumState();
+    const want = Sh.accLabel(ac, k.opts()), c = Gm.fwd(want.c, 'L', k.opts());
+    assert(ns.on && ns.text === '120' && ns.col === Sh.ACC_RGB[2].concat([1]).join(','), JSON.stringify(ns));
+    assert(Math.abs(ns.x + ns.w / 2 - c[0]) <= 1 && Math.abs(ns.y + ns.h / 2 - c[1]) <= 1, 'Lage ' + JSON.stringify(ns) + ' ' + c);
+    zonesNow().forEach((z) => assert(!overlap({ x: ns.x, y: ns.y, w: ns.w, h: ns.h }, z), 'in Zone ' + z.name));
+    assert.deepStrictEqual(uni('u_hd0'), want.hide[0]); assert.deepStrictEqual(uni('u_hd1'), want.hide[1]);
+    assert.deepStrictEqual(uni('u_hl0'), want.lines[0]); assert.deepStrictEqual(uni('u_hl1'), want.lines[1]);
+    const n0 = sets().length;
+    k.update({ speed: 100, rpm: 2000 }, 'slow'); k.accNow();
+    assert.strictEqual(sets().length, n0, 'ohne Änderung gesendet');
+    ac = Object.assign({}, ac, { active: false }); k.accNow();
+    assert.strictEqual(k.accNumState().col, Sh.ACC_RGB[1].concat([1]).join(','), 'unterbrochen nicht grau');
+    ac = { mode: 'lim', active: true, speed: 80, bars: 0, target: false }; k.accNow();
+    ns = k.accNumState();
+    assert(ns.text === '80' && ns.col === Sh.ACC_RGB[3].concat([1]).join(','), 'Begrenzer: ' + JSON.stringify(ns));
+    // verborgen: die Zahl geht mit; wieder gezeigt: sie kommt mit
+    k.show(false); assert.strictEqual(k.accNumState().on, false, 'Zahl bleibt beim Verbergen');
+    k.show(true); assert.strictEqual(k.accNumState().on, true, 'Zahl fehlt nach dem Zeigen');
+    // kein Wunschtempo: Zahl weg, alle Ziffern wieder da
+    ac = null; k.accNow();
+    assert.strictEqual(k.accNumState().on, false); assert.deepStrictEqual(uni('u_hd0'), [0, 0, 0, 0]); assert.deepStrictEqual(uni('u_hl0'), [0, 0, 0, 0]);
+    // Renderer ohne Text: keine Zahl, dann verschwindet auch keine Ziffer
+    const k2 = kombiWith({}, { t: 7e6 }, { acc: () => ({ mode: 'acc', active: true, speed: 120, bars: 2, target: false }) }).k;
+    k2.show(true);
+    const cr2 = ClientMod.ClusterRender.last;
+    cr2.hello(Object.assign({}, HELLO, { text: false, texts: false }));
+    if (!cr2.texts) {
+        k2.accNow();
+        assert.strictEqual(k2.accNumState(), null);
+        const h0 = cr2.msgs.filter((m) => m.op === 'uniform' && m.ref === k2.refs.fx.L && m.name === 'u_hd0').pop().v;
+        assert.deepStrictEqual(h0, [0, 0, 0, 0], 'Ziffer weg ohne Zahl');
+    }
 });
 check('Karte in BMWs Anzeige (seit 1.8.3, Form seit 1.8.5/1.8.6/1.8.7): Randlinie wie Cockpit+, seitlich langer Saum, keine gerade Kante, unten bis 606 ohne Aussparung', () => {
     const Art = require(path.join(APP, 'art')), o = { fit: { scale: 116, x: 0, y: 0 } }, m = Art.bmwMask(o), M = Gm.MAP_RECT;

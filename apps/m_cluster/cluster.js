@@ -68,6 +68,11 @@
  * Warmlauf (seit 1.9.0, warm.js, Einstellung warm): bei kaltem Öl beginnt der gelb/rote Bereich der Drehzahl früher und
  * die Schaltanzeige folgt (wie BMW M). Das Bild des Bereichs ist immer so groß wie bei kaltem Öl; ändert sich die Grenze
  * (Schritte von 250 U/min), gehen nur neue Pixel hin (_warmSync, im Takt von update). Die Öltemperatur gibt o.oil().
+ * Abstandstempomat am Tacho (seit 1.8.7, seit 1.9.1 wie BMW): der Strich am Wunschtempo im Shader (u_acc) und die Zahl
+ * daneben als eigene Textebene in der Schrift der Skalenziffern (mfont.atlas, refs.txt.acc, nur mit einem Renderer,
+ * der Text kann); Skalenziffern, die sie verdeckt, blendet der Shader samt ihrer Linie aus (u_hd0/1, u_hl0/1,
+ * shader.accLabel). Die Zahl
+ * erscheint und geht mit den Bildebenen (_setImg), nur bei Änderung neu gesetzt (_accSync, _accNum).
  * Startanimation (intro.js, show(true, fade, intro)): beim Erscheinen ein eigener Takt (je T.frame ms): neue Bilder des
  * Emblems und (nur 'full') Zeigerbewegungen von der jetzigen Stelle zum Ausschlag; Meldungen des Autos warten so lang.
  * Fährt das Auto los oder kommt verborgen, endet sie sofort.
@@ -82,6 +87,7 @@ const path = require('path');
 const Gm = require('./geometry');
 const F = require('./fields');
 const Sh = require('./shader');
+const MF = require('./mfont');
 const Glow = require('./glow');
 const Emblem = require('./emblem');
 const Shift = require('./shift');
@@ -245,7 +251,7 @@ class Kombi {
         // Abstandstempomat (seit 1.8.7, acc.js): o.acc() gibt den gedeuteten Stand; die Marke am Tacho (u_acc) geht nur bei
         // Änderung hin
         this.accOf = o.acc || (() => null);
-        this.accSent = null;
+        this.accSent = null; this.hdSent = null; this.accNum = null; this.imgOn = false;
         // Warmlauf (seit 1.9.0, warm.js): o.oil() gibt die Öltemperatur (°C) oder null; die Grenze steht in shift.lim
         this.oilOf = o.oil || (() => null);
         this.warm = new Warm.Warm(); this.zoneLim = null; this.warmLog = 0;
@@ -402,7 +408,7 @@ class Kombi {
         this.gl.L = new Motion.Glide(0); this.gl.R = new Motion.Glide(0);
         this.gl.L.jump(now, 0); this.gl.R.jump(now, 0);
         this.dir = { L: u.L.u_nd[2], R: u.R.u_nd[2] };
-        this.accSent = u.L.u_acc.join(',');
+        this.accSent = u.L.u_acc.join(','); this.hdSent = [u.L.u_hd0, u.L.u_hd1, u.L.u_hl0, u.L.u_hl1].join(';');
         this.tw.still = new Tween([u.L.u_still[0]]);
         this.tw.fade = new Tween([1]);
         this.tw.map = new Tween([0]);
@@ -444,6 +450,19 @@ class Kombi {
             const px = Buffer.alloc(64); for (let i = 3; i < 64; i += 4) px[i] = 255;
             if (sr && cr.pixels(sr, null, px)) { refs.slot = sr; this.names[sr] = 'Kartenplatz von BMW'; }
         }
+        // Wunschtempo am Tacho (seit 1.9.1): Textebene in der Schrift der Skalenziffern, so hoch wie sie (Atlas in
+        // Bildschirmgröße, die Zeile ohne Skalieren); verborgen, bis der Tempomat ein Wunschtempo hat
+        this.accNum = null;
+        if (refs.fx.L && cr.texts) {
+            const h = Math.round(Gm.LABELS.speed.h * Gm.place('L', o).s), A = MF.atlas(h, MF.STYLES.scale);
+            const fr = cr.font({ target: TARGET, w: A.w, h: A.h, pixels: A.pixels, line: A.line, glyphs: A.glyphs });
+            if (fr) { refs.assets.push(fr); this.names[fr] = 'Schrift Wunschtempo'; }
+            const w = Math.ceil(MF.width('888', h, MF.STYLES.scale)) + 8;
+            const tr = fr ? cr.text({ target: TARGET, klass: 'content', z: 1, x: 0, y: 0, w, h: A.line, font: fr, max: 4, align: 'center', spacing: 0, size: A.line, color: Sh.ACC_RGB[2].concat([1]), text: '', visible: false, contend: true }) : 0;
+            if (tr) { refs.txt = { acc: tr }; this.names[tr] = 'Wunschtempo am Tacho'; this.accNum = { ref: tr, w, h: A.line, text: '', col: '', x: null, y: null, kind: 0, on: false }; }
+            else this.log.warn('kombi: Wunschtempo am Tacho nicht angelegt');
+        }
+        this.imgOn = vis;
         // Zusatzanzeigen (Textebenen; nur mit einem Renderer, der Text kann)
         this.wg = null;
         if (widgetsOn(o) && cr.texts) {
@@ -687,15 +706,21 @@ class Kombi {
         // erst die Ebenen, dann die Bilder: ein Bild, aus dem noch eine Ebene liest, lehnt der Dienst ab ("asset in use")
         // und es bliebe liegen (bis 1.8.2 die Maske der Unterlage, je Neuanlegen eine: der Speicher lief voll, dann
         // wurde die Schrift der Zusatzanzeigen abgelehnt)
-        const all = [].concat(Object.keys(r.img).map((k) => r.img[k]), Object.keys(r.fx).map((k) => r.fx[k]), r.keep ? [r.keep] : [], r.back ? [r.back] : [], r.assets);
+        const txt = r.txt ? Object.keys(r.txt).map((k) => r.txt[k]) : [];
+        const all = [].concat(Object.keys(r.img).map((k) => r.img[k]), Object.keys(r.fx).map((k) => r.fx[k]), txt, r.keep ? [r.keep] : [], r.back ? [r.back] : [], r.assets);
         all.forEach((ref) => { try { if (ref) this.cr.drop(ref); } catch (e) { /* weg */ } });
-        this.refs = null;
+        this.refs = null; this.accNum = null;
     }
 
     _stopFade() { this.fadeT.forEach((t) => this.timer.clear(t)); this.fadeT = []; }
     _setFx(on) { const r = this.refs; this.fxOn = on; Object.keys(r.fx).forEach((k) => this.cr.set(r.fx[k], { visible: on })); }
     /** Bildebenen der M-Anzeige an/aus; das Emblem bleibt, solange es auch in BMWs Anzeige steht (emblemAlone) */
-    _setImg(on) { const r = this.refs; Object.keys(r.img).forEach((k) => this.cr.set(r.img[k], { visible: on || (k === 'emblem' && !!this.emblemAlone) })); }
+    _setImg(on) {
+        const r = this.refs;
+        Object.keys(r.img).forEach((k) => this.cr.set(r.img[k], { visible: on || (k === 'emblem' && !!this.emblemAlone) }));
+        this.imgOn = on;
+        this._accNum(null);
+    }
     /** u_fade beider Seiten: sofort (dur 0) oder animiert */
     _fade(to, dur) {
         if (!dur) { if (this.endT.fade) { this.timer.clear(this.endT.fade); this.endT.fade = null; } this.tw.fade.go(this.clock(), [to], 0); Object.keys(this.refs.fx).forEach((s) => this.cr.uniform(this.refs.fx[s], 'u_fade', [to])); return; }
@@ -970,7 +995,8 @@ class Kombi {
     }
 
     /* ---------- Abstandstempomat (seit 1.8.7) ---------- */
-    /** Marke am Tacho (u_acc des Tachos) nach dem Stand des Tempomaten; nur bei Änderung (Einstellung acc "off": keine) */
+    /** Marke am Tacho (u_acc des Tachos) und das Wunschtempo daneben nach dem Stand des Tempomaten; nur bei Änderung
+     * (Einstellung acc "off": nichts). Skalenziffern verschwinden nur, wenn die Zahl auch kommt (Renderer mit Text) */
     _accSync() {
         const fx = this.refs && this.refs.fx.L;
         if (!fx || !this.cr) return;
@@ -978,10 +1004,34 @@ class Kombi {
         let a = null;
         try { a = o.acc === 'off' ? null : this.accOf(); } catch (e) { a = null; }
         const u = Sh.accMark(a, o), key = u.join(',');
-        if (key === this.accSent) return;
-        this.accSent = key;
-        this.cr.uniform(fx, 'u_acc', u);
+        if (key !== this.accSent) { this.accSent = key; this.cr.uniform(fx, 'u_acc', u); }
+        const lab = Sh.accLabel(a, o), no = [0, 0, 0, 0], hide = this.accNum ? lab.hide.concat(lab.lines) : [no, no, no, no], hk = hide.join(';');
+        if (hk !== this.hdSent) {
+            this.hdSent = hk;
+            ['u_hd0', 'u_hd1', 'u_hl0', 'u_hl1'].forEach((nm, i) => this.cr.uniform(fx, nm, hide[i]));
+        }
+        this._accNum(lab);
     }
+    /** Wunschtempo am Tacho (lab: shader.accLabel; null: nur die Sichtbarkeit): Text, Farbe wie die Marke und Lage (Mitte
+     * auf lab.c) nur bei Änderung; zu sehen mit den Bildebenen der M-Anzeige */
+    _accNum(lab) {
+        const n = this.accNum;
+        if (!n || !this.cr) return;
+        if (lab) {
+            n.kind = lab.kind;
+            if (lab.text !== n.text) { n.text = lab.text; this.cr.setText(n.ref, lab.text); }
+            const col = lab.kind ? Sh.ACC_RGB[lab.kind].concat([1]) : null;
+            if (col && col.join(',') !== n.col) { n.col = col.join(','); this.cr.textStyle(n.ref, { color: col }); }
+            if (lab.c) {
+                const p = Gm.fwd(lab.c, 'L', this.opts()), x = Math.round(p[0] - n.w / 2), y = Math.round(p[1] - n.h / 2);
+                if (x !== n.x || y !== n.y) { n.x = x; n.y = y; this.cr.set(n.ref, { x, y }); }
+            }
+        }
+        const on = !!this.imgOn && n.kind > 0 && !!n.text;
+        if (on !== n.on) { n.on = on; this.cr.set(n.ref, { visible: on }); }
+    }
+    /** Für Simulator und Tests: was am Tacho zum Tempomaten steht ({ text, on, x, y, col }) oder null */
+    accNumState() { const n = this.accNum; return n ? { text: n.text, on: n.on, x: n.x, y: n.y, w: n.w, h: n.h, col: n.col } : null; }
     /** der Tempomat hat sich geändert (main.js, acc.onChange): Marke und Zusatzanzeige gleich nachziehen */
     accNow() {
         this._safe('tempomat', () => this._accSync());

@@ -10,10 +10,13 @@
  *     (links Nm, rechts kW aus Drehmoment und Drehzahl) mit Außenkante, Strichen und Skala, stufenlos rot gefüllt, mit
  *     Spitzenmarke (power(), bis zu 30x je Sekunde; BMWs eigene Nm/kW
  *     verschwinden im Comfort mit der M-Anzeige). Die BC-Taste am Blinkerhebel blättert weiter (Einstellung wBc; _next).
- *   - seit 1.8.7 unter dem Digitaltempo der Abstandstempomat wie bei BMW (acc.js): das Auto davor mit den Strichen der
- *     gewählten Abstandsstufe und rechts daneben das Wunschtempo; grün, solange er regelt, grau unterbrochen; das Auto
- *     grün, wenn ein Fahrzeug davor erkannt ist. Beim Begrenzer "LIM" und das Tempo. Die Platte des Tempos wächst
- *     dafür nach unten (ACC_H; bleibt über Wazes unterem Streifen). Einstellung acc.
+ *   - seit 1.8.7 der Abstandstempomat (acc.js), seit 1.9.1 wie in BMWs Anzeige (Foto aus dem Auto): über dem
+ *     Digitaltempo das Auto davor von hinten (silbern, mit Rückleuchten und Schatten), darunter ein dunkelgrüner Teppich
+ *     in Perspektive mit so vielen hellgrünen Streifen, wie die Abstandsstufe sagt (1 bis 4; der Teppich wächst von
+ *     unten, an der Linie, nach oben, das Auto steht immer gleich darüber); darunter
+ *     eine helle Linie über dem Tempo. Das Wunschtempo steht wie bei BMW am Tacho neben dem grünen Strich (cluster.js,
+ *     seit 1.9.1; vorher grün neben dem Auto). Unterbrochen alles grau, beim Begrenzer "LIM". Das Auto bleibt links von
+ *     Wazes oberem Streifen. Einstellung acc.
  * Den Gang zeigt BMW unten in der Leiste selbst (seit 1.7.1 kein eigener mehr). Die Lage folgt der Einpassung auf BMWs
  * Bögen (geometry.fwd um die Mitte C der Instrumente); nie über Kontrollleuchten, in der freien Mitte oder in den
  * Streifen oben und unten in der Karte, in die Waze seine eigenen Hinweise legt.
@@ -85,10 +88,16 @@ const PLATE = {
     none: { fill: [0, 0, 0, 0], line: [0, 0, 0, 0] },
 };
 const BAR_H = 6;
-// Abstandstempomat unter dem Digitaltempo (seit 1.8.7): Zeile ACC_H hoch, Symbol ACC_ICON (Zeichenmaß des Shaders 58 x 44)
-const ACC_H = 46;
-const ACC_ICON = { w: 58, h: 44 };
-const ACC_COL = { on: [0.17, 0.86, 0.39, 1], off: [0.6, 0.63, 0.67, 1], lim: [1, 1, 1, 1], car: [0.86, 0.88, 0.9, 1] };
+// Abstandstempomat über dem Digitaltempo (seit 1.9.1 wie BMW; 1.8.7 bis 1.9.0 ein kleines Symbol darunter): Auto und
+// Teppich ACC_ICON px groß (gezeichnet im Maß 120 x 104, ACC_DRAW); Farben: lim/off "LIM" (Begrenzer regelt / nicht),
+// bar/pad Streifen und Teppich, car das Auto, line die Linie über dem Tempo (je mit ...Off: unterbrochen, grau)
+const ACC_ICON = { w: 144, h: 124 };
+const ACC_DRAW = { w: 120, h: 104 };
+const ACC_COL = {
+    off: [0.6, 0.63, 0.67, 1], lim: [1, 1, 1, 1],
+    bar: [0.5, 0.95, 0.22, 1], pad: [0.07, 0.36, 0.08, 0.92], car: [0.82, 0.84, 0.87, 1], line: [0.88, 0.89, 0.9, 0.95],
+    barOff: [0.6, 0.63, 0.67, 1], padOff: [0.2, 0.22, 0.24, 0.88], carOff: [0.52, 0.54, 0.57, 1], lineOff: [0.6, 0.63, 0.67, 0.8],
+};
 const SOLID = [0.035, 0.045, 0.06, 1];
 // Schriften: Kit-Familie, Größe, Zeichen (leer: alle); px = Zeilenhöhe im Kombi, je Textebene (layout)
 const FONTS = {
@@ -96,7 +105,7 @@ const FONTS = {
     main: { name: 'bold', size: 32, chars: '' },
     label: { name: 'label', size: 24, chars: '' },
 };
-const PX = { speed: 132, unit: 28, head: 22, main: 36, mainSmall: 30, sub: 28, foot: 22, acc: 36 };
+const PX = { speed: 90, unit: 24, head: 22, main: 36, mainSmall: 30, sub: 28, foot: 22, acc: 36 };
 // Reihenfolge der Karten beim Blättern mit der BC-Taste
 const ORDER = ['media', 'trip', 'temps', 'power', 'tpms'];
 const KW_PER_NM_RPM = 1 / 9549.3;
@@ -396,30 +405,101 @@ const FS_TPMS = HEAD.concat([
     '  gl_FragColor = o;',
     '}']).join('\n');
 
-/* Abstandstempomat (seit 1.8.7): das Auto davor von hinten, darunter vier Striche in Perspektive (zu uns hin breiter);
- * so viele leuchten, wie die Abstandsstufe sagt (vom Auto aus), die übrigen nur angedeutet. Gezeichnet im Maß 58 x 44.
- *   u_bars  0..4 leuchtende Striche     u_bc  Farbe der Striche
- *   u_cc    Farbe des Autos             u_cf  1: Auto gefüllt (Fahrzeug davor erkannt), 0: nur Umriss */
+/* Abstandstempomat (seit 1.9.1 wie in BMWs Anzeige): das Auto davor von hinten und leicht von oben (silbern mit
+ * Verlauf, Glanzlinien an Schulter und Stoßfänger, helles Dach, dunkle Heckscheibe mit gespiegeltem Himmel und
+ * schrägem Glanz, dritte Bremsleuchte, Rückleuchten in L-Form mit leuchtender Linie und rotem Schein, Kennzeichen,
+ * Reflektoren, Diffusor mit zwei Endrohren, Räder, Schatten), darunter ein dunkler Teppich in Perspektive mit hellem
+ * Rand und so vielen hellen Streifen, wie die Abstandsstufe sagt (zu uns hin größer); der Teppich ist so lang wie die
+ * Streifen und wächst von unten nach oben: unten (zu uns) steht er fest, mit jeder Stufe kommt oben ein Streifen dazu,
+ * und das Auto steht immer gleich über ihm (weniger Abstand: das Auto näher). Bis zum Nachbessern von 1.9.1 wuchs er
+ * vom Auto nach unten. Dahinter ein weicher dunkler Grund. Gezeichnet im Maß ACC_DRAW (120 x 104), das Auto in
+ * eigenen Koordinaten 1,2-fach.
+ *   u_bars  0..4 Streifen       u_bc  Farbe der Streifen    u_pc  Farbe des Teppichs
+ *   u_cc    Farbe des Autos     u_cf  Deckkraft des Autos   u_bg  Deckkraft des Grunds (0: Platten aus) */
 const FS_ACC = HEAD.concat([
-    'uniform float u_bars;', 'uniform vec4 u_bc;', 'uniform vec4 u_cc;', 'uniform float u_cf;',
+    'uniform float u_bars;', 'uniform vec4 u_bc;', 'uniform vec4 u_pc;', 'uniform vec4 u_cc;', 'uniform float u_cf;', 'uniform float u_bg;',
     'float rbox(vec2 p, vec2 c, vec2 h, float r) { vec2 q = abs(p - c) - h + vec2(r); return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }',
+    'vec4 over(vec4 d, vec4 s) { float a = s.a + d.a * (1.0 - s.a); return vec4((s.rgb * s.a + d.rgb * d.a * (1.0 - s.a)) / max(a, 0.0001), a); }',
+    'float cov(float d) { return clamp(0.5 - d, 0.0, 1.0); }',
+    // Platz i (0 oben bis 3 unten): Oberkante und Höhe des Streifens (zu uns hin größer, die Lücken wachsen mit); halbe
+    // Breite des Teppichs in Höhe y (oben so breit wie das Auto, unten fast das ganze Bild, wie bei BMW). Bei n Streifen
+    // sind die unteren n Plätze belegt
+    'float barTop(float i) { return 53.0 + i * (10.5 + 0.5 * i); }',
+    'float barH(float i) { return 8.0 + 0.8 * i; }',
+    'float padW(float y) { return 36.0 + (y - 51.0) * 0.45; }',
+    // Kabine als Trapez (oben schmal) zwischen y0 und y1, oben halb w0 breit
+    'float trap(vec2 p, float y0, float y1, float w0) { return max(abs(p.y - 0.5 * (y0 + y1)) - 0.5 * (y1 - y0), (abs(p.x - 60.0) - w0 - (p.y - y0) * 0.62) * 0.85); }',
     'void main() {',
-    '  vec2 p = v_uv * vec2(' + ACC_ICON.w + '.0, ' + ACC_ICON.h + '.0);',
-    // Aufbau, Kabine, Räder; im gefüllten Auto die Heckscheibe ausgespart
-    '  float car = min(min(rbox(p, vec2(29.0, 13.0), vec2(13.0, 5.0), 2.5), rbox(p, vec2(29.0, 5.5), vec2(9.5, 3.6), 2.2)),',
-    '                  min(rbox(p, vec2(19.5, 19.0), vec2(2.6, 2.2), 1.0), rbox(p, vec2(38.5, 19.0), vec2(2.6, 2.2), 1.0)));',
-    '  float win = rbox(p, vec2(29.0, 5.9), vec2(6.6, 1.9), 1.0);',
-    '  float fill = clamp(0.5 - max(car, -win), 0.0, 1.0);',
-    '  float line = clamp(1.0 - abs(car + 0.9), 0.0, 1.0);',
-    '  float ca = mix(line, fill, clamp(u_cf, 0.0, 1.0)) * u_cc.a;',
-    '  float ba = 0.0;',
-    '  for (int i = 0; i < 4; i++) {',
-    '    float fi = float(i), yc = 26.5 + fi * 5.0, hw = 8.5 + (p.y - 24.5) * 0.8;',
-    '    float d = max(abs(p.x - 29.0) - hw, abs(p.y - yc) - 1.6);',
-    '    ba = max(ba, clamp(0.5 - d, 0.0, 1.0) * (fi < u_bars - 0.5 ? 1.0 : 0.16));',
+    '  vec2 p = v_uv * vec2(' + ACC_DRAW.w + '.0, ' + ACC_DRAW.h + '.0);',
+    '  float cx = abs(p.x - 60.0);',
+    '  vec2 e = (p - vec2(60.0, 54.0)) / vec2(60.0, 52.0);',
+    '  vec4 o = vec4(0.0, 0.0, 0.0, u_bg * clamp(1.0 - dot(e, e), 0.0, 1.0));',
+    '  float n = clamp(floor(u_bars + 0.5), 0.0, 4.0);',
+    // das Auto rückt mit dem oberen Ende des Teppichs nach unten (ohne Stufe bleibt es oben)
+    '  float k0 = 4.0 - n, dy = n > 0.5 ? barTop(k0) - barTop(0.0) : 0.0;',
+    '  if (n > 0.5) {',
+    '    float top = barTop(k0) - 2.0, bot = barTop(3.0) + barH(3.0) + 3.0;',
+    '    float dp = max(max(top - p.y, p.y - bot), (cx - padW(p.y)) * 0.91);',
+    '    o = over(o, vec4(u_pc.rgb, u_pc.a * cov(dp)));',
+    '    o = over(o, vec4(min(u_pc.rgb * 1.8, vec3(1.0)), 0.55 * u_pc.a * cov(abs(dp + 0.8) - 0.55)));',
+    '    for (int i = 0; i < 4; i++) {',
+    '      float fi = float(i);',
+    '      if (fi >= k0) {',
+    '        float t = barTop(fi), h = barH(fi);',
+    '        float db = max(abs(p.y - t - 0.5 * h) - 0.5 * h, (cx - padW(p.y) + 5.5) * 0.91);',
+    // die obere Kante etwas heller (wie BMWs Streifen)
+    '        float lit = 1.0 + 0.22 * (1.0 - clamp((p.y - t) / 2.0, 0.0, 1.0));',
+    '        o = over(o, vec4(min(u_bc.rgb * lit, vec3(1.0)), u_bc.a * cov(db)));',
+    '      }',
+    '    }',
     '  }',
-    '  vec3 col = ca >= ba ? u_cc.rgb : u_bc.rgb;',
-    '  gl_FragColor = vec4(col, max(ca, ba * u_bc.a));',
+    '  if (u_cf > 0.0) {',
+    '    p = vec2(60.0, 27.0) + (p - vec2(60.0, 26.0 + dy)) / 1.2; cx = abs(p.x - 60.0);',
+    '    float a = u_cf * u_cc.a;',
+    '    vec2 sw = (p - vec2(60.0, 46.0)) / vec2(37.0, 4.5);',
+    '    o = over(o, vec4(0.0, 0.0, 0.0, 0.6 * u_cf * clamp(1.0 - dot(sw, sw), 0.0, 1.0)));',
+    '    float wh = rbox(vec2(cx, p.y), vec2(23.5, 41.5), vec2(5.4, 5.0), 2.0) * 1.2;',
+    '    o = over(o, vec4(vec3(0.04 + 0.06 * clamp((p.y - 40.0) / 6.0, 0.0, 1.0)), a * cov(wh)));',
+    // Aufbau: Stoßfänger, Heck, Kabine, Spiegel; Silber oben hell, unten und seitlich dunkler, Glanz an der Schulter
+    '    float body = min(min(rbox(p, vec2(60.0, 35.0), vec2(30.0, 7.0), 4.5), rbox(p, vec2(60.0, 25.5), vec2(29.0, 5.5), 4.0)),',
+    '                     min(trap(p, 7.0, 21.5, 15.5), rbox(vec2(cx, p.y), vec2(25.6, 16.8), vec2(3.8, 1.9), 1.2))) * 1.2;',
+    '    float g = clamp((p.y - 7.0) / 38.0, 0.0, 1.0), h1 = (p.y - 22.6) / 1.1, h2 = (p.y - 30.4) / 0.9;',
+    '    float lum = mix(1.12, 0.6, g) * (1.0 - 0.3 * smoothstep(17.0, 30.0, cx)) + 0.28 * exp(-h1 * h1) + 0.12 * exp(-h2 * h2);',
+    '    o = over(o, vec4(clamp(u_cc.rgb * lum, 0.0, 1.0), a * cov(body)));',
+    '    o = over(o, vec4(clamp(u_cc.rgb * 1.24, 0.0, 1.0), a * cov(trap(p, 7.0, 10.2, 14.5) * 1.2)));',
+    '    float win = trap(p, 10.6, 20.6, 13.5) * 1.2;',
+    '    vec3 glass = mix(vec3(0.32, 0.36, 0.42), vec3(0.04, 0.05, 0.07), smoothstep(10.6, 15.5, p.y));',
+    '    glass += 0.1 * clamp(1.0 - abs((p.x - 60.0) * 0.6 + (p.y - 15.0) + 4.0) / 1.4, 0.0, 1.0);',
+    '    o = over(o, vec4(glass, a * cov(win)));',
+    '    o = over(o, vec4(0.75, 0.06, 0.05, a * cov(rbox(p, vec2(60.0, 11.5), vec2(5.0, 0.5), 0.4) * 1.2)));',
+    '    o = over(o, vec4(clamp(u_cc.rgb * 1.35, 0.0, 1.0), 0.8 * a * cov(max(abs(p.y - 21.7) - 0.4, cx - 21.0) * 1.2)));',
+    // Rückleuchten in L-Form: dunkles Rot, eine leuchtende Linie, roter Schein
+    '    float tl = min(rbox(vec2(cx, p.y), vec2(21.0, 25.0), vec2(8.0, 1.9), 1.0), rbox(vec2(cx, p.y), vec2(27.0, 27.2), vec2(2.4, 3.6), 1.2));',
+    '    float dl = min(max(abs(p.y - 25.0), max(14.0 - cx, cx - 27.5)), max(abs(cx - 27.3), max(25.0 - p.y, p.y - 30.0)));',
+    '    o = over(o, vec4(1.0, 0.1, 0.06, 0.28 * a * exp(-max(tl, 0.0) / 1.6) * (1.0 - cov(tl * 1.2))));',
+    '    o = over(o, vec4(mix(vec3(0.5, 0.02, 0.02), vec3(1.0, 0.38, 0.3), exp(-dl * dl * 2.0)), a * cov(tl * 1.2)));',
+    '    o = over(o, vec4(0.2, 0.21, 0.23, 0.7 * a * cov(max(abs(p.y - 29.7) - 0.3, cx - 26.0) * 1.2)));',
+    // Kennzeichen mit dunklem Rand, Reflektoren, Diffusor, Endrohre
+    '    o = over(o, vec4(0.14, 0.15, 0.17, a * cov(rbox(p, vec2(60.0, 34.6), vec2(9.2, 3.3), 0.9) * 1.2)));',
+    '    o = over(o, vec4(0.92, 0.93, 0.94, a * cov(rbox(p, vec2(60.0, 34.6), vec2(8.6, 2.8), 0.6) * 1.2)));',
+    '    o = over(o, vec4(0.6, 0.05, 0.04, a * cov(rbox(vec2(cx, p.y), vec2(25.5, 37.8), vec2(2.2, 0.6), 0.5) * 1.2)));',
+    '    o = over(o, vec4(0.11, 0.12, 0.13, a * cov(rbox(p, vec2(60.0, 40.4), vec2(23.0, 1.9), 0.9) * 1.2)));',
+    '    float ex = rbox(vec2(cx, p.y), vec2(17.0, 40.6), vec2(2.6, 1.2), 1.1) * 1.2;',
+    '    o = over(o, vec4(0.62, 0.63, 0.65, a * cov(ex)));',
+    '    o = over(o, vec4(0.03, 0.03, 0.04, a * cov(ex + 0.9)));',
+    '  }',
+    '  gl_FragColor = o;',
+    '}']).join('\n');
+/* Linie über dem Digitaltempo (seit 1.9.1, wie BMWs Linie zwischen Tempomat und Tempo): links weich beginnend, bei 80 %
+ * ein kleiner Absatz nach unten.   u_lwh  Breite, Höhe (px)    u_lc  Farbe */
+const FS_ACCLINE = HEAD.concat([
+    'uniform vec2 u_lwh;', 'uniform vec4 u_lc;',
+    'void main() {',
+    '  vec2 p = v_uv * u_lwh;',
+    '  float s = 0.8 * u_lwh.x;',
+    '  float y = p.x < s ? 2.0 : (p.x < s + 5.0 ? 2.0 + 1.6 * (p.x - s) / 5.0 : 3.6);',
+    '  float a = clamp(0.5 - (abs(p.y - y) - 0.7), 0.0, 1.0) * clamp(p.x / 24.0, 0.0, 1.0) * clamp((u_lwh.x - p.x) / 3.0, 0.0, 1.0);',
+    '  gl_FragColor = vec4(u_lc.rgb, u_lc.a * a);',
     '}']).join('\n');
 
 /** Breite von n Ziffern (die breiteste Ziffer, damit die Platte beim Zählen nicht wackelt) */
@@ -430,21 +510,12 @@ function digitsW(n) {
     for (let c = 48; c <= 57; c++) a = Math.max(a, b.adv[c] || 0);
     return Math.ceil(n * a * PX.speed / b.line);
 }
-/** Platte des Tempos für n Ziffern: rechts fest (hinter km/h), links 24 px vor der ersten Ziffer; acc: mit der Zeile
- * des Tempomaten darunter (so viel höher, links mindestens bis vor sein Symbol) */
-function plateFor(L, n, acc) {
+/** Platte des Tempos für n Ziffern: rechts fest (hinter km/h), links 24 px vor der ersten Ziffer (seit 1.9.1 steht der
+ * Tempomat darüber, die Platte wächst für ihn nicht mehr) */
+function plateFor(L, n) {
     const right = L.plateS.x + L.plateS.w;
-    let x = L.speed.x + L.speed.w - digitsW(n) - 24;
-    if (acc) x = Math.min(x, L.accIcon.x - 16);
-    return { x, y: L.plateS.y, w: right - x, h: L.plateS.h + (acc ? ACC_H : 0) };
-}
-/** Breite von n Ziffern des Wunschtempos (fett, PX.acc) */
-function accDigitsW(n) {
-    const b = pack(FONTS.main);
-    if (!b) return n * 21;
-    let a = 0;
-    for (let c = 48; c <= 57; c++) a = Math.max(a, b.adv[c] || 0);
-    return Math.ceil(n * a * PX.acc / b.line);
+    const x = L.speed.x + L.speed.w - digitsW(n) - 24;
+    return { x, y: L.plateS.y, w: right - x, h: L.plateS.h };
 }
 /**
  * Höhe der Infokarte und Lage der Zeilen (ab Oberkante) je Inhalt: nur die Zeilen, die es gibt, die Spielzeit und der
@@ -498,16 +569,23 @@ function layout(o) {
     const cL = Gm.fwd(Gm.C, 'L', o), cR = Gm.fwd([Gm.mx(Gm.C[0]), Gm.C[1]], 'R', o);
     const lab = pack(FONTS.label);
     const unitW = Math.ceil(lab ? width(lab, 'km/h', PX.unit) : 48);
-    const right = r(cL[0] + 115 * k), base = r(cL[1] + 59 * k), digits = right - 16 - unitW - 10;
-    const sx = digits - digitsW(3) - 24;
-    const S = { x: sx, y: r(cL[1] - 40 * k), w: right - sx, h: 128 };
+    // Tempo (seit 1.9.1 kleiner, 90 statt 132 px, und tiefer, mittig unter dem Tempomaten): Ziffern und km/h zusammen mittig auf der Mitte
+    // des Tachos (cL); die Grundlinie so tief, dass Tempomat und Tempo zusammen mittig im Kartenfenster stehen, das Auto
+    // ganz unter Wazes oberem Streifen, die Platte über dem unteren
+    const dW = digitsW(3), cx0 = r(cL[0]), digits = r(cx0 - (dW + 10 + unitW) / 2 + dW), right = digits + 10 + unitW + 16;
+    const up = r(0.75 * PX.speed), down = r(0.22 * PX.speed);
+    const bMin = WAZE_KEEP[0].y + WAZE_KEEP[0].h + 2 + ACC_ICON.h + 2 + up, bMax = WAZE_KEEP[1].y - 4 - down;
+    const base = Math.max(bMin, Math.min(r(cL[1] + 106 * k), bMax));
+    const sx = digits - dW - 24;
+    const S = { x: sx, y: base - up, w: right - sx, h: up + down };
     const cy = r(cR[1] + 24 * k);
     // Karte: festes Rechteck, nach oben gewachsen, zwischen Wazes Streifen oben und unten
     const kTop = Math.min(Math.max(cy - BOX.up, WAZE_KEEP[0].y + WAZE_KEEP[0].h + 2), WAZE_KEEP[1].y - 2 - BOX.h);
     const K = { x: r(cR[0] - 115 * k) - (BOX.w - 256) / 2, y: kTop, w: BOX.w, h: BOX.h, cy: kTop + BOX.h / 2 };
     const row = (dy, h) => ({ x: K.x + 18, y: K.y + dy, w: K.w - 36, h });
-    // Tempomat: Zeile unter dem Tempo, das Wunschtempo rechtsbündig unter den Ziffern, das Symbol links davor
-    const aTop = S.y + S.h - 6, aW = accDigitsW(3), aX = digits - aW;
+    // Tempomat (seit 1.9.1 wie BMW): Auto und Teppich mittig über dem Tempo (auf der Mitte des Tachos), die Linie auf der
+    // Oberkante der Platte; das Wunschtempo steht am Tacho (cluster.js)
+    const aI = { x: cx0 - ACC_ICON.w / 2, y: S.y - 2 - ACC_ICON.h, w: ACC_ICON.w, h: ACC_ICON.h };
     return {
         plateS: S,
         speed: { x: S.x + 8, y: r(base - 140 * PX.speed / 169), w: digits - S.x - 8, h: PX.speed },
@@ -527,9 +605,9 @@ function layout(o) {
         pwL: { x: K.x + 18, y: K.y, w: PWR.col, h: PWR.labH }, pwR: { x: K.x + 18 + PWR.col, y: K.y, w: PWR.col, h: PWR.labH },
         pwL0: { x: K.x + 18, y: K.y, w: PWR.col, h: PWR.labH }, pwR0: { x: K.x + 18 + PWR.col, y: K.y, w: PWR.col, h: PWR.labH },
         pwLu: { x: K.x + 18, y: K.y, w: PWR.col, h: PWR.unitH }, pwRu: { x: K.x + 18 + PWR.col, y: K.y, w: PWR.col, h: PWR.unitH },
-        accSpeed: { x: aX, y: aTop + Math.round((ACC_H - PX.acc) / 2) + 1, w: aW, h: PX.acc },
-        accIcon: { x: aX - 12 - ACC_ICON.w, y: aTop + Math.round((ACC_H - ACC_ICON.h) / 2), w: ACC_ICON.w, h: ACC_ICON.h },
-        accLim: { x: aX - 12 - ACC_ICON.w, y: aTop + Math.round((ACC_H - PX.unit) / 2) + 2, w: ACC_ICON.w, h: PX.unit },
+        accIcon: aI,
+        accLine: { x: S.x + 4, y: S.y - 3, w: S.w - 8, h: 6 },
+        accLim: { x: aI.x, y: aI.y + Math.round((ACC_ICON.h - PX.acc) / 2), w: ACC_ICON.w, h: PX.acc },
     };
 }
 
@@ -568,6 +646,7 @@ class Widgets {
         ['plateS', 'plateK'].forEach((k) => effect(k, P[k], FS_PLATE, 1));
         effect('bar', P.bar, FS_BAR, 2);
         effect('accIcon', P.accIcon, FS_ACC, 2);
+        effect('accLine', P.accLine, FS_ACCLINE, 2);
         effect('pwBars', P.pwBars, FS_PWR, 2);
         effect('tpCar', P.tpCar, FS_TPMS, 2);
         if (this.fx.tpCar) {
@@ -576,7 +655,8 @@ class Widgets {
             ['u_cfl', 'u_cfr', 'u_crl', 'u_crr'].forEach((u) => cr.uniform(r, u, TP_COL.none));
         }
         if (this.fx.pwBars) { const r = this.fx.pwBars.ref; cr.uniform(r, 'u_pwh', [P.pwBars.w, P.pwBars.h]); cr.uniform(r, 'u_lo', PWR_COL.lo); cr.uniform(r, 'u_hi', PWR_COL.hi); cr.uniform(r, 'u_tr', PWR_COL.track); cr.uniform(r, 'u_pk', PWR_COL.peak); cr.uniform(r, 'u_ol', PWR_COL.line); cr.uniform(r, 'u_lv', [0, 0, 0, 0]); }
-        if (this.fx.accIcon) { const r = this.fx.accIcon.ref; cr.uniform(r, 'u_bars', [0]); cr.uniform(r, 'u_bc', ACC_COL.on); cr.uniform(r, 'u_cc', ACC_COL.car); cr.uniform(r, 'u_cf', [0]); }
+        if (this.fx.accIcon) { const r = this.fx.accIcon.ref; cr.uniform(r, 'u_bars', [0]); cr.uniform(r, 'u_bc', ACC_COL.bar); cr.uniform(r, 'u_pc', ACC_COL.pad); cr.uniform(r, 'u_cc', ACC_COL.car); cr.uniform(r, 'u_cf', [1]); }
+        if (this.fx.accLine) { cr.uniform(this.fx.accLine.ref, 'u_lwh', [P.accLine.w, P.accLine.h]); cr.uniform(this.fx.accLine.ref, 'u_lc', ACC_COL.line); }
         const img = cr.image({ target: T, klass: 'content', z: 2, x: P.cover.x, y: P.cover.y, w: COVER, h: COVER, iw: COVER, ih: COVER, fps: 1, visible: false, contend: true });
         if (img) { this.fx.cover = { ref: img, r: P.cover }; this.refs.push(img); this.vis.cover = false; }
         if (this.fx.bar) { cr.uniform(this.fx.bar.ref, 'u_wh', [P.bar.w, P.bar.h]); cr.uniform(this.fx.bar.ref, 'u_col', COL.bar); cr.uniform(this.fx.bar.ref, 'u_bg', COL.track); cr.uniform(this.fx.bar.ref, U_PROG, [0]); }
@@ -591,8 +671,7 @@ class Widgets {
         text('sub', 'label', P.sub, 'left', COL.dim, 80);
         text('sub2', 'label', P.sub2, 'left', COL.dim, 80);
         text('foot', 'label', P.foot, 'left', COL.dim, 40);
-        text('accSpeed', 'main', P.accSpeed, 'right', ACC_COL.on, 4);
-        text('accLim', 'label', P.accLim, 'right', COL.dim, 4, 1);
+        text('accLim', 'main', P.accLim, 'center', ACC_COL.lim, 4, 1);
         // Leistung: links Nm, rechts kW; Skala oben, 0 unten, Einheit darunter
         text('pwL', 'label', P.pwL, 'left', COL.text, 4);
         text('pwR', 'label', P.pwR, 'left', COL.text, 4);
@@ -623,6 +702,7 @@ class Widgets {
             this.cr.uniform(p.ref, 'u_box', [p.d.w, p.d.h, st.r || 18]);
         });
         this.plates = o.wPlate !== 'none';
+        if (this.fx.accIcon) this.cr.uniform(this.fx.accIcon.ref, 'u_bg', [this.plates ? 0.7 : 0]);
         this.anim = !!this.timer && o.smooth !== 'direct';
         this.fill = null;
         this._fill(this.live !== false);
@@ -792,36 +872,33 @@ class Widgets {
         this._set('speed', t);
     }
     /**
-     * Abstandstempomat unter dem Digitaltempo (a: acc.decode, null = nichts): Symbol (Auto, Striche) bzw. "LIM" und das
-     * Wunschtempo; Farben und Text nur bei Änderung. Erscheint weich (die Platte wächst nach unten), geht sofort.
+     * Abstandstempomat über dem Digitaltempo (a: acc.decode, null = nichts): Auto mit Teppich und Streifen bzw. "LIM"
+     * und die Linie; Farben nur bei Änderung. Erscheint weich, geht sofort. Das Wunschtempo zeigt seit 1.9.1 der Tacho.
      */
     _acc(a) {
         const on = !!a && (a.mode === 'lim' ? a.speed !== null : true);
-        const was = !!this.acc, fade = on && !was && !this.first && this.anim, parts = ['accIcon', 'accLim', 'accSpeed'];
+        const was = !!this.acc, fade = on && !was && !this.first && this.anim, parts = ['accIcon', 'accLine', 'accLim'];
         if (fade) parts.forEach((k) => this._opaSet(k, 0));
         if (on) {
             const lim = a.mode === 'lim';
-            const col = lim ? (a.active ? ACC_COL.lim : ACC_COL.off) : a.active ? ACC_COL.on : ACC_COL.off;
             const key = [a.mode, a.active, a.speed, a.bars, a.target].join('/');
             if (!this.acc || this.acc.key !== key) {
                 const fx = this.fx.accIcon;
                 if (fx && !lim) {
                     this.cr.uniform(fx.ref, 'u_bars', [a.bars || 0]);
-                    this.cr.uniform(fx.ref, 'u_bc', col);
-                    this.cr.uniform(fx.ref, 'u_cc', a.target && a.active ? ACC_COL.on : a.active ? ACC_COL.car : ACC_COL.off);
-                    this.cr.uniform(fx.ref, 'u_cf', [a.target ? 1 : 0]);
+                    this.cr.uniform(fx.ref, 'u_bc', a.active ? ACC_COL.bar : ACC_COL.barOff);
+                    this.cr.uniform(fx.ref, 'u_pc', a.active ? ACC_COL.pad : ACC_COL.padOff);
+                    this.cr.uniform(fx.ref, 'u_cc', a.active ? ACC_COL.car : ACC_COL.carOff);
                 }
-                this._set('accSpeed', a.speed !== null ? String(a.speed) : '');
-                this._color('accSpeed', col);
+                if (this.fx.accLine) this.cr.uniform(this.fx.accLine.ref, 'u_lc', a.active ? ACC_COL.line : ACC_COL.lineOff);
+                this._color('accLim', a.active ? ACC_COL.lim : ACC_COL.off);
                 this.acc = { key, mode: a.mode };
             }
-            this._vis('accIcon', !lim); this._vis('accLim', lim); this._vis('accSpeed', a.speed !== null);
+            this._vis('accIcon', !lim); this._vis('accLine', true); this._vis('accLim', lim);
         } else {
             this.acc = null;
             parts.forEach((k) => this._vis(k, false));
         }
-        // Platte mit oder ohne Zeile (auch nach dem Ausblenden: sie kann noch die Höhe von vorher haben)
-        this._plateS(this.spLen);
         if (fade) this._fadeIn(parts, 0, SHOW_MS);
     }
     /** Platte des Tempos auf die Zahl der Ziffern (nur beim Wechsel 9 <-> 10 <-> 100 km/h) */
@@ -829,7 +906,7 @@ class Widgets {
         this.spLen = n;
         const fx = this.fx.plateS;
         if (!fx) return;
-        const r = plateFor(this.L, n, !!this.acc);
+        const r = plateFor(this.L, n);
         if (r.x === fx.r.x && r.w === fx.r.w && r.h === fx.r.h) return;
         fx.r = r;
         this._morph('plateS', r, GROW_MS);
@@ -980,7 +1057,7 @@ class Widgets {
 
     /** Namen der Ebenen (für das Log, wenn der Renderer eine meldet) */
     names() {
-        const out = {}, nm = { speed: 'Tempo', unit: 'km/h', head: 'Kopf', main: 'Titel', sub: 'Zeile 2', sub2: 'Zeile 3', foot: 'Spielzeit', plateS: 'Platte Tempo', plateK: 'Platte Karte', bar: 'Balken', cover: 'Cover', accIcon: 'Tempomat', accSpeed: 'Wunschtempo', accLim: 'LIM', pwL: 'Skala Nm', pwR: 'Skala kW', pwL0: '0 Nm', pwR0: '0 kW', pwLu: 'Einheit Nm', pwRu: 'Einheit kW', pwBars: 'Leistungsbänder', tpCar: 'Auto mit Rädern', tpFL: 'Druck VL', tpFR: 'Druck VR', tpRL: 'Druck HL', tpRR: 'Druck HR' };
+        const out = {}, nm = { speed: 'Tempo', unit: 'km/h', head: 'Kopf', main: 'Titel', sub: 'Zeile 2', sub2: 'Zeile 3', foot: 'Spielzeit', plateS: 'Platte Tempo', plateK: 'Platte Karte', bar: 'Balken', cover: 'Cover', accIcon: 'Tempomat', accLine: 'Linie Tempomat', accLim: 'LIM', pwL: 'Skala Nm', pwR: 'Skala kW', pwL0: '0 Nm', pwR0: '0 kW', pwLu: 'Einheit Nm', pwRu: 'Einheit kW', pwBars: 'Leistungsbänder', tpCar: 'Auto mit Rädern', tpFL: 'Druck VL', tpFR: 'Druck VR', tpRL: 'Druck HL', tpRR: 'Druck HR' };
         Object.keys(this.el).forEach((k) => { out[this.el[k].ref] = nm[k] || k; });
         Object.keys(this.fx).forEach((k) => { out[this.fx[k].ref] = nm[k] || k; });
         Object.keys(this.fonts || {}).forEach((k) => { out[this.fonts[k].ref] = 'Schrift ' + k; });
@@ -1005,4 +1082,4 @@ class Widgets {
     }
 }
 
-module.exports = { Widgets, pack, prep, fit, tidy, width, card, clock, shownSpeed, layout, shape, plateFor, digitsW, accDigitsW, ease, FONTS, PX, ORDER, BOX, COVER, CARD, BAR_H, PLATE, U_PROG, RESERVED, FS_PLATE, FS_BAR, FS_ACC, FS_PWR, PWR, PWR_COL, PWR_MIN, kwOf, pwrScale, FS_TPMS, TP, TP_COL, tyreState, ACC_H, ACC_ICON, ACC_COL, WAZE_KEEP, SPEED_MS, TICK_MS, STEP_MS, SHOW_MS, SWAP_MS, SWAP_FROM, GROW_MS, COLD_OIL, LOW_BAR };
+module.exports = { Widgets, pack, prep, fit, tidy, width, card, clock, shownSpeed, layout, shape, plateFor, digitsW, ease, FONTS, PX, ORDER, BOX, COVER, CARD, BAR_H, PLATE, U_PROG, RESERVED, FS_PLATE, FS_BAR, FS_ACC, FS_ACCLINE, FS_PWR, PWR, PWR_COL, PWR_MIN, kwOf, pwrScale, FS_TPMS, TP, TP_COL, tyreState, ACC_ICON, ACC_DRAW, ACC_COL, WAZE_KEEP, SPEED_MS, TICK_MS, STEP_MS, SHOW_MS, SWAP_MS, SWAP_FROM, GROW_MS, COLD_OIL, LOW_BAR };

@@ -28,12 +28,18 @@
  *           und grau wie immer)
  *   u_acc   vec4  nur Tacho (seit 1.8.7): Marke des Abstandstempomaten am Wunschtempo (accMark): Fuß x, y auf dem Ring
  *           (Zeichenkoordinaten), Richtung nach innen (Grad), Art 0 keine, 1 grau (unterbrochen), 2 grün (regelt),
- *           3 weiß (Begrenzer). Ein kleines Dreieck, das vom Ring ins Band zeigt, mit etwas Schein; gerechnet nur im
- *           Kreis von 30 px um seinen Fuß
+ *           3 weiß (Begrenzer). Seit 1.9.1 ein Strich wie bei BMW (vorher ein kleines Dreieck): vom Ring quer über das
+ *           Band nach innen, rund abgeschlossen, mit etwas Schein; gerechnet nur im Kreis von 30 px um seinen Fuß
+ *   u_hd0, u_hd1 vec4  nur Tacho (seit 1.9.1): Skalenziffern, die das Wunschtempo am Tacho verdeckt (accLabel), ausblenden:
+ *           Mitte x, y, halbe Breite, halbe Höhe (Zeichenkoordinaten; Breite 0 = keine). Im Kasten nimmt der Shader die
+ *           Fläche gleich darüber oder darunter (die dunklere), samt ihrer Deckkraft im Kartenmodus
+ *   u_hl0, u_hl1 vec4  dazu die feine Linie von der Kerbe zu dieser Ziffer (Anfang x, y, Ende x, y; alles 0 = keine): sie
+ *           zeigte sonst auf das Wunschtempo. Auf ihr gilt die Fläche quer daneben (die dunklere Seite)
  *
  *   fragment(side, opts)        GLSL-Text
  *   needle(side, f, opts)       Uniform u_nd (und zur Prüfung u_na, den Winkel) zum Skalenanteil f
  *   accMark(a, opts)            Uniform u_acc zum Tempomaten a (acc.decode; null: keine Marke)
+ *   accLabel(a, opts)           Wunschtempo am Tacho: { text, kind, c, box, hide: [u_hd0, u_hd1] } (kind 0: keins)
  *   uniformsFor(st, opts)       alle Uniforms beider Seiten für einen Stand (Vorschau, Tests)
  *   webglPage(sides, u)         HTML-Seite, die beide Seiten mit WebGL zeichnet (Prüfung am PC)
  */
@@ -41,6 +47,7 @@ const Gm = require('./geometry');
 const View = require('./view');
 const Glow = require('./glow');
 const Art = require('./art');
+const MF = require('./mfont');
 
 const n = (x) => { const s = (Math.round(x * 1e5) / 1e5).toString(); return s.indexOf('.') < 0 && s.indexOf('e') < 0 ? s + '.0' : s; };
 const v2 = (a, b) => 'vec2(' + n(a) + ', ' + n(b) + ')';
@@ -53,24 +60,68 @@ function needle(side, f, maxK) {
     return { u_nd: [g.p0[0], g.p0[1], dirDeg, g.len], u_na: [a] };
 }
 
-/* Marke des Tempomaten: Dreieck vom äußeren Rand des Rings (ACC_MARK.out vor dem Fuß) bis zur Spitze (tip dahinter),
- * am Ring halb so breit wie half; Farben je Art */
-const ACC_MARK = { out: 5.5, tip: 13, half: 7.5, reach: 30 };
+/* Marke des Tempomaten (seit 1.9.1 ein Strich): von ACC_MARK.out vor dem Fuß (auf dem Ring) bis tip dahinter (über das
+ * Band), half halb so dick, rund abgeschlossen; Farben je Art */
+const ACC_MARK = { out: 4, tip: 20, half: 2.3, reach: 30 };
 const ACC_RGB = { 1: [0.6, 0.63, 0.67], 2: [0.17, 0.86, 0.39], 3: [1, 1, 1] };
 /** u_acc zum Tempomaten a ({ mode, active, speed }; acc.decode) oder [0, 0, 0, 0]. Die Marke steht am Wunschtempo so,
  * wie der Zeiger zählt: BMW regelt auf das angezeigte Tempo (wie BMWs Tacho); zeigt der Zeiger das genaue Signal
  * (speedShow 'car'), steht sie um diesen Vorlauf tiefer (Umkehrung von widgets.shownSpeed), damit Zeiger und Marke sich
  * beim Halten des Tempos decken */
 function accMark(a, o) {
-    if (!a || typeof a.speed !== 'number' || !isFinite(a.speed)) return [0, 0, 0, 0];
-    let v = a.speed;
-    if (!o || o.speedShow !== 'oem') v = v > 6.5 ? (v - 1.5) / 1.025 : v / (1.025 + 1.5 / 5);
-    const ang = Gm.angleOf(Math.max(0, Math.min(1, v / Gm.SPEED_MAX)), 'speed');
+    const ang = markAngle(a, o);
+    if (ang === null) return [0, 0, 0, 0];
     const b = Gm.at(ang, Gm.rc(ang, 'L') - Gm.RIM, 'L');
     const dir = Math.atan2(Gm.C[1] - b[1], Gm.C[0] - b[0]) * 180 / Math.PI;
-    const kind = a.mode === 'lim' ? (a.active ? 3 : 1) : a.active ? 2 : 1;
     const r2 = (x) => Math.round(x * 100) / 100;
-    return [r2(b[0]), r2(b[1]), r2(dir), kind];
+    return [r2(b[0]), r2(b[1]), r2(dir), markKind(a)];
+}
+/** Winkel der Marke um C (Grad) oder null (kein Wunschtempo) */
+function markAngle(a, o) {
+    if (!a || typeof a.speed !== 'number' || !isFinite(a.speed)) return null;
+    let v = a.speed;
+    if (!o || o.speedShow !== 'oem') v = v > 6.5 ? (v - 1.5) / 1.025 : v / (1.025 + 1.5 / 5);
+    return Gm.angleOf(Math.max(0, Math.min(1, v / Gm.SPEED_MAX)), 'speed');
+}
+/** Art der Marke: 1 grau (unterbrochen), 2 grün (regelt), 3 weiß (Begrenzer) */
+function markKind(a) { return a.mode === 'lim' ? (a.active ? 3 : 1) : a.active ? 2 : 1; }
+
+/* Wunschtempo am Tacho (seit 1.9.1, wie BMW: dort steht die Zahl grün neben dem Strich, an der Stelle einer
+ * Skalenziffer, die dafür verschwindet): die Zahl in der Schrift der Skalenziffern (mfont, Höhe wie sie), auf ihrem Ring
+ * beim Winkel der Marke (der Abstand zu C zwischen den beiden Nachbarziffern eingeschoben). Skalenziffern, die sie
+ * berühren würde (mit GAP Abstand), blendet der Shader aus (die nächsten zwei: u_hd0, u_hd1, je mit PAD Rand). Die
+ * Textebene dazu legt cluster.js an. */
+const ACC_NUM = { gap: 4, pad: 3 };
+const NO_HIDE = [0, 0, 0, 0];
+/** { text, kind (wie die Marke, 0: keins), c: Mitte, box: [halbe Breite, halbe Höhe], hide: [u_hd0, u_hd1],
+ * lines: [u_hl0, u_hl1] } (Zeichenkoordinaten) zum Tempomaten a */
+function accLabel(a, o) {
+    const ang = markAngle(a, o);
+    if (ang === null) return { text: '', kind: 0, c: null, box: null, hide: [NO_HIDE, NO_HIDE], lines: [NO_HIDE, NO_HIDE] };
+    const lab = Gm.labels('speed'), P = lab.map((l) => Gm.polar(l.c[0], l.c[1])), n = P.length - 1;
+    let r = ang >= P[0][0] ? P[0][1] : P[n][1];
+    for (let i = 0; i < n; i++) {
+        if (ang <= P[i][0] && ang >= P[i + 1][0]) { r = P[i][1] + (P[i + 1][1] - P[i][1]) * (P[i][0] - ang) / (P[i][0] - P[i + 1][0]); break; }
+    }
+    const d = Gm.dir(ang), c = [Gm.C[0] + d[0] * r, Gm.C[1] + d[1] * r];
+    const LH = Gm.LABELS.speed.h, st = MF.STYLES.scale, text = String(Math.round(a.speed));
+    const hw = MF.width(text, LH, st) / 2, hh = LH / 2;
+    const hits = [];
+    lab.forEach((l) => {
+        const w = MF.width(l.label, LH, st) / 2, dx = Math.abs(l.c[0] - c[0]), dy = Math.abs(l.c[1] - c[1]);
+        if (dx < hw + w + ACC_NUM.gap && dy < hh + LH / 2 + ACC_NUM.gap) hits.push({ l, w, d: Math.hypot(dx, dy) });
+    });
+    hits.sort((x, y) => x.d - y.d);
+    const r2 = (x) => Math.round(x * 100) / 100;
+    const hide = [0, 1].map((i) => (hits[i] ? [r2(hits[i].l.c[0]), r2(hits[i].l.c[1]), r2(hits[i].w + ACC_NUM.pad), r2(LH / 2 + ACC_NUM.pad)] : NO_HIDE));
+    // die Linie dazu: ab knapp hinter der Spitze der Kerbe (die bleibt) bis 3 px in den Kasten
+    const lines = [0, 1].map((i) => {
+        const sg = hits[i] ? Art.speedLine(hits[i].l.label) : null;
+        if (!sg) return NO_HIDE;
+        const dx = sg[1][0] - sg[0][0], dy = sg[1][1] - sg[0][1], len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
+        return [r2(sg[0][0] + ux * 1.5), r2(sg[0][1] + uy * 1.5), r2(sg[1][0] + ux * 3), r2(sg[1][1] + uy * 3)];
+    });
+    return { text, kind: markKind(a), c: [r2(c[0]), r2(c[1])], box: [r2(hw), r2(hh)], hide, lines };
 }
 
 function fragment(side, o) {
@@ -82,17 +133,48 @@ function fragment(side, o) {
     L.push('varying vec2 v_uv;', 'uniform sampler2D u_mask;', 'uniform sampler2D u_band;',
         'uniform vec4 u_nd;', 'uniform float u_still;', 'uniform float u_bg;',
         'uniform float u_fade;', 'uniform sampler2D u_veil;', 'uniform float u_map;');
-    if (!right) L.push('uniform vec4 u_acc;');
+    if (!right) {
+        L.push('uniform vec4 u_acc;', 'uniform vec4 u_hd0;', 'uniform vec4 u_hd1;', 'uniform vec4 u_hl0;', 'uniform vec4 u_hl1;');
+        // 1 im Kasten b (Mitte, halbe Maße), weich über 2 px; Breite 0: nirgends
+        L.push('float hbox(vec2 p, vec4 b) { if (b.z <= 0.0) return 0.0; vec2 q = abs(p - b.xy) - b.zw; return 1.0 - smoothstep(-1.5, 0.5, max(q.x, q.y)); }');
+        // Abstand zur Strecke s (Anfang xy, Ende zw); ohne Strecke weit weg
+        L.push('float hline(vec2 p, vec4 s) { vec2 ab = s.zw - s.xy; float l2 = dot(ab, ab); if (l2 <= 0.0) return 99.0; float t = clamp(dot(p - s.xy, ab) / l2, 0.0, 1.0); return length(p - s.xy - ab * t); }');
+    }
     L.push('const vec2 C = ' + v2(Gm.C[0], Gm.C[1]) + ';');
     L.push('void main() {');
     L.push('  vec2 p = ' + v2(R.x, R.y) + ' + v_uv * ' + v2(R.w, R.h) + ';');
     L.push('  float art = texture2D(u_mask, v_uv).r;');
     L.push('  float bnd = texture2D(u_band, v_uv).r;');
+    // Skalenziffern unter dem Wunschtempo ausblenden (nur Tacho, accLabel): im Kasten gilt die Fläche gleich darüber oder
+    // darunter (die dunklere; ein Strich oder eine Linie dort ist heller), auch ihre Deckkraft im Kartenmodus (hv, huv)
+    L.push('  float hv = 0.0; vec2 huv = v_uv;');
+    if (!right) {
+        L.push('  if (u_hd0.z > 0.0) {');
+        L.push('    float h0 = hbox(p, u_hd0), h1 = hbox(p, u_hd1);');
+        L.push('    if (max(h0, h1) > 0.0) {');
+        L.push('      vec4 hb = h0 >= h1 ? u_hd0 : u_hd1;');
+        L.push('      vec2 ua = (vec2(p.x, hb.y - hb.w - 2.0) - ' + v2(R.x, R.y) + ') / ' + v2(R.w, R.h) + ';');
+        L.push('      vec2 ub = (vec2(p.x, hb.y + hb.w + 2.0) - ' + v2(R.x, R.y) + ') / ' + v2(R.w, R.h) + ';');
+        L.push('      float sa = texture2D(u_mask, ua).r, sb = texture2D(u_mask, ub).r;');
+        L.push('      hv = max(h0, h1); huv = sa <= sb ? ua : ub;');
+        L.push('      art = mix(art, min(sa, sb), hv);');
+        L.push('    }');
+        // die Linie zur Ziffer (danach, auch im weichen Rand des Kastens): quer 4,5 px daneben lesen (sie ist 2,1 px breit)
+        L.push('    float d0 = hline(p, u_hl0), d1 = hline(p, u_hl1), hl = 1.0 - smoothstep(1.8, 2.8, min(d0, d1));');
+        L.push('    if (hl > 0.0) {');
+        L.push('      vec4 sg = d0 <= d1 ? u_hl0 : u_hl1;');
+        L.push('      vec2 nv = normalize(vec2(sg.y - sg.w, sg.z - sg.x)) * 4.5;');
+        L.push('      vec2 ua = (p + nv - ' + v2(R.x, R.y) + ') / ' + v2(R.w, R.h) + ', ub = (p - nv - ' + v2(R.x, R.y) + ') / ' + v2(R.w, R.h) + ';');
+        L.push('      float sa = texture2D(u_mask, ua).r, sb = texture2D(u_mask, ub).r;');
+        L.push('      if (min(sa, sb) < art) { hv = max(hv, hl); huv = sa <= sb ? ua : ub; art = mix(art, min(sa, sb), hl); }');
+        L.push('    }');
+        L.push('  }');
+    }
     // Kartenmodus: die Seitenfläche nach u_veil durchsichtig und seit 1.7.7 schwarz statt grau (nur das Grau der Fläche,
     // nicht Ziffern und Linien darauf; 255 in u_veil: deckend wie gezeichnet, etwa das Schattenband am Ring)
     L.push('  float veil = 1.0, dark = 0.0;');
     L.push('  if (u_map > 0.0) {');
-    L.push('    float vm = clamp(u_map, 0.0, 1.0), vt = texture2D(u_veil, v_uv).r * 255.0;');
+    L.push('    float vm = clamp(u_map, 0.0, 1.0), vt = mix(texture2D(u_veil, v_uv).r, texture2D(u_veil, huv).r, hv) * 255.0;');
     L.push('    veil = mix(1.0, min(1.0, vt / 254.0), vm);');
     L.push('    dark = vm * (1.0 - step(254.5, vt)) * (1.0 - step(' + n((Art.PANEL.max + 0.5) / 255) + ', art));');
     L.push('  }');
@@ -136,18 +218,18 @@ function fragment(side, o) {
     L.push('  float under = 1.0 - step(0.5, art);');
     L.push('  col = mix(col, vec3(1.0, 0.14, 0.17) * clamp(2.4 * bv, 0.0, 1.0), trail * 0.55 * under);');
     L.push('  col = mix(col, vec3(1.0, 0.2, 0.24), clamp(edge, 0.0, 1.0) * 0.95 * under);');
-    // Marke des Tempomaten (nur Tacho): Dreieck vom Ring nach innen, mit kurzem Schein (accMark); vor dem Zeiger, der
+    // Marke des Tempomaten (nur Tacho): Strich vom Ring nach innen, mit kurzem Schein (accMark); vor dem Zeiger, der
     // über sie hinweg läuft
     L.push('  float mk = 0.0;');
     if (!right) {
-        const M = ACC_MARK, c3 = (k) => 'vec3(' + ACC_RGB[k].map(n).join(', ') + ')', len = M.out + M.tip, cs = n(len / Math.hypot(len, M.half));
+        const M = ACC_MARK, c3 = (k) => 'vec3(' + ACC_RGB[k].map(n).join(', ') + ')';
         L.push('  if (u_acc.w > 0.5) {');
         L.push('    vec2 dk = p - u_acc.xy;');
         L.push('    if (dot(dk, dk) < ' + n(M.reach * M.reach) + ') {');
         L.push('      vec2 uk = vec2(cos(radians(u_acc.z)), sin(radians(u_acc.z)));');
-        L.push('      float ak = dot(dk, uk) + ' + n(M.out) + ', ck = abs(dk.x * uk.y - dk.y * uk.x);');
-        L.push('      float dt = max(max(-ak, ak - ' + n(len) + '), (ck - ' + n(M.half) + ' * (1.0 - ak / ' + n(len) + ')) * ' + cs + ');');
-        L.push('      mk = clamp(0.6 - dt, 0.0, 1.0);');
+        L.push('      float ak = dot(dk, uk), ck = abs(dk.x * uk.y - dk.y * uk.x);');
+        L.push('      float dt = length(vec2(ak - clamp(ak, ' + n(-M.out) + ', ' + n(M.tip) + '), ck)) - ' + n(M.half) + ';');
+        L.push('      mk = clamp(0.5 - dt, 0.0, 1.0);');
         L.push('      float gk = exp(-max(dt, 0.0) / 3.0) * 0.45 * (1.0 - mk);');
         L.push('      vec3 ac = u_acc.w > 2.5 ? ' + c3(3) + ' : (u_acc.w > 1.5 ? ' + c3(2) + ' : ' + c3(1) + ');');
         L.push('      col = mix(col, ac, max(mk, gk));');
@@ -190,8 +272,9 @@ function uniformsFor(st, o) {
     o = Object.assign({ rpmMax: 8, redline: 7, bg: 0 }, o || {});
     const still = Glow.standstill(st.speed || 0);
     const L = needle('L', (st.speed || 0) / Gm.SPEED_MAX), R = needle('R', (st.rpm || 0) / 1000 / o.rpmMax, o.rpmMax);
+    const al = accLabel(st.acc, o), hd = al.hide, hl = al.lines;
     return {
-        L: { u_nd: L.u_nd, u_still: [still], u_bg: [o.bg ? 1 : 0], u_fade: [1], u_map: [st.map || 0], u_acc: accMark(st.acc, o) },
+        L: { u_nd: L.u_nd, u_still: [still], u_bg: [o.bg ? 1 : 0], u_fade: [1], u_map: [st.map || 0], u_acc: accMark(st.acc, o), u_hd0: hd[0], u_hd1: hd[1], u_hl0: hl[0], u_hl1: hl[1] },
         R: { u_nd: R.u_nd, u_still: [still], u_bg: [o.bg ? 1 : 0], u_fade: [1], u_map: [st.map || 0] },
     };
 }
@@ -273,4 +356,4 @@ function shiftFragment(o) {
     return L.join(String.fromCharCode(10));
 }
 
-module.exports = { fragment, needle, accMark, uniformsFor, webglPage, backFragment, shiftFragment, ACC_MARK, ACC_RGB };
+module.exports = { fragment, needle, accMark, accLabel, ACC_NUM, uniformsFor, webglPage, backFragment, shiftFragment, ACC_MARK, ACC_RGB };

@@ -236,7 +236,8 @@ function sendFes() { const h = sig('de.bmw.infotainment.drivingexcitement.FES').
 function sendEngine() { const h = sig('de.bmw.infotainment.vehicle.Vehicle2').statusVehiclePartType; if (h) h({ typeEngine: ENGINE_RAW[car.engine] }); }
 function sendCond() { const h = sig('de.bmw.infrastructure.VehicleCondition').VehicleCondition; if (h) h({ statusConditionVehicle: car.on ? 'FAHREN' : 'PARKEN_BN_IO' }); }
 /* Abstandstempomat wie im Auto (QR-Log 1.8.6): FASuS displayDriverAssistenceSystemLongitudinalGuidance; "Fahrzeug davor"
- * ist geraten (im Auto noch nie gesehen: dort stand immer KEINE_ANZEIGE_DER_AI) */
+ * ist geraten (im Auto noch nie gesehen: dort stand immer KEINE_ANZEIGE_DER_AI). Abstandsstufe seit 1.9.1 als
+ * displayGapChoice = 8 - Striche (acc.js); die Taste zählt den Wert herunter wie im Auto (6, 5, 4, 7, ...) */
 let accAlive = 0;
 function sendAcc() {
     const h = sig('de.bmw.infotainment.fasus.FASuS').displayDriverAssistenceSystemLongitudinalGuidance, a = car.acc;
@@ -249,7 +250,7 @@ function sendAcc() {
         displaySLD: a.mode === 'lim' ? 8 : 0, statusISA2: a.mode === 'lim' ? 'ISA_AKTIV_MANUELL' : 'ISA_NICHT_AKTIV',
         displayGapChoiceMode: 'SIGNAL_UNBEFUELLT', displayHDC: 'KEINE_HDC_MINUS_ANZEIGE',
         displayGapInformation: xcc && a.target ? 'ANZEIGE_DER_AI' : 'KEINE_ANZEIGE_DER_AI',
-        displayGapChoice: xcc ? a.bars + 3 : 0, displayRequestSpeed: a.mode === 'pause' ? 6 : 10, valueRequestSpeed: a.speed });
+        displayGapChoice: xcc ? 8 - a.bars : 0, displayRequestSpeed: a.mode === 'pause' ? 6 : 10, valueRequestSpeed: a.speed });
 }
 function sendCc() { const h = sig('de.bmw.infotainment.checkcontrol.CheckControlMaster').basicList; if (h) h({ list: car.cc.map((c) => ({ ccmId: c.id, activeState: 'AKTIV' })) }); }
 /* Zusatzwerte wie das Auto sie meldet (Rohwerte; die App rechnet um) */
@@ -478,11 +479,12 @@ function action(a) {
             else if (v === 'cover') { car.media.cover = !car.media.cover; sendCover(car.media.i); }
             break;
         case 'bc': pressBc(); break;
-        // Abstandstempomat: Zustand, Wunschtempo ±10 (wie BMWs Wippe), Abstandstaste (zählt herunter, von 1 auf 4),
+        // Abstandstempomat: Zustand, Wunschtempo ±10 (wie BMWs Wippe), Abstandstaste (seit 1.9.1: Striche 1, 2, 3, 4, 1, ...;
+        // der Wert zählt herunter wie im Auto),
         // Fahrzeug davor
         case 'acc': car.acc.mode = v; sendAcc(); break;
         case 'accSpeed': car.acc.speed = Math.max(30, Math.min(210, car.acc.speed + Number(v))); sendAcc(); break;
-        case 'accGap': car.acc.bars = car.acc.bars > 1 ? car.acc.bars - 1 : 4; sendAcc(); break;
+        case 'accGap': car.acc.bars = car.acc.bars < 4 ? car.acc.bars + 1 : 1; sendAcc(); break;
         case 'accTarget': car.acc.target = !car.acc.target; sendAcc(); break;
         case 'oilCold': car.oil = 45; car.coolant = 50; break;
         // Warmlauf (seit 1.9.0): Öl ganz kalt (Kaltstart) oder warm

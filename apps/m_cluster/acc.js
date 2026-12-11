@@ -12,13 +12,16 @@
  *   displayXCC                               56 ACC an, 48 kurz vor dem Ausschalten (zugleich displayRequestSpeed 6:
  *                                            unterbrochen, Wunschtempo grau), 60 einmal in Fahrt, 2104 (= 2048 + 56) beim
  *                                            Setzen/Wiederaufnehmen, 0 aus. Als Bits gelesen: 8 = aktiv (fehlt bei 48)
- *   displayGapChoice                         6, 5, 4, 7, 6 beim Drücken der Abstandstaste (BMW: 4 Stufen, die Taste zählt
- *                                            herunter und springt von 1 auf 4; nach dem Start Stufe 3) -> Striche = Wert - 3;
+ *   displayGapChoice                         6, 5, 4, 7, 6 beim Drücken der Abstandstaste (4 Stufen, Werte 4..7; der Wert
+ *                                            zählt je Druck herunter und springt von 4 auf 7). Seit 1.9.1 Striche = 8 - Wert
+ *                                            (4 = 4 Striche, 7 = 1 Strich): 1.8.7 bis 1.9.0 rechneten Wert - 3, und im Auto
+ *                                            liefen die Striche beim Umschalten gegen BMWs Anzeige (Rückmeldung 8.12.2026);
  *                                            0 bei Begrenzer und aus
  *   displayRequestSpeed                      10 meist, 11 kurz beim Verstellen, 6 unterbrochen (grau)
  *   valueRequestSpeed                        das Wunschtempo; im QR-Log 1.8.6 abgeschnitten (Zeilen höchstens 300 Zeichen),
  *                                            darum seit 1.8.7 kürzere Zeilen mit dem Wert vorn. Gelesen als km/h (5..250),
- *                                            im Auto noch nicht bestätigt
+ *                                            im Auto noch nicht bestätigt; seit 1.9.1 auch als Struktur mit einer Zahl darin
+ *                                            (etwa { value: 120 }), falls der Katalog es so meint
  *   displayGapInformation                    immer KEINE_ANZEIGE_DER_AI (kein Fahrzeug davor erkannt, oder das Signal meint
  *                                            etwas anderes): jeder andere Wert gilt als "Fahrzeug davor" (Auto grün)
  *   displaySLD, displayHDC, statusISA2,      Begrenzer (8 im Begrenzerbetrieb), Bergabfahrhilfe, Tempolimit-Assistent
@@ -52,6 +55,7 @@ const SHORT = [
 const XCC_ACTIVE = 8;               // Bit in displayXCC: ACC regelt (fehlt beim Unterbrechen)
 const REQ_GREY = 6;                 // displayRequestSpeed: Wunschtempo grau (unterbrochen)
 const SPEED_MIN = 5, SPEED_MAX = 250;
+const GAP_MIN = 4, GAP_MAX = 7;     // displayGapChoice der vier Stufen: Striche = GAP_MAX + 1 - Wert
 const NO_TARGET = /^(KEINE|SIGNAL_UNBEFUELLT|RESERVIERT)/;
 
 /** der Wert ohne Prüfsumme und Zähler, mit kurzen Namen (bekannte zuerst), als kurzer Text */
@@ -66,10 +70,20 @@ function compact(v) {
 }
 
 const num = (x) => (typeof x === 'number' && isFinite(x) ? x : typeof x === 'string' && /^-?\d+(\.\d+)?$/.test(x) ? Number(x) : null);
-/** Wunschtempo (km/h) oder null, wenn der Wert keins ist */
+/** Wunschtempo (km/h) oder null, wenn der Wert keins ist; eine Struktur: ihr Teil value/speed/... oder ihre einzige Zahl */
 function speedOf(v) {
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+        const k = Object.keys(v), named = k.filter((x) => /value|speed|kmh|wert/i.test(x) && num(v[x]) !== null);
+        const nums = k.filter((x) => num(v[x]) !== null && !NOISE.test(x));
+        v = named.length ? v[named[0]] : nums.length === 1 ? v[nums[0]] : null;
+    }
     const s = num(v);
     return s !== null && s >= SPEED_MIN && s <= SPEED_MAX ? Math.round(s) : null;
+}
+/** Striche der Abstandsstufe (1..4) aus displayGapChoice, 0 ohne Stufe */
+function barsOf(v) {
+    const g = num(v);
+    return g !== null && g === Math.floor(g) && g >= GAP_MIN && g <= GAP_MAX ? GAP_MAX + 1 - g : 0;
 }
 
 /**
@@ -88,8 +102,7 @@ function decode(v) {
     if (ldm === 'XCC_AKTIV') {
         const xcc = num(v.displayXCC) || 0;
         if (!xcc) return null;
-        const gap = num(v.displayGapChoice);
-        const bars = gap !== null && gap >= 4 && gap <= 7 ? gap - 3 : 0;
+        const bars = barsOf(v.displayGapChoice);
         const ai = String(v.displayGapInformation || '');
         return { mode: 'acc', active: (xcc & XCC_ACTIVE) !== 0 && req !== REQ_GREY, speed, bars, target: !!ai && !NO_TARGET.test(ai) };
     }
@@ -147,4 +160,4 @@ class Acc {
     state() { return this.st; }
 }
 
-module.exports = { Acc, IF, FIELD, compact, decode, describe, speedOf, SHORT, LINE, MAX_LOG };
+module.exports = { Acc, IF, FIELD, compact, decode, describe, speedOf, barsOf, SHORT, LINE, MAX_LOG };

@@ -366,13 +366,27 @@ function mapCover(mm, sx, sy) {
 /* ---------- große Striche: Kerbe und Linie zur Ziffer ----------
  * Im G42-Foto läuft von der Kerbe in der Innenlinie eine feine hellgraue Linie bis an die Ziffer (hell an der Kerbe,
  * zur Ziffer hin etwas dunkler). */
-function tickLine(S, tip, lab, h, st) {
+/** die Linie von der Spitze der Kerbe (tip) zur Ziffer lab: [Anfang, Ende] oder null (Kerbe schon an der Ziffer) */
+function lineSeg(tip, lab, h, st) {
     const w = MF.width(lab.label, h, st) / 2 + 4, hh = h / 2 + 4, c = lab.c;
     const dx = c[0] - tip[0], dy = c[1] - tip[1];
-    if (Math.abs(dx) <= w && Math.abs(dy) <= hh) return;                  // Kerbe schon an der Ziffer
+    if (Math.abs(dx) <= w && Math.abs(dy) <= hh) return null;
     // Eintritt in das (um 4 px vergrößerte) Ziffernrechteck: dort endet die Linie
     const t = Math.max(Math.abs(dx) > w ? 1 - w / Math.abs(dx) : 0, Math.abs(dy) > hh ? 1 - hh / Math.abs(dy) : 0);
-    const n = 6, end = [tip[0] + dx * t, tip[1] + dy * t];
+    return [tip, [tip[0] + dx * t, tip[1] + dy * t]];
+}
+/** Linie zur Ziffer label der Tempo-Skala (Zeichenkoordinaten, wie gauge sie zeichnet) oder null (0, Endwert, keine
+ * Linie); shader.accLabel blendet sie mit ihrer Ziffer aus */
+function speedLine(label) {
+    const t = Gm.speedTicks().filter((x) => x.label === label)[0], l = Gm.labels('speed').filter((x) => x.label === label)[0];
+    if (!t || !l || label === '0' || t.f >= 1 - 1e-9) return null;
+    const a = Gm.angleOf(t.f, 'speed'), p = Gm.at(a, Gm.rc(a, 'L') - Gm.RIM, 'L'), u = Gm.toPivot(p, 'L');
+    return lineSeg(add(p, u, 6.5), l, Gm.LABELS.speed.h, MF.STYLES.scale);
+}
+function tickLine(S, tip, lab, h, st) {
+    const sg = lineSeg(tip, lab, h, st);
+    if (!sg) return;                                                      // Kerbe schon an der Ziffer
+    const n = 6, end = sg[1];
     for (let i = 0; i < n; i++) {
         const a = [tip[0] + (end[0] - tip[0]) * i / n, tip[1] + (end[1] - tip[1]) * i / n];
         const b = [tip[0] + (end[0] - tip[0]) * (i + 1) / n, tip[1] + (end[1] - tip[1]) * (i + 1) / n];
@@ -484,4 +498,4 @@ function mask(side, opts) {
     return { w: R.w, h: R.h, pixels: px };
 }
 
-module.exports = { draw, mask, veil, VEIL, PANEL, mapMask, backMask, bmwMask, bmwAt, BMW, mapMasks, mapCover, BACK, mapEdges, MASK, scaled, sideS, rpmZone, rpmZonePts, coverPolys, FACE_INSET, WHITE, GREY, RED, YELLOW, BLUE };
+module.exports = { draw, mask, veil, speedLine, VEIL, PANEL, mapMask, backMask, bmwMask, bmwAt, BMW, mapMasks, mapCover, BACK, mapEdges, MASK, scaled, sideS, rpmZone, rpmZonePts, coverPolys, FACE_INSET, WHITE, GREY, RED, YELLOW, BLUE };

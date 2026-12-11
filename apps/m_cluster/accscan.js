@@ -23,9 +23,9 @@
  *   detail(text)        -> [Zeilen], Rohtext der gefundenen Schnittstellen und ihrer Datentypen (seit 1.8.6)
  *   values(text|ctx)    -> [Zeilen], kurz (seit 1.9.0): je Datentyp, auf den FASuS und GapVehicleAhead verweisen
  *                       (zwei Stufen), seine Teile bzw. die Werte der Aufzählung (etwa die von displayGapInformation)
- *   tyres(text|ctx)     -> [Zeilen], Suche nach Solldruck und Zustand der Reifen (seit 1.9.0): Rohtext von
- *                       de.bmw.infotainment.vehicle.TPMS mit seinen Datentypen, dazu andere Schnittstellen und Datentypen,
- *                       deren Name oder Felder nach Reifen klingen
+ *   tyres(text|ctx)     -> [Zeilen], Suche nach Solldruck und Zustand der Reifen (seit 1.9.0, seit 1.9.1 das Wichtigste
+ *                       zuerst): Felder mit Reifen-Typ samt Schnittstelle und Instanz, die Reifen-Typen kurz, die Felder
+ *                       von de.bmw.infotainment.vehicle.TPMS und anderer Reifen-Schnittstellen, zuletzt Rohtext
  *   run(log, opts)      liest die Datei (opts.file, Standard CATALOG, MK_SOMEIP_CATALOG; opts.readFile für Tests) und schreibt
  *                       detail() ins Protokoll (opts.mode 'scan': die breite Suche; 'tyres': die Reifen, Zeilen
  *                       "reifen-suche: ..."; 'search': einmal gelesen values() als "acc-werte: ..." und tyres()); wirft nie
@@ -229,19 +229,62 @@ function detail(text) {
 
 /* ---------- Reifen (seit 1.9.0) ----------
  * BMW zeigt im Fahrzeugstatus je Rad Ist- und Solldruck. Die App liest bisher nur TPMS.statusTyrePressure (die vier
- * Istwerte, im Auto 2,1/2,1/2,2/2,2 bar). Wo der Solldruck und die Warnung je Rad stehen, ist nirgends öffentlich:
- * tyres() schreibt die ganze Schnittstelle TPMS (Felder, Datentypen) und alles andere, was nach Reifen klingt. */
+ * Istwerte, im Auto 2,1/2,1/2,2/2,2 bar). Das QR-Log 1.9.0 (8.12.2026) zeigte den Solldruck im Katalog als Datentyp
+ * VehicleTypes.TyreParkSupervisionWrapper (relRecommendedColdInflationPressureFrontAxle/RearAxle, UInt8, 255 = keiner),
+ * aber nur das Ende der Suche: nicht, in welcher Schnittstelle und welchem Feld er steht. Seit 1.9.1 darum das Wichtigste
+ * zuerst und kurz:
+ *   1. je Schnittstelle die Felder, deren Datentyp nach Reifen klingt (oder deren Name), mit Typ und Instanz,
+ *   2. die Datentypen, die nach Reifen klingen, mit ihren Teilen (Name:Typ) bzw. Werten,
+ *   3. die Felder von TPMS und andere Schnittstellen, die nach Reifen klingen,
+ *   4. zuletzt ein kurzes Stück Rohtext von TPMS. */
 const TYRE_IF = 'de.bmw.infotainment.vehicle.TPMS';
 const TYRE = /tyre|tire|reifen|rdc|tpms|inflation|solldruck|targetpressure|pressuretarget|nominalpressure|pressurenominal|setpressure|pressureset/i;
-const TYRE_RAW = 8, TYRE_LINES = 50;
+const TYRE_RAW = 3, TYRE_LINES = 40, CARRIERS = 14;
+// Teile mit Datentyp unter node: [[Name, Typ]] (Objekte mit name und dataRef/dataType/type als Text)
+function typed(node) {
+    const out = [];
+    (function walk(x, d) {
+        if (!x || typeof x !== 'object' || d > MAX_DEPTH) return;
+        if (Array.isArray(x)) { x.forEach((y) => walk(y, d + 1)); return; }
+        const t = x.dataRef || x.dataType || x.type;
+        if (typeof x.name === 'string' && typeof t === 'string') out.push([x.name, t]);
+        Object.keys(x).forEach((k) => walk(x[k], d + 1));
+    })(node, 0);
+    return out;
+}
 function tyres(text) {
     const ctx = typeof text === 'string' ? context(text) : text;
     if (typeof ctx === 'string') return [ctx];
-    const ifs = ctx.ifs, names = Object.keys(ifs).sort();
+    const ifs = ctx.ifs, names = Object.keys(ifs).sort(), types = ctx.types, ids = ctx.db.instanceIDs;
     const lines = ['Reifen: ' + names.length + ' Schnittstellen, ' + ctx.tnames.length + ' Datentypen'];
-    describe(TYRE_IF, ctx, lines, TYRE_RAW);
+    const resolve = (t) => (types[t] ? t : ctx.refs(JSON.stringify(t))[0] || null);
+    const tyreTypes = ctx.tnames.filter((n) => TYRE.test(short(n))).sort();
+    const isTyre = {};
+    tyreTypes.forEach((n) => { isTyre[n] = true; });
+    const inst = (n) => {
+        const v = ids && typeof ids === 'object' && !Array.isArray(ids) ? ids[n] : undefined;
+        return v === undefined ? '' : ' (Instanz ' + JSON.stringify(v) + ')';
+    };
+    // 1. wer trägt die Reifen-Typen: Schnittstelle.Feld: Typ (Instanz)
+    const carriers = [], done = {};
+    names.forEach((n) => typed(ifs[n].node).forEach((ft) => {
+        const rt = resolve(ft[1]), key = n + '.' + ft[0];
+        if (done[key] || !((rt && isTyre[rt]) || TYRE.test(ft[0]))) return;
+        done[key] = true;
+        carriers.push(key + ': ' + short(rt || ft[1]) + inst(n));
+    }));
+    carriers.slice(0, CARRIERS).forEach((l) => lines.push(l.length > LINE ? l.slice(0, LINE - 1) + '…' : l));
+    if (carriers.length > CARRIERS) lines.push('… ' + (carriers.length - CARRIERS) + ' Felder mehr');
+    if (!carriers.length) lines.push('kein Feld mit Reifen-Typ');
+    // 2. die Reifen-Typen kurz: Teile mit Typ, sonst die Werte
+    tyreTypes.forEach((n) => {
+        ctx.seen[n] = true;
+        const parts = typed(types[n].node).map((ft) => ft[0] + ':' + short(ft[1]));
+        wrap('Typ ' + short(n) + ': ', parts.length ? parts : fields(types[n], false), lines);
+    });
+    // 3. Felder von TPMS, andere Schnittstellen: Name passt (alle Felder) oder Felder passen (nur die)
     if (ifs[TYRE_IF]) wrap('Felder ' + TYRE_IF + ': ', fields(ifs[TYRE_IF], false), lines);
-    // andere Schnittstellen: Name passt (alle Felder) oder Felder passen (nur die)
+    else lines.push(TYRE_IF + ': nicht im Katalog');
     names.forEach((n) => {
         if (n === TYRE_IF) return;
         const own = TYRE.test(short(n));
@@ -249,8 +292,8 @@ function tyres(text) {
         if (!own && !fl.length) return;
         wrap(n + ': ', fl, lines);
     });
-    // Datentypen, deren Name passt, mit ihren Teilen (die von TPMS stehen schon oben)
-    ctx.tnames.filter((n) => TYRE.test(short(n)) && !ctx.seen[n]).sort().forEach((n) => wrap('Typ ' + n + ': ', fields(ctx.types[n], false), lines));
+    // 4. Rohtext von TPMS (Format), kurz
+    if (ifs[TYRE_IF]) describe(TYRE_IF, ctx, lines, TYRE_RAW);
     if (lines.length > TYRE_LINES) { const n = lines.length - TYRE_LINES + 1; lines.length = TYRE_LINES - 1; lines.push('… ' + n + ' Zeilen mehr'); }
     return lines;
 }

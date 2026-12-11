@@ -231,7 +231,7 @@ oder „Overlay-Mix: verbunden“ stehen. Wenn nicht, **Audio-Diagnose** öffnen
 |---|---|
 | Sound Drive (App) | 1.2.2 |
 | Sound Drive Audio (Tool) | 1.2.2 |
-| M Kombi (App) | 1.9.0 |
+| M Kombi (App) | 1.9.1 |
 | Cluster-Renderer (M Kombi) | 0.9.1003 |
 | Maps on cluster (M Kombi) | 0.15.1002 |
 | Fahrstil-Coach (App) | 1.0.3 |
@@ -240,6 +240,14 @@ oder „Overlay-Mix: verbunden“ stehen. Wenn nicht, **Audio-Diagnose** öffnen
 zurückhaltend, Vollgas oben, Schub leiser). Ausgebaut sind wieder Begrenzer mit Vorschau, Boxenschutz, Klapperfrequenz,
 Resonanz-Suche, Motorordnungen, Rauigkeit und Schalteffekt; der Lautstärkeknopf gleicht wieder wie bis 1.1.3 im Player
 aus. Am PC gemessen ist Power Four bei Vollgas so laut wie 1.1.3, bei Teillast 2–3 dB leiser. Im Auto noch nicht geprüft.
+
+**M Kombi 1.9.1:** der Abstandstempomat sieht aus wie in BMWs eigener Anzeige: über dem Digitaltempo das Auto davor
+von hinten (silbern, mit Rückleuchten), darunter ein grüner Teppich mit so vielen hellgrünen Streifen wie die
+Abstandsstufe und eine Linie über dem Tempo; am Tacho der M-Anzeige steht wie bei BMW ein grüner Strich und daneben
+das Wunschtempo in Grün, in der Schrift der Skalenziffern (eine Skalenziffer, die es verdecken würde, verschwindet dafür).
+Das Digitaltempo ist dafür kleiner und tiefer gerückt, Tempomat und Tempo stehen zusammen mittig im Tacho. Die Abstandsstriche sind umgedreht und sollten jetzt beim Umschalten zu BMWs Anzeige
+passen. Das QR-Log liest mehr vom Protokoll (lange Fehlermeldungen von BMWs SDK hatten es fast leer gemacht), und die
+Suche nach dem Solldruck der Reifen schreibt das Wichtigste zuerst. Im Auto noch nicht geprüft.
 
 **M Kombi 1.9.0:** Warmlauf wie bei BMW M: bei kaltem Öl beginnen der gelbe und der rote Bereich am Drehzahlmesser
 früher (Diesel bis 30 °C ab 3750 statt 5000 U/min) und wandern mit dem Warmwerden in Schritten von 250 U/min nach
