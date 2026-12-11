@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+## 0.16.1
+
+Reading CarPlay's guidance for the turn card cannot crash CarPlay. On a
+CarPlay build where it does not find what it expects, CarPlay runs as it
+ships and the turn card shows the navigation's route box.
+
+## 0.16.0
+
+The turn card shows the phone's own next manoeuvre, from CarPlay's and
+Android Auto's guidance as carplay and aapd receive it, whatever the
+cluster's central display area is set to (Off and Assisted Driving View
+included). The patch in memory passes it on to the tool. While the
+navigation names no phone as guiding, or that phone's guidance doesn't
+come, the card falls back to the navigation's route box, and only then does
+the status line name the setting that keeps the card empty.
+
+## 0.15.3
+
+While the turn card is on, its map shows on the cluster and the navigation
+guides, the status line names the cluster setting that keeps the card
+without manoeuvres: the central display area set to Off or Assisted Driving
+View (`"turn_card_blocked":"off"` or `"assisted_driving_view"`).
+
 ## 0.15.2
 
 The turn card writes road names in Korean, Japanese, Chinese (Simplified and Traditional), Hebrew, Arabic, Persian, Thai, Georgian and Armenian where it showed question marks: Arabic joined, Hebrew and Arabic right to left. Each script's letters are read from its own file the first time a road name needs them. Their fonts' licence (SIL Open Font License 1.1) is installed with the tool.

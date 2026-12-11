@@ -1,13 +1,13 @@
 {
   "id": "waze-on-cluster",
   "kind": "tool",
-  "version": "0.15.1002",
+  "version": "0.16.1001",
   "license": "GPL-3.0-or-later",
   "title": "Maps on cluster (M Kombi)",
   "description": "Eigene Fassung von Waze on Cluster für die M Kombi: das Handy zeichnet die Karte in 1632 x 720, mit dem sicheren Bereich in der Mitte zwischen den Instrumenten. Bedient wird es mit der App Maps on cluster. Sonst wie das Original von robertnisipeanu (idrive-apps).",
   "requires": {
     "mgu-deploy": "0.8.35",
-    "cluster-render": "0.9.1003"
+    "cluster-render": "0.9.1004"
   },
   "uninstallable": true,
   "mguHmi": [
