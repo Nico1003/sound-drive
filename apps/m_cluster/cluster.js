@@ -71,8 +71,9 @@
  * Abstandstempomat am Tacho (seit 1.8.7, seit 1.9.1 wie BMW): der Strich am Wunschtempo im Shader (u_acc) und die Zahl
  * daneben als eigene Textebene in der Schrift der Skalenziffern (mfont.atlas, refs.txt.acc, nur mit einem Renderer,
  * der Text kann); Skalenziffern, die sie verdeckt, blendet der Shader samt ihrer Linie aus (u_hd0/1, u_hl0/1,
- * shader.accLabel). Die Zahl
- * erscheint und geht mit den Bildebenen (_setImg), nur bei Änderung neu gesetzt (_accSync, _accNum).
+ * shader.accLabel). Die Zahl erscheint und geht mit den Bildebenen (_setImg), nur bei Änderung neu gesetzt (_accSync,
+ * _accNum). Seit 1.9.3 gleiten Strich und Zahl beim Verstellen des Wunschtempos weich hinüber (ACC_GLIDE_MS, eigener
+ * Takt _accStep; die Zahl zeigt dabei schon das neue Tempo, verdeckte Skalenziffern folgen der Stelle).
  * Startanimation (intro.js, show(true, fade, intro)): beim Erscheinen ein eigener Takt (je T.frame ms): neue Bilder des
  * Emblems und (nur 'full') Zeigerbewegungen von der jetzigen Stelle zum Ausschlag; Meldungen des Autos warten so lang.
  * Fährt das Auto los oder kommt verborgen, endet sie sofort.
@@ -127,6 +128,8 @@ const WOC_STATUS = process.env.MK_WOC_STATUS || '/run/waze-on-cluster/status.jso
 const PIC_POLL_MS = 1000, PIC_LOSS_MS = 3000;   // so oft gelesen; so lange ohne Bild, bis es als weg gilt
 const MAP_STALE_MS = 20000; // wartet die Karte nach einem Bild so lange, sind Unterlage und BMWs Kartenplatz wieder frei
 const STATS_MS = 60000;     // so oft: Meldungen je Sekunde ins Protokoll
+const ACC_GLIDE_MS = 300;   // so weich gleiten Strich und Zahl am Tacho zum neuen Wunschtempo (seit 1.9.3)
+const ACC_STEP_MS = 33;     // Schritte dabei (30 je Sekunde, wie die Übergänge der Zusatzanzeigen)
 /** Waze-Karte eingeschaltet ('full': nur in der M-Anzeige, 'always': auch in BMWs Anzeige); Zusatzanzeigen ('map', 'always') */
 const mapOn = (o) => o.map === 'full' || o.map === 'always';
 const widgetsOn = (o) => o.widgets === 'map' || o.widgets === 'always';
@@ -252,6 +255,8 @@ class Kombi {
         // Änderung hin
         this.accOf = o.acc || (() => null);
         this.accSent = null; this.hdSent = null; this.accNum = null; this.imgOn = false;
+        // Gleiten zum neuen Wunschtempo (seit 1.9.3): accTo Ziel, accV Stelle der Marke jetzt, accGl laufender Übergang
+        this.accA = null; this.accTo = null; this.accV = null; this.accMode = null; this.accGl = null;
         // Warmlauf (seit 1.9.0, warm.js): o.oil() gibt die Öltemperatur (°C) oder null; die Grenze steht in shift.lim
         this.oilOf = o.oil || (() => null);
         this.warm = new Warm.Warm(); this.zoneLim = null; this.warmLog = 0;
@@ -710,6 +715,7 @@ class Kombi {
         const all = [].concat(Object.keys(r.img).map((k) => r.img[k]), Object.keys(r.fx).map((k) => r.fx[k]), txt, r.keep ? [r.keep] : [], r.back ? [r.back] : [], r.assets);
         all.forEach((ref) => { try { if (ref) this.cr.drop(ref); } catch (e) { /* weg */ } });
         this.refs = null; this.accNum = null;
+        this._accGlide(null); this.accTo = null; this.accV = null; this.accMode = null;
     }
 
     _stopFade() { this.fadeT.forEach((t) => this.timer.clear(t)); this.fadeT = []; }
@@ -1003,6 +1009,37 @@ class Kombi {
         const o = this.opts();
         let a = null;
         try { a = o.acc === 'off' ? null : this.accOf(); } catch (e) { a = null; }
+        const v = a && typeof a.speed === 'number' && isFinite(a.speed) ? a.speed : null, mode = a ? a.mode : null;
+        if (v !== this.accTo || mode !== this.accMode) {
+            // neues Wunschtempo: von der jetzigen Stelle weich hinüber (gleiche Art, zu sehen, mit Übergängen), sonst sofort
+            const glide = v !== null && this.accTo !== null && this.accV !== null && mode === this.accMode && !!this.fxOn && o.smooth !== 'direct';
+            this._accGlide(glide ? { a: this.accV, b: v, at: this.clock() } : null);
+            if (!glide) this.accV = v;
+            this.accTo = v; this.accMode = mode;
+        }
+        this.accA = a;
+        this._accDraw();
+    }
+    /** ein Übergang der Marke starten (g: { a: von, b: nach, at }) oder beenden (null) */
+    _accGlide(g) {
+        if (this.accGl && this.accGl.t) this.timer.stop(this.accGl.t);
+        this.accGl = g;
+        if (g) g.t = this.timer.every(() => this._safe('tempomat', () => this._accStep()), ACC_STEP_MS);
+    }
+    _accStep() {
+        const g = this.accGl;
+        if (!g) return;
+        const k = Math.min(1, Math.max(0, (this.clock() - g.at) / ACC_GLIDE_MS));
+        this.accV = k >= 1 ? g.b : Math.round((g.a + (g.b - g.a) * Wg.ease(k)) * 100) / 100;
+        if (k >= 1) this._accGlide(null);
+        this._accDraw();
+    }
+    /** Marke, verdeckte Ziffern und Zahl zur Stelle accV (beim Gleiten zwischen altem und neuem Wunschtempo) */
+    _accDraw() {
+        const fx = this.refs && this.refs.fx.L;
+        if (!fx || !this.cr) return;
+        const o = this.opts(), a0 = this.accA;
+        const a = a0 && this.accV !== null && this.accV !== a0.speed ? Object.assign({}, a0, { at: this.accV }) : a0;
         const u = Sh.accMark(a, o), key = u.join(',');
         if (key !== this.accSent) { this.accSent = key; this.cr.uniform(fx, 'u_acc', u); }
         const lab = Sh.accLabel(a, o), no = [0, 0, 0, 0], hide = this.accNum ? lab.hide.concat(lab.lines) : [no, no, no, no], hk = hide.join(';');
@@ -1146,4 +1183,4 @@ class Kombi {
     }
 }
 
-module.exports = { Kombi, Tween, FieldCache, loadClient, trusted, TARGET, FRAME_MS, MAP, FADE_MS, END_MS, CHECK_MS, PIC_POLL_MS, PIC_LOSS_MS, WOC_STATUS };
+module.exports = { Kombi, Tween, FieldCache, loadClient, trusted, TARGET, FRAME_MS, MAP, FADE_MS, END_MS, CHECK_MS, PIC_POLL_MS, PIC_LOSS_MS, WOC_STATUS, ACC_GLIDE_MS, ACC_STEP_MS };

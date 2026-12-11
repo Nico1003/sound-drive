@@ -537,7 +537,7 @@ die App dort nur ihre [Zusatzanzeigen](#zusatzanzeigen-seit-170), wenn sie an si
 | Installiert | Karte vom Handy | im Kombi |
 |---|---|---|
 | normal: Maps on cluster aus dem Store | 1088 × 480 | hochgezogen auf 1632 × 540, weicher; **ohne Zuschnitt** (Statuszeile „ohne Zuschnitt: Werkzeuge der M Kombi fehlen“), die Karte liegt dann auch außen um die Instrumente |
-| **Werkzeuge der M Kombi** (Cluster-Renderer 0.9.1003, Maps on cluster 0.15.1002, aus `tools/`) | **1632 × 720** | **1:1** (Ausschnitt y 76–616), scharf, genau auf das Kartenfenster zugeschnitten |
+| **Werkzeuge der M Kombi** (Cluster-Renderer 0.9.1004, Maps on cluster 0.16.1001, aus `tools/`) | **1632 × 720** | **1:1** (Ausschnitt y 76–616), scharf, genau auf das Kartenfenster zugeschnitten |
 
 Welche Größe kommt, liest die App aus der Antwort des Renderers (`map:WxH`); die Statuszeile zeigt sie („Waze-Karte im
 Kombi (1632x720)“).
@@ -548,13 +548,23 @@ Gebaut aus dem Original [robertnisipeanu/idrive-apps](https://github.com/robertn
 `native/pins.json`) mit unseren Änderungen aus `native/patch_tools.js`:
 - **Cluster-Renderer:** Karte bis 1632 × 720; neues Feld `mask` beim `host` (eine r8-Textur der App, gestreckt über die
   Fläche der Karte, gibt deren Deckkraft; Shader zur Laufzeit aus den unveränderten Original-Shadern abgeleitet);
-  meldet sich mit `host_mask_asset` 1. Version = Original + 1000 (0.9.3 → 0.9.1003).
+  meldet sich mit `host_mask_asset` 1. Version = Original + 1000 (0.9.4 → 0.9.1004).
 - **Waze on Cluster:** fordert vom Handy 1632 × 720 an, sicherer Bereich `920x414+356+136` (zwischen den
-  Instrumenten; ersetzt den Standard des Originals, `safe_area.js`). Version 0.15.2 → 0.15.1002, braucht unseren
+  Instrumenten; ersetzt den Standard des Originals, `safe_area.js`). Version 0.16.1 → 0.16.1001, braucht unseren
   Cluster-Renderer.
-- **Stand:** seit 7.12.2026 Original `067c04a` (Cluster-Renderer 0.9.3, Maps on cluster 0.15.2; vorher `547f0e2`
-  mit 0.8.25 / 0.14.31). Die App Maps on cluster 0.7.0 aus dem offiziellen Store verlangt das Werkzeug ab 0.15.0,
-  darum muss unser Stand mitziehen. Updates des Originals kommen nicht von selbst: Der Store aktualisiert unsere
+- **Stand:** seit 11.12.2026 Original `1ab584a` (Cluster-Renderer 0.9.4, Maps on cluster 0.16.1; vorher `067c04a`
+  mit 0.9.3 / 0.15.2, davor `547f0e2` mit 0.8.25 / 0.14.31). Die App Maps on cluster aus dem offiziellen Store
+  (0.7.0, jetzt 0.7.1) verlangt das Werkzeug ab 0.15.0, darum muss unser Stand mitziehen. Beim Nachziehen auf
+  `1ab584a` hat das Original keine der Dateien geändert, an denen unsere Änderungen greifen.
+  Neu im Original seit `067c04a`: der Renderer zeigt BMWs Kartenplatz wieder, wenn das Kombi ihn ausgeblendet hat,
+  obwohl die Karte dort liegt (nach einem Neustart des Head Units blieb er bis zu 12 min schwarz: BMWs eigene
+  Navi-Karte schlug beim Laden fehl, das Kombi blendete darauf den Platz aus; 0.9.4); Maps on cluster zeichnet den
+  Abbiegehinweis über der Karte jetzt aus der Zielführung des Handys selbst (CarPlay und Android Auto, im Speicher
+  von carplay bzw. aapd abgegriffen, abgesichert gegen Abstürze von CarPlay; 0.16.0/0.16.1), sonst wie bisher aus
+  BMWs Routenbox, und die Statuszeile nennt die Einstellung des Kombis, die ihn leer lässt („Zentraler
+  Anzeigebereich“ Aus oder Assistenzansicht; 0.15.3). Den Abbiegehinweis zeigt das Original nur, solange die Karte
+  in BMWs Kartenplatz liegt, nicht, solange eine App sie hält: in der M-Anzeige (und mit „Überall“ auch in BMWs
+  Anzeige) also nicht. Die Manöver schreibt das Werkzeug nirgends hin, wo die App sie lesen könnte. Updates des Originals kommen nicht von selbst: Der Store aktualisiert unsere
   Werkzeuge nur aus dieser Quelle. Nachziehen: Commit in `native/pins.json` erhöhen, `node native/patch_tools.js
   <Checkout>` muss ohne Fehler durchlaufen (sonst die Stellen in `patch_tools.js` anpassen), dann bauen wie unten.
   Neu im Original seit 0.9: eine Quarantäne (der Renderer hält eine App bis zum nächsten Zündungslauf vom Kombi
@@ -859,7 +869,10 @@ Seit 1.8.7 zeigt die App den Tempomaten (Einstellung „Abstandstempomat“, Sta
   angezeigte Tempo (wie BMWs Tacho); zeigt der Zeiger das genaue Signal („Tempo: Genau“, Standard), steht die Marke
   um diesen Vorlauf tiefer (bei 120 etwa bei 115,6), so decken sich Zeiger und Marke beim Halten des Tempos. Mit „Wie
   BMWs Tacho“ steht sie genau auf dem Wunschtempo. Gesendet nur bei Änderung (`acc.onChange` → `kombi.accNow`, dazu
-  im 250-ms-Takt);
+  im 250-ms-Takt). Seit 1.9.3 gleitet sie beim Verstellen des Wunschtempos in 300 ms weich zur neuen Stelle (eigener
+  Takt mit 30 Schritten je Sekunde, `_accStep`; kommt dabei ein neues Ziel, geht es von der jetzigen Stelle weiter);
+  sofort beim ersten Wunschtempo, beim Wechsel zwischen Tempomat und Begrenzer, beim Aus, wenn die Instrumente nicht
+  zu sehen sind, und mit „Zeigerbewegung“ direkt;
 - **das Wunschtempo am Tacho** (seit 1.9.1, wie im Foto von BMWs Anzeige, wo „108“ grün neben dem Strich steht und die
   Skalenziffer 100 dafür fehlt): die Zahl in der Schrift der Skalenziffern und so hoch wie sie (21 px in
   Zeichenkoordinaten, 24 px bei Standard-Einpassung), grün / grau / weiß wie der Strich, auf dem Ring der Ziffern beim
@@ -869,7 +882,8 @@ Seit 1.8.7 zeigt die App den Tempomaten (Einstellung „Abstandstempomat“, Sta
   Shader samt der feinen Linie von ihrer Kerbe aus (`u_hd0`/`u_hd1`: Kasten, `u_hl0`/`u_hl1`: Linie; die Kerbe bleibt):
   dort gilt die Fläche gleich daneben, auch ihre Deckkraft über der Karte. Bei 120 steht die Zahl genau an der Stelle
   der „120“, bei 108 passt sie zwischen „90“ und „120“, ohne etwas zu verdecken. Ohne Text im Renderer gibt es keine
-  Zahl und es verschwindet keine Ziffer.
+  Zahl und es verschwindet keine Ziffer. Seit 1.9.3 gleitet die Zahl mit dem Strich; sie zeigt dabei schon das neue
+  Tempo, und verdeckte Skalenziffern folgen der Stelle (eine Ziffer, über die sie hinweggleitet, ist nur so lange weg).
 
 Das Protokoll schreibt seit 1.8.7 kurze Namen mit dem Wunschtempo vorn und die Deutung dahinter, etwa
 `acc: {"v":120,"req":10,"xcc":56,"ldm":"XCC_AKTIV","gap":6,…} = ACC aktiv 120, 2 Striche` (höchstens 280 Zeichen,
@@ -883,6 +897,12 @@ Befehle an den Cluster-Renderer (gegen eine Attrappe seines Clients), die Sicher
 WebGL im Browser, seit 1.7.0 alles zusammen im Auto-Simulator (`kit/tools/m_cluster_car.js`, echte App gegen eine
 Nachbildung des Renderers). **Nicht** geprüft, weil es nur im Auto geht:
 
+- **Werkzeuge auf `1ab584a` (Cluster-Renderer 0.9.1004, Maps on cluster 0.16.1001):** ob die Karte nach einem
+  Neustart des Head Units nicht mehr schwarz bleibt, ob Roberts neues Wiederherstellen des Kartenplatzes mit unserem
+  Halten der Karte (`host` mit Maske) zusammenpasst, und ob der Abbiegehinweis vom Handy in BMWs Anzeige (Karte „Nur
+  in der M-Anzeige“) mit unserer Größe 1632 × 720 richtig sitzt.
+- **1.9.3, Gleiten des Wunschtempos am Tacho:** dafür gehen 30-mal je Sekunde `u_acc`, bei Bedarf `u_hd0`…`u_hl1`
+  und die Lage der Textebene an den Renderer; ob Strich und Zahl im Auto gleichmäßig zusammen gleiten.
 - **1.9.2, Gleiten der Abstandsstufe:** die App schickt dafür 30-mal je Sekunde einen Zwischenwert von `u_bars` (wie
   beim Wachsen der Platte); ob der Renderer das im Auto ohne Ruckeln zeigt.
 - **1.9.1, Abstandsstriche:** die Zuordnung ist umgedreht (8 − Wert) nach der Rückmeldung, dass die Striche beim

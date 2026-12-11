@@ -2094,6 +2094,66 @@ check('Wunschtempo am Tacho wie BMW (seit 1.9.1): Zahl in der Schrift der Skalen
         assert.deepStrictEqual(h0, [0, 0, 0, 0], 'Ziffer weg ohne Zahl');
     }
 });
+check('Wunschtempo gleitet (seit 1.9.3): Strich und Zahl am Tacho weich zum neuen Tempo, die Zahl gleich neu, sonst sofort', () => {
+    let ac = null;
+    const clk = { t: 8e6 }, { k, run } = kombiWith({}, clk, { acc: () => ac });
+    k.show(true);
+    const cr = ClientMod.ClusterRender.last;
+    cr.hello(HELLO);
+    run(2000);
+    assert(k.fxOn, 'Instrumente nicht zu sehen');
+    const fxL = k.refs.fx.L, tr = k.refs.txt.acc, G = Cl.ACC_GLIDE_MS;
+    const ofU = (nm) => cr.msgs.filter((m) => m.op === 'uniform' && m.ref === fxL && m.name === nm).map((m) => m.v);
+    const last = (nm) => ofU(nm).pop(), pos = () => cr.msgs.filter((m) => m.ref === tr && m.op === 'set' && m.o && m.o.x !== undefined).length;
+    const mark = (sp, x) => Sh.accMark(Object.assign({}, x || ac, { speed: sp }), k.opts());
+    const dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+    // das erste Wunschtempo sofort
+    ac = { mode: 'acc', active: true, speed: 120, bars: 2, target: false }; k.accNow();
+    assert.deepStrictEqual(last('u_acc'), mark(120)); assert.strictEqual(k.accGl, null);
+    assert.deepStrictEqual(last('u_hd0'), Sh.accLabel(ac, k.opts()).hide[0]);
+    // +10: die Zahl gleich "130", Strich und Zahl dazwischen stufenlos, ein Takt der Fahrt stört nicht; am Ende genau dort
+    const n0 = ofU('u_acc').length, p0 = pos();
+    ac = Object.assign({}, ac, { speed: 130 }); k.accNow();
+    assert.strictEqual(k.accNumState().text, '130');
+    assert.deepStrictEqual(last('u_acc'), mark(120), 'gleich gesprungen');
+    run(Math.round(G / 2));
+    k.update({ speed: 118, rpm: 2000 }, 'slow');
+    const mid = last('u_acc');
+    const ab = dist(mark(120), mark(130));
+    assert(dist(mid, mark(120)) > 1 && dist(mid, mark(130)) > 1 && dist(mid, mark(120)) < ab && dist(mid, mark(130)) < ab, 'nicht dazwischen ' + mid);
+    run(G + 100);
+    assert.deepStrictEqual(last('u_acc'), mark(130)); assert.strictEqual(k.accGl, null, 'läuft weiter');
+    const steps = ofU('u_acc').length - n0;
+    assert(steps >= 5 && steps <= Math.ceil(G / Cl.ACC_STEP_MS) + 2, 'Schritte ' + steps);
+    assert(pos() - p0 >= 4, 'Zahl springt: ' + (pos() - p0));
+    const lab = Sh.accLabel(ac, k.opts()), c = Gm.fwd(lab.c, 'L', k.opts()), ns = k.accNumState();
+    assert(Math.abs(ns.x + ns.w / 2 - c[0]) <= 1 && Math.abs(ns.y + ns.h / 2 - c[1]) <= 1, 'Zahl am Ende ' + JSON.stringify(ns));
+    assert.deepStrictEqual(last('u_hd0'), lab.hide[0], 'Ziffer am Ende'); assert.deepStrictEqual(last('u_hl0'), lab.lines[0]);
+    // unterbrochen (gleiches Tempo): nur die Farbe, kein Gleiten
+    ac = Object.assign({}, ac, { active: false }); k.accNow();
+    assert.strictEqual(k.accGl, null); assert.deepStrictEqual(last('u_acc'), mark(130));
+    // neues Ziel mitten im Gleiten: von dort weiter, ohne Sprung
+    ac = Object.assign({}, ac, { active: true, speed: 160 }); k.accNow(); run(Math.round(G / 3));
+    const m1 = last('u_acc');
+    ac = Object.assign({}, ac, { speed: 60 }); k.accNow(); run(Cl.ACC_STEP_MS);
+    assert(dist(m1, mark(130)) > 1 && dist(last('u_acc'), m1) < 0.5 * dist(m1, mark(60)), 'Sprung beim neuen Ziel');
+    run(G + 100); assert.deepStrictEqual(last('u_acc'), mark(60));
+    // Begrenzer (andere Art): sofort
+    ac = { mode: 'lim', active: true, speed: 80, bars: 0, target: false }; k.accNow();
+    assert.deepStrictEqual(last('u_acc'), mark(80)); assert.strictEqual(k.accGl, null, 'Begrenzer gleitet');
+    // aus mitten im Gleiten: sofort weg
+    ac = Object.assign({}, ac, { speed: 120 }); k.accNow(); run(Cl.ACC_STEP_MS * 2);
+    ac = null; k.accNow();
+    assert.deepStrictEqual(last('u_acc'), [0, 0, 0, 0]); assert.strictEqual(k.accGl, null);
+    run(G); assert.deepStrictEqual(last('u_acc'), [0, 0, 0, 0], 'nach dem Aus noch bewegt');
+    // ohne Übergänge (Zeigerbewegung direkt): sofort
+    let ad = { mode: 'acc', active: true, speed: 100, bars: 2, target: false };
+    const d = kombiWith({ smooth: 'direct' }, { t: 9e6 }, { acc: () => ad });
+    d.k.show(true); const cr2 = ClientMod.ClusterRender.last; cr2.hello(HELLO); d.run(2000); d.k.accNow();
+    ad = Object.assign({}, ad, { speed: 110 }); d.k.accNow();
+    const u2 = cr2.msgs.filter((m) => m.op === 'uniform' && m.ref === d.k.refs.fx.L && m.name === 'u_acc').pop().v;
+    assert.deepStrictEqual(u2, Sh.accMark(ad, d.k.opts())); assert.strictEqual(d.k.accGl, null);
+});
 check('Karte in BMWs Anzeige (seit 1.8.3, Form seit 1.8.5/1.8.6/1.8.7): Randlinie wie Cockpit+, seitlich langer Saum, keine gerade Kante, unten bis 606 ohne Aussparung', () => {
     const Art = require(path.join(APP, 'art')), o = { fit: { scale: 116, x: 0, y: 0 } }, m = Art.bmwMask(o), M = Gm.MAP_RECT;
     const at = (x, y) => { const i = Math.floor((x - M.x) / m.scale), j = Math.floor((y - M.y) / m.scale); return i < 0 || j < 0 || i >= m.w || j >= m.h ? 0 : m.pixels[j * m.w + i] / 255; };

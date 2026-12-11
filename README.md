@@ -231,15 +231,24 @@ oder „Overlay-Mix: verbunden“ stehen. Wenn nicht, **Audio-Diagnose** öffnen
 |---|---|
 | Sound Drive (App) | 1.2.2 |
 | Sound Drive Audio (Tool) | 1.2.2 |
-| M Kombi (App) | 1.9.2 |
-| Cluster-Renderer (M Kombi) | 0.9.1003 |
-| Maps on cluster (M Kombi) | 0.15.1002 |
+| M Kombi (App) | 1.9.3 |
+| Cluster-Renderer (M Kombi) | 0.9.1004 |
+| Maps on cluster (M Kombi) | 0.16.1001 |
 | Fahrstil-Coach (App) | 1.0.3 |
 
 **Sound Drive 1.2.2:** Zurück auf den Stand von 1.1.3, nur die Pegelkarte aus 1.2.0 bleibt (Leerlauf leise, Teillast
 zurückhaltend, Vollgas oben, Schub leiser). Ausgebaut sind wieder Begrenzer mit Vorschau, Boxenschutz, Klapperfrequenz,
 Resonanz-Suche, Motorordnungen, Rauigkeit und Schalteffekt; der Lautstärkeknopf gleicht wieder wie bis 1.1.3 im Player
 aus. Am PC gemessen ist Power Four bei Vollgas so laut wie 1.1.3, bei Teillast 2–3 dB leiser. Im Auto noch nicht geprüft.
+
+**Kombi-Werkzeuge 0.9.1004 / 0.16.1001** (Cluster-Renderer / Maps on cluster der M Kombi, Original `1ab584a`):
+die Karte bleibt nach einem Neustart des Head Units nicht mehr schwarz, und Maps on cluster nimmt den Abbiegehinweis
+über der Karte jetzt direkt aus der Zielführung des Handys (CarPlay, Android Auto). Den Hinweis zeigt es nur in BMWs
+eigenem Kartenplatz, nicht in der M-Anzeige. Gebaut über die Action „Kombi-Werkzeuge bauen“. Im Auto noch nicht
+geprüft.
+
+**M Kombi 1.9.3:** auch der grüne Strich und die Zahl des Wunschtempos am Tacho gleiten beim Verstellen weich zur
+neuen Stelle, statt zu springen; die Zahl zeigt dabei gleich das neue Tempo. Im Auto noch nicht geprüft.
 
 **M Kombi 1.9.2:** beim Umschalten des Abstands gleiten der grüne Teppich und das Auto davor weich in die neue Stufe,
 statt zu springen; der nächste Streifen schiebt sich dabei von oben herein. Im Auto noch nicht geprüft.

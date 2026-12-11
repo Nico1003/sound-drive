@@ -76,10 +76,11 @@ function accMark(a, o) {
     const r2 = (x) => Math.round(x * 100) / 100;
     return [r2(b[0]), r2(b[1]), r2(dir), markKind(a)];
 }
-/** Winkel der Marke um C (Grad) oder null (kein Wunschtempo) */
+/** Winkel der Marke um C (Grad) oder null (kein Wunschtempo). a.at (seit 1.9.3): beim Gleiten zum neuen Wunschtempo
+ * steht die Marke dort statt bei a.speed (die Zahl zeigt weiter a.speed) */
 function markAngle(a, o) {
     if (!a || typeof a.speed !== 'number' || !isFinite(a.speed)) return null;
-    let v = a.speed;
+    let v = typeof a.at === 'number' && isFinite(a.at) ? a.at : a.speed;
     if (!o || o.speedShow !== 'oem') v = v > 6.5 ? (v - 1.5) / 1.025 : v / (1.025 + 1.5 / 5);
     return Gm.angleOf(Math.max(0, Math.min(1, v / Gm.SPEED_MAX)), 'speed');
 }
