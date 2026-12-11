@@ -53,6 +53,7 @@ const SHOW_MS = 320;         // Anzeigen erscheinen
 const SWAP_MS = 260;         // neue Karte, neuer Titel, neues Cover
 const SWAP_FROM = 0.1;       // ab dieser Deckkraft blendet der neue Inhalt ein
 const GROW_MS = 200;         // Platte des Tempos bei 9 <-> 10 <-> 100 km/h
+const GAP_MS = 360;          // Teppich des Tempomaten gleitet in die neue Abstandsstufe (seit 1.9.2)
 const CARD = ['head', 'main', 'sub', 'sub2', 'foot', 'bar', 'cover', 'pwL', 'pwR', 'pwL0', 'pwR0', 'pwLu', 'pwRu', 'pwBars', 'tpCar', 'tpFL', 'tpFR', 'tpRL', 'tpRR'];
 // Name der Uniform des Fortschritts (nie u_p: das ist auf iDrive 7 die Projektionsmatrix des Renderers)
 const U_PROG = 'u_prog';
@@ -412,9 +413,10 @@ const FS_TPMS = HEAD.concat([
  * Rand und so vielen hellen Streifen, wie die Abstandsstufe sagt (zu uns hin größer); der Teppich ist so lang wie die
  * Streifen und wächst von unten nach oben: unten (zu uns) steht er fest, mit jeder Stufe kommt oben ein Streifen dazu,
  * und das Auto steht immer gleich über ihm (weniger Abstand: das Auto näher). Bis zum Nachbessern von 1.9.1 wuchs er
- * vom Auto nach unten. Dahinter ein weicher dunkler Grund. Gezeichnet im Maß ACC_DRAW (120 x 104), das Auto in
+ * vom Auto nach unten. Seit 1.9.2 darf u_bars dazwischen liegen (die App lässt es beim Wechsel der Stufe gleiten): der
+ * obere Rand und das Auto folgen stufenlos, die Streifen zeigen sich nur im Teppich (der nächste schiebt sich herein). Dahinter ein weicher dunkler Grund. Gezeichnet im Maß ACC_DRAW (120 x 104), das Auto in
  * eigenen Koordinaten 1,2-fach.
- *   u_bars  0..4 Streifen       u_bc  Farbe der Streifen    u_pc  Farbe des Teppichs
+ *   u_bars  0..4 Streifen (auch Zwischenwerte)   u_bc  Farbe der Streifen    u_pc  Farbe des Teppichs
  *   u_cc    Farbe des Autos     u_cf  Deckkraft des Autos   u_bg  Deckkraft des Grunds (0: Platten aus) */
 const FS_ACC = HEAD.concat([
     'uniform float u_bars;', 'uniform vec4 u_bc;', 'uniform vec4 u_pc;', 'uniform vec4 u_cc;', 'uniform float u_cf;', 'uniform float u_bg;',
@@ -434,22 +436,24 @@ const FS_ACC = HEAD.concat([
     '  float cx = abs(p.x - 60.0);',
     '  vec2 e = (p - vec2(60.0, 54.0)) / vec2(60.0, 52.0);',
     '  vec4 o = vec4(0.0, 0.0, 0.0, u_bg * clamp(1.0 - dot(e, e), 0.0, 1.0));',
-    '  float n = clamp(floor(u_bars + 0.5), 0.0, 4.0);',
-    // das Auto rückt mit dem oberen Ende des Teppichs nach unten (ohne Stufe bleibt es oben)
-    '  float k0 = 4.0 - n, dy = n > 0.5 ? barTop(k0) - barTop(0.0) : 0.0;',
-    '  if (n > 0.5) {',
+    '  float n = clamp(u_bars, 0.0, 4.0);',
+    // das Auto rückt mit dem oberen Ende des Teppichs nach unten (ohne Stufe bleibt es oben); k0 ist der oberste Platz,
+    // auch dazwischen (beim Gleiten)
+    '  float k0 = 4.0 - n, dy = n > 0.01 ? barTop(k0) - barTop(0.0) : 0.0;',
+    '  if (n > 0.01) {',
     '    float top = barTop(k0) - 2.0, bot = barTop(3.0) + barH(3.0) + 3.0;',
     '    float dp = max(max(top - p.y, p.y - bot), (cx - padW(p.y)) * 0.91);',
     '    o = over(o, vec4(u_pc.rgb, u_pc.a * cov(dp)));',
     '    o = over(o, vec4(min(u_pc.rgb * 1.8, vec3(1.0)), 0.55 * u_pc.a * cov(abs(dp + 0.8) - 0.55)));',
     '    for (int i = 0; i < 4; i++) {',
     '      float fi = float(i);',
-    '      if (fi >= k0) {',
+    '      if (fi > k0 - 1.0) {',
     '        float t = barTop(fi), h = barH(fi);',
     '        float db = max(abs(p.y - t - 0.5 * h) - 0.5 * h, (cx - padW(p.y) + 5.5) * 0.91);',
     // die obere Kante etwas heller (wie BMWs Streifen)
     '        float lit = 1.0 + 0.22 * (1.0 - clamp((p.y - t) / 2.0, 0.0, 1.0));',
-    '        o = over(o, vec4(min(u_bc.rgb * lit, vec3(1.0)), u_bc.a * cov(db)));',
+    // nur im Teppich (beim Gleiten schiebt sich der nächste Streifen über den oberen Rand herein)
+    '        o = over(o, vec4(min(u_bc.rgb * lit, vec3(1.0)), u_bc.a * cov(db) * cov(dp + 1.0)));',
     '      }',
     '    }',
     '  }',
@@ -616,6 +620,7 @@ class Widgets {
     constructor(cr, target, o, log, clock, timer) {
         this.cr = cr; this.target = target; this.log = log; this.clock = clock || Date.now; this.timer = timer || null;
         this.mo = {}; this.moT = null; this.opa = {}; this.swapKey = null; this.first = false;
+        this.bars = 0; this.barsAt = 0;   // Stufe des Teppichs (Ziel) und was gerade gezeigt wird (beim Gleiten dazwischen)
         this.refs = []; this.el = {}; this.fx = {}; this.vis = {}; this.txt = {}; this.raw = {};
         this.on = false; this.spOn = false; this.live = null; this.speedAt = 0; this.speedN = null; this.bar = null; this.card = null;
         this.pick = null;        // mit der BC-Taste gewählte Karte (null: nach Einstellung)
@@ -825,6 +830,7 @@ class Widgets {
         Object.keys(this.mo).forEach((k) => {
             const m = this.mo[k], t = Math.min(1, Math.max(0, (now - m.at) / m.ms)), e = ease(t);
             if (m.kind === 'o') this._opaSet(m.name, t >= 1 ? 1 : m.a + (m.b - m.a) * e);
+            else if (m.kind === 'u') this._barsSet(t >= 1 ? m.b : m.a + (m.b - m.a) * e);
             else this._rect(m.name, t >= 1 ? m.b : { x: m.a.x + (m.b.x - m.a.x) * e, y: m.a.y + (m.b.y - m.a.y) * e, w: m.a.w + (m.b.w - m.a.w) * e, h: m.a.h + (m.b.h - m.a.h) * e });
             if (t >= 1) delete this.mo[k]; else left++;
         });
@@ -833,7 +839,7 @@ class Widgets {
     /** alle Übergänge an ihr Ende (Platten auf ihr Ziel; die Deckkraft setzt das nächste Einblenden neu) */
     _stopMo() {
         if (this.moT) { this.timer.stop(this.moT); this.moT = null; }
-        Object.keys(this.mo).forEach((k) => { const m = this.mo[k]; if (m.kind === 'r') this._rect(m.name, m.b); });
+        Object.keys(this.mo).forEach((k) => { const m = this.mo[k]; if (m.kind === 'r') this._rect(m.name, m.b); else if (m.kind === 'u') this._barsSet(m.b); });
         this.mo = {};
     }
 
@@ -885,7 +891,7 @@ class Widgets {
             if (!this.acc || this.acc.key !== key) {
                 const fx = this.fx.accIcon;
                 if (fx && !lim) {
-                    this.cr.uniform(fx.ref, 'u_bars', [a.bars || 0]);
+                    this._bars(a.bars || 0);
                     this.cr.uniform(fx.ref, 'u_bc', a.active ? ACC_COL.bar : ACC_COL.barOff);
                     this.cr.uniform(fx.ref, 'u_pc', a.active ? ACC_COL.pad : ACC_COL.padOff);
                     this.cr.uniform(fx.ref, 'u_cc', a.active ? ACC_COL.car : ACC_COL.carOff);
@@ -900,6 +906,24 @@ class Widgets {
             parts.forEach((k) => this._vis(k, false));
         }
         if (fade) this._fadeIn(parts, 0, SHOW_MS);
+    }
+    /** Abstandsstufe n (0..4): zwischen zwei Stufen gleiten Teppich und Auto weich hinüber (GAP_MS, wie bei BMW; das
+     * Ziel kann sich dabei ändern, dann gleitet es von dort weiter), sonst (erste Stufe, ohne Übergänge, verborgen) sofort */
+    _bars(n) {
+        if (n === this.bars) return;
+        const from = this.barsAt;
+        this.bars = n;
+        delete this.mo['u:bars'];
+        if (this.anim && this.vis.accIcon && from > 0 && n > 0 && from !== n) {
+            this.mo['u:bars'] = { kind: 'u', name: 'accIcon', a: from, b: n, at: this.clock(), ms: GAP_MS };
+            this._go();
+        } else this._barsSet(n);
+    }
+    _barsSet(v) {
+        const fx = this.fx.accIcon;
+        v = Math.round(v * 1000) / 1000;
+        this.barsAt = v;
+        if (fx) this.cr.uniform(fx.ref, 'u_bars', [v]);
     }
     /** Platte des Tempos auf die Zahl der Ziffern (nur beim Wechsel 9 <-> 10 <-> 100 km/h) */
     _plateS(n) {
@@ -1067,7 +1091,7 @@ class Widgets {
     /** für Simulator und Tests: was zu sehen ist */
     state() {
         const out = { on: this.on, card: this.card ? this.card.kind : null, pick: this.pick, cover: !!this.vis.cover, moving: Object.keys(this.mo).length, texts: {}, bar: this.bar ? { p: this.bar.p, playing: this.bar.playing } : null,
-            acc: this.acc ? { key: this.acc.key, icon: !!this.vis.accIcon } : null,
+            acc: this.acc ? { key: this.acc.key, icon: !!this.vis.accIcon, bars: this.barsAt } : null,
             power: this.pw && this.vis.pwBars ? { kw: this.pw.k, nm: this.pw.n, peakKw: this.pw.pk, peakNm: this.pw.pn, sent: this.pw.sent } : null,
             tyres: this.vis.tpCar ? this.tpKey : null };
         Object.keys(this.el).forEach((k) => { if (this.vis[k]) out.texts[k] = this.txt[k]; });
@@ -1082,4 +1106,4 @@ class Widgets {
     }
 }
 
-module.exports = { Widgets, pack, prep, fit, tidy, width, card, clock, shownSpeed, layout, shape, plateFor, digitsW, ease, FONTS, PX, ORDER, BOX, COVER, CARD, BAR_H, PLATE, U_PROG, RESERVED, FS_PLATE, FS_BAR, FS_ACC, FS_ACCLINE, FS_PWR, PWR, PWR_COL, PWR_MIN, kwOf, pwrScale, FS_TPMS, TP, TP_COL, tyreState, ACC_ICON, ACC_DRAW, ACC_COL, WAZE_KEEP, SPEED_MS, TICK_MS, STEP_MS, SHOW_MS, SWAP_MS, SWAP_FROM, GROW_MS, COLD_OIL, LOW_BAR };
+module.exports = { Widgets, pack, prep, fit, tidy, width, card, clock, shownSpeed, layout, shape, plateFor, digitsW, ease, FONTS, PX, ORDER, BOX, COVER, CARD, BAR_H, PLATE, U_PROG, RESERVED, FS_PLATE, FS_BAR, FS_ACC, FS_ACCLINE, FS_PWR, PWR, PWR_COL, PWR_MIN, kwOf, pwrScale, FS_TPMS, TP, TP_COL, tyreState, ACC_ICON, ACC_DRAW, ACC_COL, WAZE_KEEP, SPEED_MS, TICK_MS, STEP_MS, SHOW_MS, SWAP_MS, GAP_MS, SWAP_FROM, GROW_MS, COLD_OIL, LOW_BAR };

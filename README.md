@@ -231,7 +231,7 @@ oder „Overlay-Mix: verbunden“ stehen. Wenn nicht, **Audio-Diagnose** öffnen
 |---|---|
 | Sound Drive (App) | 1.2.2 |
 | Sound Drive Audio (Tool) | 1.2.2 |
-| M Kombi (App) | 1.9.1 |
+| M Kombi (App) | 1.9.2 |
 | Cluster-Renderer (M Kombi) | 0.9.1003 |
 | Maps on cluster (M Kombi) | 0.15.1002 |
 | Fahrstil-Coach (App) | 1.0.3 |
@@ -240,6 +240,9 @@ oder „Overlay-Mix: verbunden“ stehen. Wenn nicht, **Audio-Diagnose** öffnen
 zurückhaltend, Vollgas oben, Schub leiser). Ausgebaut sind wieder Begrenzer mit Vorschau, Boxenschutz, Klapperfrequenz,
 Resonanz-Suche, Motorordnungen, Rauigkeit und Schalteffekt; der Lautstärkeknopf gleicht wieder wie bis 1.1.3 im Player
 aus. Am PC gemessen ist Power Four bei Vollgas so laut wie 1.1.3, bei Teillast 2–3 dB leiser. Im Auto noch nicht geprüft.
+
+**M Kombi 1.9.2:** beim Umschalten des Abstands gleiten der grüne Teppich und das Auto davor weich in die neue Stufe,
+statt zu springen; der nächste Streifen schiebt sich dabei von oben herein. Im Auto noch nicht geprüft.
 
 **M Kombi 1.9.1:** der Abstandstempomat sieht aus wie in BMWs eigener Anzeige: über dem Digitaltempo das Auto davor
 von hinten (silbern, mit Rückleuchten), darunter ein grüner Teppich mit so vielen hellgrünen Streifen wie die

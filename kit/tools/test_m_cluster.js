@@ -1875,7 +1875,7 @@ check('Abstandstempomat wie BMW (seit 1.9.1): silbernes Auto, Teppich mit Streif
     assert.strictEqual(uni('u_bars')[0], 4, 'Stufe nach dem Einblenden');
     k.wg.style(Object.assign(k.opts(), { wPlate: 'none' })); assert.strictEqual(uni('u_bg')[0], 0);
     // Teppich von unten nach oben: unten fest, bei n Streifen die unteren n Plätze, das Auto rückt mit dem oberen Ende
-    assert(/fi >= k0/.test(Wg.FS_ACC) && /bot = barTop\(3\.0\) \+ barH\(3\.0\)/.test(Wg.FS_ACC) && /26\.0 \+ dy/.test(Wg.FS_ACC), 'Teppich nicht von unten');
+    assert(/fi > k0 - 1\.0/.test(Wg.FS_ACC) && /bot = barTop\(3\.0\) \+ barH\(3\.0\)/.test(Wg.FS_ACC) && /26\.0 \+ dy/.test(Wg.FS_ACC), 'Teppich nicht von unten');
     // Shader: GLSL ES 1.00 ohne Reste, keine Namen des Renderers
     const word = (src, w) => new RegExp('(^|[^A-Za-z0-9_])' + w + '(?![A-Za-z0-9_])').test(src);
     [[Wg.FS_ACC, ['u_bars', 'u_bc', 'u_pc', 'u_cc', 'u_cf', 'u_bg']], [Wg.FS_ACCLINE, ['u_lwh', 'u_lc']]].forEach((t) => {
@@ -1886,6 +1886,59 @@ check('Abstandstempomat wie BMW (seit 1.9.1): silbernes Auto, Teppich mit Streif
         t[1].concat(['gl_FragColor', 'v_uv']).forEach((u) => assert(fs2.indexOf(u) >= 0, 'ohne ' + u));
         Wg.RESERVED.forEach((w) => assert(!word(fs2, w), 'benutzt ' + w));
     });
+});
+check('Abstandsstufe gleitet (seit 1.9.2): Teppich und Auto weich zur neuen Stufe, neues Ziel von dort, sofort wenn verborgen', () => {
+    const clk = { t: 9e6 };
+    const ACC = { mode: 'acc', active: true, speed: 120, bars: 3, target: false };
+    const x = { speed: 117, info: {}, acc: ACC };
+    const wo = { map: 'full', widgets: 'map', wSpeed: 'on', wRight: 'off', wPlate: 'soft' };
+    const { k, run } = kombiWith(wo, clk, { extra: () => x });
+    k.show(true);
+    const cr = ClientMod.ClusterRender.last;
+    cr.hello(Object.assign({ hostLayers: true }, HELLO));
+    cr.emit('hosting', 'map', { state: 'live' });
+    run(Wg.SHOW_MS + 200);
+    const fxA = k.wg.fx.accIcon, bars = () => cr.msgs.filter((m) => m.op === 'uniform' && m.ref === fxA.ref && m.name === 'u_bars').map((m) => m.v[0]);
+    // die erste Stufe kommt sofort (vorher nur der Startwert der Ebene)
+    assert.deepStrictEqual(bars().filter((b) => b !== 0), [3], JSON.stringify(bars())); assert.strictEqual(k.widgetState().acc.bars, 3);
+    // 3 -> 1: dazwischen stufenlos fallend, am Ende genau 1
+    x.acc = Object.assign({}, ACC, { bars: 1 }); k.widgetsNow();
+    run(Math.round(Wg.GAP_MS / 2));
+    let mid = k.widgetState().acc.bars;
+    assert(mid > 1.05 && mid < 2.95, 'nicht dazwischen: ' + mid);
+    run(Wg.GAP_MS);
+    let v = bars();
+    assert.strictEqual(v[v.length - 1], 1); assert(v.length >= 5, 'zu wenige Schritte: ' + v.length);
+    for (let i = 2; i < v.length; i++) assert(v[i] <= v[i - 1], 'nicht fallend ' + v.join(','));
+    assert.strictEqual(k.widgetState().moving, 0, 'läuft weiter');
+    // mitten im Gleiten ein neues Ziel: von dort weiter, ohne Sprung
+    x.acc = Object.assign({}, ACC, { bars: 4 }); k.widgetsNow();
+    run(Math.round(Wg.GAP_MS / 3));
+    mid = k.widgetState().acc.bars;
+    x.acc = Object.assign({}, ACC, { bars: 2 }); k.widgetsNow();
+    run(Wg.STEP_MS);
+    v = bars();
+    assert(Math.abs(v[v.length - 1] - mid) < 0.6, 'Sprung beim neuen Ziel: ' + mid + ' -> ' + v[v.length - 1]);
+    run(Wg.GAP_MS + 100);
+    v = bars(); assert.strictEqual(v[v.length - 1], 2);
+    // gleiche Stufe noch einmal: nichts
+    const n0 = bars().length; k.widgetsNow(); run(Wg.GAP_MS); assert.strictEqual(bars().length, n0, 'ohne Änderung gesendet');
+    // Begrenzer dazwischen (Teppich verborgen): die neue Stufe sofort
+    x.acc = { mode: 'lim', active: true, speed: 80, bars: 0, target: false }; k.widgetsNow(); run(100);
+    x.acc = Object.assign({}, ACC, { bars: 4 }); k.widgetsNow();
+    v = bars(); assert.strictEqual(v[v.length - 1], 4, 'nicht sofort nach LIM'); assert.strictEqual(k.widgetState().moving, 0);
+    // Anzeigen aus mitten im Gleiten: gleich am Ziel
+    x.acc = Object.assign({}, ACC, { bars: 1 }); k.widgetsNow(); run(Wg.STEP_MS * 2);
+    k.wg.show(false, k.opts());
+    v = bars(); assert.strictEqual(v[v.length - 1], 1, 'nicht am Ziel beim Ausblenden');
+    // ohne Übergänge (Einstellung direkt): sofort
+    const d = kombiWith(Object.assign({}, wo, { smooth: 'direct' }), clk, { extra: () => x });
+    d.k.show(true); const cr2 = ClientMod.ClusterRender.last; cr2.hello(Object.assign({ hostLayers: true }, HELLO)); cr2.emit('hosting', 'map', { state: 'live' });
+    x.acc = Object.assign({}, ACC, { bars: 3 }); d.k.widgetsNow();
+    const b2 = () => cr2.msgs.filter((m) => m.op === 'uniform' && m.ref === d.k.wg.fx.accIcon.ref && m.name === 'u_bars').map((m) => m.v[0]);
+    const before = b2().length;
+    x.acc = Object.assign({}, ACC, { bars: 1 }); d.k.widgetsNow();
+    assert.deepStrictEqual(b2().slice(before), [1], 'direkt nicht sofort');
 });
 check('Marke des Tempomaten am Tacho (seit 1.8.7): am Wunschtempo auf dem Ring, grün/grau/weiß, nur bei Änderung, Einstellung', () => {
     // Shader: nur der Tacho hat u_acc

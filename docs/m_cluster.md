@@ -840,15 +840,18 @@ Seit 1.8.7 zeigt die App den Tempomaten (Einstellung „Abstandstempomat“, Sta
   mit so vielen hellgrünen Streifen, wie die Abstandsstufe sagt (1 bis 4, zu uns hin größer; der Teppich ist so lang
   wie die Streifen und wächst von unten nach oben: unten an der Linie steht er fest, mit jeder Stufe kommt oben ein
   Streifen dazu, das Auto steht immer gleich darüber, bei weniger Abstand also näher; in den ersten Bildern von 1.9.1
-  wuchs er vom Auto nach unten); dahinter ein weicher dunkler Grund (aus mit „Hintergrund: keiner“). Darunter
-  auf der Oberkante der Platte eine helle Linie mit kleinem Absatz wie bei BMW. Unterbrochen alles grau, beim Begrenzer
-  „LIM“ statt des Autos (weiß, unterbrochen grau). Auto und Teppich stehen mittig über dem Tempo (auf der Mitte des
-  Tachos, Standard x 443–587, y 254–378), ganz unter Wazes oberem Streifen. Das Wunschtempo stand in den ersten Bildern
-  von 1.9.1 grün rechts neben dem Teppich; jetzt steht es wie bei BMW am Tacho (unten). Das Auto ist seit dem Nachbau gezeichnet wie BMWs Bild: von hinten und leicht
-  von oben, helles Dach, dunkle Heckscheibe mit gespiegeltem Himmel und dritter Bremsleuchte, Rückleuchten in L-Form mit
-  leuchtender Linie und rotem Schein, Glanzlinien, Kennzeichen, Reflektoren, Diffusor mit zwei Endrohren, Spiegel, Räder
-  und Schatten. Effektebenen `FS_ACC` (144 × 124 px, gezeichnet im Maß 120 × 104; Uniforms `u_bars`, `u_bc`, `u_pc`,
-  `u_cc`, `u_cf`, `u_bg`) und `FS_ACCLINE` (`u_lwh`, `u_lc`), eine Textebene („LIM“). Ob ein Fahrzeug davor erkannt ist, ändert am Bild nichts
+  wuchs er vom Auto nach unten; seit 1.9.2 gleiten Teppich und Auto beim Umschalten in 360 ms weich zur neuen Stufe,
+  der nächste Streifen schiebt sich dabei über den oberen Rand herein; ohne Übergänge (Einstellung „Zeigerbewegung“
+  direkt), beim ersten Zeigen und nach „LIM“ sofort); dahinter ein weicher dunkler Grund (aus mit „Hintergrund:
+  keiner“). Darunter auf der Oberkante der Platte eine helle Linie mit kleinem Absatz wie bei BMW. Unterbrochen alles
+  grau, beim Begrenzer „LIM“ statt des Autos (weiß, unterbrochen grau). Auto und Teppich stehen mittig über dem Tempo
+  (auf der Mitte des Tachos, Standard x 443–587, y 254–378), ganz unter Wazes oberem Streifen. Das Wunschtempo stand
+  in den ersten Bildern von 1.9.1 grün rechts neben dem Teppich; jetzt steht es wie bei BMW am Tacho (unten). Das Auto
+  ist seit dem Nachbau gezeichnet wie BMWs Bild: von hinten und leicht von oben, helles Dach, dunkle Heckscheibe mit
+  gespiegeltem Himmel und dritter Bremsleuchte, Rückleuchten in L-Form mit leuchtender Linie und rotem Schein,
+  Glanzlinien, Kennzeichen, Reflektoren, Diffusor mit zwei Endrohren, Spiegel, Räder und Schatten. Effektebenen
+  `FS_ACC` (144 × 124 px, gezeichnet im Maß 120 × 104; Uniforms `u_bars`, `u_bc`, `u_pc`, `u_cc`, `u_cf`, `u_bg`) und
+  `FS_ACCLINE` (`u_lwh`, `u_lc`), eine Textebene („LIM“). Ob ein Fahrzeug davor erkannt ist, ändert am Bild nichts
   mehr (das Auto steht wie bei BMW immer da; der Wert kam im Auto noch nie);
 - **am Tacho der M-Anzeige** (`shader.js`, Uniform `u_acc` nur des Tachos, `accMark`): seit 1.9.1 ein grüner Strich wie
   bei BMW (vorher ein kleines Dreieck): vom Ring 20 px quer über das Band nach innen, 4,6 px dick, rund abgeschlossen,
@@ -880,6 +883,8 @@ Befehle an den Cluster-Renderer (gegen eine Attrappe seines Clients), die Sicher
 WebGL im Browser, seit 1.7.0 alles zusammen im Auto-Simulator (`kit/tools/m_cluster_car.js`, echte App gegen eine
 Nachbildung des Renderers). **Nicht** geprüft, weil es nur im Auto geht:
 
+- **1.9.2, Gleiten der Abstandsstufe:** die App schickt dafür 30-mal je Sekunde einen Zwischenwert von `u_bars` (wie
+  beim Wachsen der Platte); ob der Renderer das im Auto ohne Ruckeln zeigt.
 - **1.9.1, Abstandsstriche:** die Zuordnung ist umgedreht (8 − Wert) nach der Rückmeldung, dass die Striche beim
   Umschalten nicht zu BMWs Anzeige passten; aus dem QR-Log allein ließ sich die Richtung nicht ablesen (6, 5, 4, 7, 6
   beim Drücken). Bitte im Auto vergleichen: ACC ein, Abstandstaste mehrmals drücken, BMWs und unsere Streifen.
